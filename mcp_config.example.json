@@ -1,0 +1,39 @@
+{
+  "_comment": "Exemples de configuration mcp_config.json si solidcraft-cli n'est pas dans votre PATH ou si vous souhaitez restreindre l'accès fichiers à votre dossier personnel (--allow-path).",
+  "linux_custom_path": {
+    "mcpServers": {
+      "cad-studio-solidcraft": {
+        "command": "/home/YOUR_USER/Applications/SolidCraft/bin/solidcraft-cli",
+        "args": [
+          "mcp",
+          "--allow-path",
+          "/home/YOUR_USER"
+        ]
+      }
+    }
+  },
+  "macos_custom_path": {
+    "mcpServers": {
+      "cad-studio-solidcraft": {
+        "command": "/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli",
+        "args": [
+          "mcp",
+          "--allow-path",
+          "/Users/YOUR_USER"
+        ]
+      }
+    }
+  },
+  "windows_custom_path": {
+    "mcpServers": {
+      "cad-studio-solidcraft": {
+        "command": "C:\\Users\\YOUR_USER\\AppData\\Local\\SolidCraft\\bin\\solidcraft-cli.exe",
+        "args": [
+          "mcp",
+          "--allow-path",
+          "C:\\Users\\YOUR_USER"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,76 @@
+---
+name: cad-engineering-pipeline
+description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/Tôlerie-CNC/SLA orchestré par les 11 agents spécialisés du plugin cad-engineering-studio (SolidCraft MCP + FreeCAD fallback + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
+---
+
+# Pipeline Complet de Conception CAO Assistée par IA (11 Agents)
+
+Ce runbook définit le **GOAL standard réutilisable** pour concevoir, simuler, auditer et livrer n'importe quelle pièce ou sous-ensemble mécanique/aéronautique imprimable en résine SLA (ou usinable) avec une qualité industrielle et **zéro patch**.
+
+## Vue d'ensemble de l'orchestration
+
+```mermaid
+flowchart TD
+    U["Demande Utilisateur"] --> M["cad-master-orchestrator"]
+    M --> P1["Phase 1: cad-architect-sketch<br/>(PRD + Paramètres + Master Sketches)"]
+    P1 --> R1{"Jalon R1<br/>cad-redteam-auditor"}
+    R1 -->|VETO| P1
+    R1 -->|GO| P2["Phase 2: Construction 3D SolidCraft MCP<br/>cad-builder-mechanical + cad-builder-classA-surface"]
+    P2 --> R2{"Jalon R2<br/>cad-redteam-auditor"}
+    R2 -->|VETO| P2
+    R2 -->|GO| P3["Phase 3: 5 Experts VETO Contradictoires<br/>Zébrure | CFD 3D | FEM CalculiX | Matériaux/DFM | Tôlerie-CNC"]
+    P3 --> R3{"Jalon R3<br/>0 VETO & anti-régression ?"}
+    R3 -->|VETO| P2
+    R3 -->|GO 5/5 PASS| P5["Phase 5: cad-expert-sla-slicing<br/>Supports >=45°, Audit 0.10mm, 0 évent réservoir"]
+    P5 --> VAL["Validation visuelle supports par l'Utilisateur"]
+    VAL --> R4{"Jalon Final R4<br/>cad-redteam-auditor"}
+    R4 -->|GO| LIV["Livraison: PDF complet + ZIP STEP + .ctb/.lys"]
+```
+
+## Exécution étape par étape
+
+### Étape 0 — Pré-vol & Hygiène
+1. Vérifier la RAM disponible (`free -m`) : maintenir **`>= 30 %` de RAM libre** tout au long du projet.
+2. Vérifier la connexion au serveur MCP **`cad-studio-solidcraft`** (appeler `inspect_design {"measure":false,"sketches":false}`).
+   - Si SolidCraft Desktop est ouvert en pont live avec un document actif, demander confirmation avant `new_design`/`open`.
+   - Charger la référence rapide via `skill_reference {"skill":"solidcraft-modeling"}`.
+3. Déléguer le pilotage global à **`cad-master-orchestrator`** (ou suivre ce pipeline directement en invoquant les sous-agents listés ci-dessous via `invoke_subagent`).
+
+### Étape 1 — PRD, Paramètres Maîtres & Master Sketches (`cad-architect-sketch` → R1)
+- Invoquer **`cad-architect-sketch`** pour produire :
+  - le **PRD** (exigences fonctionnelles, masses max, marges ≥ 30 %, thermique, connecteurs/durites, volume imprimante) ;
+  - le JSON de paramètres maîtres + les `parameters.*` SolidCraft ;
+  - les **Master Sketches** 100 % contraints (`sketch.solve` = `0` DOF résiduel) + test `check_parameters` (±10 %).
+- Invoquer **`cad-redteam-auditor`** (Jalon **R1**) : bloquer tant que le squelette n'est pas cohérent et pérenne.
+
+### Étape 2 — Construction 3D Propre (`cad-builder-mechanical` + `cad-builder-classA-surface` → R2)
+- Construire la 3D proprement dans **SolidCraft MCP** (timeline éditable, `batch` atomiques, nommage topologique persistant, matériaux `physical_card`, `body.print_face`).
+  - Réserver **FreeCAD 1.1.4 (OCCT)** uniquement aux surfaces NURBS mathématiques extrêmes ou si `solidcore` échoue sur un booléen/STEP complexe.
+- Exiger immédiatement : fûts de maintien complets, zéro insert à chaud en résine SLA, cavités de flux 100 % fermées, `inspect.interference {}` = `0`, et `screenshot` multi-angles.
+- Invoquer **`cad-redteam-auditor`** (Jalon **R2**) : traquer tout « patch sur patch », marche, paroi trop mince ou voile interne.
+
+### Étape 3 — Audit Contradictoire des 5 Experts VETO (Boucle Récursive → R3)
+- Exporter **STEP AP242** + **3MF-tagged (`format: "3mf-tagged"`)** + **STL haute finesse**.
+- Invoquer les experts VETO (en gérant la RAM : séquencer CalculiX et OpenFOAM si RAM libre < 45 %) :
+  1. **`cad-expert-zebra-surface`** : Zébrure `inspect.zebra`, continuité G1/G2, coupes internes conduits.
+  2. **`cad-expert-aero-cfd`** : CFD 3D OpenFOAM / maillé sur le solide réel (si flux d'air / aéro).
+  3. **`cad-expert-fem-thermal`** : CalculiX `ccx` + Gmsh sur le solide réel (marge ≥ 30 %, chocs/perçages, thermique).
+  4. **`cad-expert-materials-dfm`** : mix résine, bilan masse strict, `0,000 mm³` collision, visserie réelle, connecteurs/durites, démontabilité.
+  5. **`cad-expert-sheetmetal-cnc`** : faisabilité découpe CNC/laser 2D & pliage atelier maison (`≤ 1` pli doux par bout, résistance/flambement `b/t`, isostatisme anti-contrainte, écrous tout-métal `DIN 980` en zone chaude, DFA, développés DXF).
+- **Boucle corrective récursive** : tant qu'un VETO subsiste, renvoyer un cahier de corrections unifié aux bâtisseurs, ajuster les paramètres/features (sans casser la timeline), puis re-auditer jusqu'à **100 % PASS (`0 VETO`)**.
+- Passer le **Jalon R3 (`cad-redteam-auditor`)** pour certifier l'absence de triche et de régression inter-domaines.
+
+### Étape 4 — Slicing SLA & Validation Utilisateur (`cad-expert-sla-slicing`)
+- Invoquer **`cad-expert-sla-slicing`** :
+  - Pose à plat (`Z = 0`) pour les grosses pièces à base plane ;
+  - Supports denses `<= 3 mm`, entretoises X `>= 45°`, `0` barre horizontale, `0` support dans les perçages ;
+  - **LOI ABSOLUE : ZÉRO micro-évent anti-succion sur un réservoir étanche** (`SlowBottom` uniquement) ;
+  - Audit couche par couche `0,10 mm` (`0` îlot) + export natif `.ctb` + `.lys` + vérification SHA256.
+- **Montrer les aperçus supports à l'utilisateur** pour accord avant lancement machine.
+
+### Étape 5 — Jalon Final R4 & Packaging Livrables
+- Passer le **Jalon R4 (`cad-redteam-auditor`)** (hygiène RAM >= 30 %, `0` processus zombie, `.bak*` intouchés, conformité PRD 100 %).
+- Livrer :
+  1. **Dossier complet PDF illustré** (vues 3D, coupes, Zébrure, graphiques FEM/CFD, mix résine, BOM, plan d'impression).
+  2. **Archive ZIP partageable** (`01_Assemblage_Complet/*.step` manipulable + `.sc`, `02_Pieces_Unitaires_STEP/*.step`, `03_Datasheets_et_Dossier/`).
+  3. **Plateaux d'impression `.ctb` + `.lys`** vérifiés dans le dossier cible utilisateur.

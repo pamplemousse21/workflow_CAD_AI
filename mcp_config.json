@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "cad-studio-solidcraft": {
+      "command": "solidcraft-cli",
+      "args": [
+        "mcp",
+        "--allow-any-path"
+      ]
+    }
+  }
+}

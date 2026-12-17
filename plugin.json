@@ -1,0 +1,21 @@
+{
+  "name": "cad-engineering-studio",
+  "displayName": "CAD Engineering Studio (SolidCraft MCP + 11 Agents)",
+  "version": "1.2.0",
+  "description": "Équipe complète de 11 agents spécialisés CAO/Aéro/Méca/Tôlerie-CNC/FEM/CFD/SLA pour Antigravity (optimisé Gemini 4 Neon) avec orchestrateur maître, auditeur Red-Team VETO, règles d'ingénierie éprouvées et serveur MCP SolidCraft.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "pamplemousse21",
+    "url": "https://github.com/pamplemousse21"
+  },
+  "homepage": "https://github.com/pamplemousse21/workflow_CAD_AI",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pamplemousse21/workflow_CAD_AI.git"
+  },
+  "suggestedPrompts": [
+    "Lance une nouvelle conception complète avec l'équipe cad-engineering-studio (PRD, Master Sketch, 3D SolidCraft, audits VETO et livrables)",
+    "Audite ma pièce CAO actuelle avec les experts Zébrure, FEM CalculiX, CFD OpenFOAM et DFM résine SLA",
+    "Prépare les plateaux de slicing SLA (zéro îlot, supports >= 45°, réservoir 100 % étanche) et le dossier PDF complet"
+  ]
+}

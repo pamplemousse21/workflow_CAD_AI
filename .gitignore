@@ -1,0 +1,12 @@
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.bak
+*.bak.*
+
+# Local overrides (never commit machine-specific paths)
+mcp_config.local.json
+.env
+.env.*
