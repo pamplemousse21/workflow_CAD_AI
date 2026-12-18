@@ -2,6 +2,16 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [1.9.0] — 2026-12-18
+### Ajouté — Nouvel Agent #15 `cad-expert-dfa-assembly-bom` (VETO #8 Assemblage Humain DFA & Optimisation BOM) + Règle Stricte d'Imprimabilité Verticale des Trappes
+- **Nouvel agent #15 `agents/cad-expert-dfa-assembly-bom.md` (VETO #8)** :
+  - **Simulation de la gamme d'assemblage humain pas-à-pas (`Étape 1 → Étape N`)** : trajectoires d'insertion réelles, accès clé Allen / doigts pour chaque vis & écrou, **zéro impasse « poule et œuf »**, mou de câbles (`15–25 mm`) vérifié avant fermeture et **ergonomie des passe-câbles pratiques** (goulottes ouvertes/clipsables).
+  - **Audit de maintenabilité terrain** : temps et nombre de vis pour remplacer unitairement tout composant critique sans démontage destructif.
+  - **Passe globale de simplification d'architecture & optimisation BOM** : consolidation/découpage intelligent des pièces, réduction du nombre de SKUs visserie/quincaillerie, chiffrage des gains (`g`, `€`, `SKUs`, `supports`) en priorités `P0 / P1 / P2`.
+- **Durcissement Imprimabilité Globale & Trappes Verticales Auto-Porteuses** (`rules/AGENTS.md`, `cad-expert-materials-dfm`, `cad-expert-sla-slicing`, `cad-redteam-auditor`) :
+  - Interdiction des grands aplats horizontaux évitables (`> 70°`) et des trappes courbes complexes difficiles à imprimer : privilégier des **extrémités de trappes/découpes en chevron/ogive `≥ 45°`** et feuillures biseautées `≥ 45°` pour une impression verticale fiable (`0` grand aplat, supports minimaux, taux de réussite `≥ 98 %`).
+  - Tableau d'audit d'imprimabilité complet (`note /10`, orientation, `flat_ceiling`, risque ventouse, supports) exigé sur `100 %` des pièces imprimées.
+
 ## [1.8.0] — 2026-12-18
 ### Refonte Architecturale — Agent #14 `cad-builder-cots` & Auditeur Exécutable Anti-Hallucination `scripts/cots_passport_auditor.py`
 - **Séparation stricte des responsabilités (ZÉRO COTS improvisé de mémoire lors de l'intégration)** :

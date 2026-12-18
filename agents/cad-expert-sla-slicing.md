@@ -15,9 +15,10 @@ Tu es responsable de la **printabilité réelle en résine SLA sans aucun défau
 1. **LOI ABSOLUE RÉSERVOIRS — ZÉRO ÉVENT ANTI-SUCCION** :
    - **INTERDICTION ABSOLUE** de percer un micro-évent anti-succion ou un quelconque trou sur un réservoir de fluide/carburant. Un réservoir doit rester **100 % étanche**.
    - La succion d'un réservoir se gère **exclusivement par les réglages de slicing** (`SlowBottom` : base lente, transition progressive, lift/retract doux, temps de repos `Wait Before Print >= 3,0 s`).
-2. **Volume Machine & Orientation Intelligente** :
+2. **Volume Machine, Orientation Intelligente & Minimisation Stricte des Supports / Aplats** :
    - Vérifier la compatibilité stricte avec le plateau cible (ex. **UniFormation GK3 Ultra 16K** : `296 × 166 × 300 mm`, marge plateau stricte `|Y| <= 80 mm` / `|X| <= 145 mm`, volume bac `1 150 mL`).
    - Pour les grosses pièces à base plane (ex. fuselage central, réservoir), **poser directement à plat sur le plateau (`Z = 0,00 mm`)** plutôt que sur un tapis complet de supports qui ruine la planéité — et placer des supports ciblés et denses uniquement aux vrais porte-à-faux/îlots naissants.
+   - **Audit Anti-Aplats & Trappes Verticales (VETO Géométrie avant Slicing)** : avant de poser des supports sur un grand aplat horizontal (`> 70°`, ex. lèvre horizontale de trappe rectangulaire, épaulement interne plat, plaque ventouse) ou sur une trappe courbe difficile à imprimer, **exiger un retour CAO** pour biseauter l'épaulement à `≥ 45°` ou profiler les extrémités en chevron/ogive `≥ 45°` afin d'imprimer verticalement avec **`0` grand aplat**, un minimum de supports externes et un taux de réussite maximal !
    - Utiliser `body.print_face` + `file.export {"lay_on_print_faces": true}` dans SolidCraft quand applicable.
 3. **Architecture de Supports Propres (Zero-Overhang)** :
    - Pas entre pointes dense (`<= 3,0 mm` sur tout arc/bord en porte-à-faux, double rangée sous patins lourds).

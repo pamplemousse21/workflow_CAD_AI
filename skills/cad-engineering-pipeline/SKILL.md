@@ -1,9 +1,9 @@
 ---
 name: cad-engineering-pipeline
-description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 14 agents spécialisés du plugin cad-engineering-studio (SolidCraft MCP + FreeCAD fallback + cots_passport_auditor.py + dfm_geometry_auditor.py + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
+description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 15 agents spécialisés du plugin cad-engineering-studio (SolidCraft MCP + FreeCAD fallback + cots_passport_auditor.py + dfm_geometry_auditor.py + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
 ---
 
-# Pipeline Complet de Conception CAO Assistée par IA (14 Agents)
+# Pipeline Complet de Conception CAO Assistée par IA (15 Agents)
 
 Ce runbook définit le **GOAL standard réutilisable** pour concevoir, simuler, auditer et livrer n'importe quelle pièce ou sous-ensemble mécanique/aéronautique imprimable en résine SLA (ou usinable) avec une qualité industrielle et **zéro patch**.
 
@@ -19,10 +19,10 @@ flowchart TD
     P1B --> P2["Phase 2: Construction 3D SolidCraft MCP<br/>mechanical + classA-surface + harness-plumbing"]
     P2 --> R2{"Jalon R2<br/>cad-redteam-auditor (COTS + DFM + 6-DDL)"}
     R2 -->|VETO| P2
-    R2 -->|GO| P3["Phase 3: 7 Experts VETO Contradictoires<br/>Zébrure | CFD 3D | FEM | DFM | Tôlerie-CNC | Routage | Visserie"]
+    R2 -->|GO| P3["Phase 3: 8 Experts VETO Contradictoires<br/>Zébrure | CFD | FEM | DFM/Imprimabilité | Tôlerie | Routage | Visserie | DFA Assemblage & BOM"]
     P3 --> R3{"Jalon R3<br/>0 VETO & anti-régression ?"}
     R3 -->|VETO| P2
-    R3 -->|GO 7/7 PASS| P5["Phase 5: cad-expert-sla-slicing<br/>Supports >=45°, Audit 0.10mm, 0 évent réservoir"]
+    R3 -->|GO 8/8 PASS| P5["Phase 5: cad-expert-sla-slicing<br/>Supports >=45°, Audit 0.10mm, 0 évent réservoir"]
     P5 --> VAL["Validation visuelle supports par l'Utilisateur"]
     VAL --> R4{"Jalon Final R4<br/>cad-redteam-auditor"}
     R4 -->|GO| LIV["Livraison: PDF complet + ZIP STEP + .ctb/.lys"]

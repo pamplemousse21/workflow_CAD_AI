@@ -1,6 +1,6 @@
-# CAD Engineering Studio — Plugin Antigravity (SolidCraft MCP + 14 Agents)
+# CAD Engineering Studio — Plugin Antigravity (SolidCraft MCP + 15 Agents)
 
-> **Équipe industrielle autonome de 14 agents CAO / Aéro / Mécanique / COTS Anti-Hallucination / Câblage-Plomberie / Tôlerie-CNC / Visserie EN STOCK / FEM / CFD / Impression 3D**, conçue pour **[Antigravity](https://antigravity.google/)** (optimisée pour **Gemini 4 Neon**) et pilotant **SolidCraft** via **MCP** (mode pont temps réel ou headless), avec filet de sécurité **FreeCAD OCCT**, **auditeurs exécutables COTS & DFM**, **Gmsh + CalculiX (FEM)**, **OpenFOAM (CFD)** et **Lychee Slicer (SLA)**.
+> **Équipe industrielle autonome de 15 agents CAO / Aéro / Mécanique / COTS Anti-Hallucination / DFA Assemblage Humain & Optimiseur BOM / Câblage-Plomberie / Tôlerie-CNC / Visserie EN STOCK / FEM / CFD / Impression 3D**, conçue pour **[Antigravity](https://antigravity.google/)** (optimisée pour **Gemini 4 Neon**) et pilotant **SolidCraft** via **MCP** (mode pont temps réel ou headless), avec filet de sécurité **FreeCAD OCCT**, **auditeurs exécutables COTS & DFM**, **Gmsh + CalculiX (FEM)**, **OpenFOAM (CFD)** et **Lychee Slicer (SLA)**.
 
 ---
 
@@ -18,7 +18,7 @@ Concevoir une pièce mécanique ou aéronautique exploitable avec une IA échoue
 
 ---
 
-## Architecture du pipeline (14 Agents)
+## Architecture du pipeline (15 Agents)
 
 ```mermaid
 flowchart TD
@@ -30,10 +30,10 @@ flowchart TD
     P1B --> P2["Phase 2 : Construction 3D SolidCraft MCP<br/>mechanical + classA-surface + harness-plumbing"]
     P2 --> R2{"Jalon R2<br/>cad-redteam-auditor (COTS + DFM + 6-DDL + Cinématique)"}
     R2 -->|VETO| P2
-    R2 -->|GO| P3["Phase 3 : 7 Experts VETO Contradictoires<br/>Zébrure | CFD 3D | FEM | DFM | Tôlerie-CNC | Routage | Visserie"]
+    R2 -->|GO| P3["Phase 3 : 8 Experts VETO Contradictoires<br/>Zébrure | CFD | FEM | DFM/Imprimabilité | Tôlerie | Routage | Visserie | DFA Assemblage & BOM"]
     P3 --> R3{"Jalon R3<br/>0 VETO & anti-régression ?"}
     R3 -->|VETO| P2
-    R3 -->|GO 7/7 PASS| P5["Phase 5 : Fabrication / Slicing<br/>cad-expert-sla-slicing"]
+    R3 -->|GO 8/8 PASS| P5["Phase 5 : Fabrication / Slicing<br/>cad-expert-sla-slicing"]
     P5 --> VAL["Validation visuelle par l'Utilisateur"]
     VAL --> R4{"Jalon Final R4<br/>cad-redteam-auditor"}
     R4 -->|GO| LIV["Livraison : PDF complet + ZIP STEP + fichiers machine"]
@@ -56,7 +56,7 @@ flowchart TD
 | **Auditeur #1** | `scripts/dfm_geometry_auditor.py` | Détecteur B-Rep générique des cloisons papier (`< 1,8–2,0 mm`), demi-lunes, balafres et surplombs (`EXIT 0 / 2`) |
 | **Auditeur #2** | `scripts/cots_passport_auditor.py` | Porte exécutable Anti-Hallucination COTS : 0 STEP orphelin, URLs Internet, vraies photos, Side-by-Side distinct, BBox OCCT (`EXIT 0 / 2`) |
 
-### Les 14 Agents spécialisés (`agents/`)
+### Les 15 Agents spécialisés (`agents/`)
 
 | # | Agent | Pouvoir | Mission principale |
 | :-: | :--- | :--- | :--- |
@@ -70,10 +70,11 @@ flowchart TD
 | 7 | `cad-expert-zebra-surface` | **VETO #1** | Analyse Zébrure (`inspect.zebra`), continuité G1/G2, monotonie courbure, coupes internes anti-voile |
 | 8 | `cad-expert-aero-cfd` | **VETO #2** | CFD 3D OpenFOAM sur solide réel (`Cd`, pertes de charge, débit, chasse active aux défauts locaux) |
 | 9 | `cad-expert-fem-thermal` | **VETO #3** | FEM 3D CalculiX + Gmsh (`SF ≥ 1,30` / marge ≥ 30 %) & tenue thermique vs `HDT` |
-| 10 | `cad-expert-materials-dfm` | **VETO #4** | Résines/matériaux, bilan masse, `dfm_geometry_auditor.py`, `0,000 mm³`, isostatisme 6-DDL (`0 DOF`), scan 100 % faces |
+| 10 | `cad-expert-materials-dfm` | **VETO #4** | Résines/matériaux, bilan masse, `dfm_geometry_auditor.py`, imprimabilité globale (trappes `≥ 45°`, anti-aplats), 6-DDL, `0,000 mm³` |
 | 11 | `cad-expert-sheetmetal-cnc` | **VETO #5** | Découpe CNC/Laser 2D, pliage atelier simple (`≤ 1` pli/bout), flambement `b/t`, isostatisme, DXF |
 | 12 | `cad-expert-fasteners-hardware` | **VETO #7** | Sourcing EN STOCK visserie ISO/DIN + joncs/profilés, BOM incrémentale vivante & 3D ISO/DIN haute fidélité |
-| 13 | `cad-expert-sla-slicing` | **VETO Slicing** | Slicing SLA Zero-Overhang (`0` îlot à `0,10 mm`, supports `≥ 45°`, `0` évent réservoir) & livrables |
+| 13 | `cad-expert-dfa-assembly-bom` | **VETO #8** | Assemblage humain pas-à-pas DFA, accès outils/doigts, écrous captifs anti-éjection, maintenabilité & passe optimisation globale/BOM |
+| 14 | `cad-expert-sla-slicing` | **VETO Slicing** | Slicing SLA Zero-Overhang (`0` îlot à `0,10 mm`, supports `≥ 45°`, `0` évent réservoir) & livrables |
 
 ---
 
