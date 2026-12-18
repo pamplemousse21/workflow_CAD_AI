@@ -2,6 +2,14 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [1.6.0] — 2026-12-18
+### Ajouté — Nouvel Agent #13 `cad-expert-fasteners-hardware` (VETO #7 Visserie Cergy-Vis, Joncs Fibre Leroy Merlin & CAO 3D ISO/DIN HQ)
+- **Nouvel agent spécialisé `cad-expert-fasteners-hardware`** (13e agent de l'équipe) :
+  - **Sourcing réel EN STOCK obligatoire** : **Cergy-Vis (`cergy-vis.fr`)** pour 100 % de la visserie/écrous/rondelles/tiges/goupilles ET **Leroy Merlin (`leroymerlin.fr`)** (ou fournisseur composite/métal FR) pour les **joncs/tubes fibre de verre ou carbone & profilés alu U** — avec SKU / code article exact, statut stock, conditionnement, prix et lien direct (zéro longueur introuvable ni référence inventée).
+  - **BOM incrémentale vivante** (`BOM_Quincaillerie_Visserie_Tubes.{json,md,csv}`) maintenue au fur et à mesure du projet.
+  - **Rationalisation & ingénierie visserie** : harmonisation des longueurs/diamètres, convention rigoureuse `L` incluant tête (`DIN 7991`) vs sous tête (`DIN 912`/`ISO 7380`), engagement `≥ 1,5 D` en Alu 7075, `DIN 980` tout-métal obligatoire au-delà de `120 °C`, rondelles anti-matage polymère.
+  - **Reconstruction CAO 3D Haute Fidélité Normée ISO/DIN** : génère des `.step` unitaires exacts pour chaque référence achetée (vraie empreinte 6 pans creux `s × t`, chanfreins `30°/45°`, bague polyamide Nylstop distincte, alésages noyau) + planche catalogue visuelle.
+
 ## [1.5.2] — 2026-12-18
 ### Ajouté — Outil Générique de Détection Automatique DFM 3D (`scripts/dfm_geometry_auditor.py`)
 - **Nouvel auditeur géométrique B-Rep générique & agnostique (`scripts/dfm_geometry_auditor.py`)** exécutable en 1 commande via FreeCAD CLI (`freecadcmd`) sans aucune dépendance externe :
