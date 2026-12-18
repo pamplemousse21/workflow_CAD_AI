@@ -1,6 +1,6 @@
-# CAD Engineering Studio — Plugin Antigravity (SolidCraft MCP + 11 Agents)
+# CAD Engineering Studio — Plugin Antigravity (SolidCraft MCP + 12 Agents)
 
-> **Équipe industrielle autonome de 11 agents CAO / Aéro / Mécanique / Tôlerie-CNC / FEM / CFD / Impression 3D**, conçue pour **[Antigravity](https://antigravity.google/)** (optimisée pour **Gemini 4 Neon**) et pilotant **SolidCraft** via **MCP** (mode pont temps réel ou headless), avec filet de sécurité **FreeCAD OCCT**, **Gmsh + CalculiX (FEM)**, **OpenFOAM (CFD)** et **Lychee Slicer (SLA)**.
+> **Équipe industrielle autonome de 12 agents CAO / Aéro / Mécanique / Câblage-Plomberie / Tôlerie-CNC / FEM / CFD / Impression 3D**, conçue pour **[Antigravity](https://antigravity.google/)** (optimisée pour **Gemini 4 Neon**) et pilotant **SolidCraft** via **MCP** (mode pont temps réel ou headless), avec filet de sécurité **FreeCAD OCCT**, **Gmsh + CalculiX (FEM)**, **OpenFOAM (CFD)** et **Lychee Slicer (SLA)**.
 
 ---
 
@@ -13,12 +13,12 @@ Concevoir une pièce mécanique ou aéronautique exploitable avec une IA échoue
 1. **PRD + Paramètres Maîtres + Master Sketches pérennes** (`0 DOF`, **zéro punaise rouge `Fix`**, contraintes géométriques maximisées) avant la moindre extrusion 3D.
 2. **Construction 3D paramétrique propre** dans SolidCraft (timeline éditable, nommage topologique persistant, contrôle visuel multi-angles).
 3. **5 Experts VETO indépendants** qui auditent la géométrie 3D **réelle** (jamais un modèle analytique triché) et bloquent la livraison tant qu'il reste un seul défaut.
-4. **Auditeur Red-Team indépendant (Jalons R1 → R4)** qui recadre l'équipe, vérifie l'absence de régression entre disciplines et garantit l'hygiène système (`≥ 30 %` de RAM libre).
+4. **Auditeur Red-Team indépendant (Jalons R1 → R4)** qui recadre l'équipe, vérifie l'absence de régression entre disciplines et garantit l'hygiène système (`≥ 15 %` de RAM libre).
 5. **Boucle corrective récursive** jusqu'à `0 VETO`, suivie de la préparation fabrication (SLA/FDM/CNC-DXF) et du dossier complet (PDF + ZIP STEP).
 
 ---
 
-## Architecture du pipeline (11 Agents)
+## Architecture du pipeline (12 Agents)
 
 ```mermaid
 flowchart TD
@@ -26,8 +26,8 @@ flowchart TD
     M --> P1["Phase 1 : cad-architect-sketch<br/>PRD + Paramètres + Master Sketches (0 Fix)"]
     P1 --> R1{"Jalon R1<br/>cad-redteam-auditor"}
     R1 -->|VETO| P1
-    R1 -->|GO| P2["Phase 2 : Construction 3D SolidCraft MCP<br/>cad-builder-mechanical + cad-builder-classA-surface"]
-    P2 --> R2{"Jalon R2<br/>cad-redteam-auditor"}
+    R1 -->|GO| P2["Phase 2 : Construction 3D SolidCraft MCP<br/>mechanical + classA-surface + harness-plumbing"]
+    P2 --> R2{"Jalon R2<br/>cad-redteam-auditor (6-DDL + Cinématique)"}
     R2 -->|VETO| P2
     R2 -->|GO| P3["Phase 3 : 5 Experts VETO Contradictoires<br/>Zébrure | CFD 3D | FEM CalculiX | Matériaux/DFM | Tôlerie-CNC"]
     P3 --> R3{"Jalon R3<br/>0 VETO & anti-régression ?"}
@@ -49,22 +49,25 @@ flowchart TD
 | **Règles actives** | `rules/AGENTS.md` | Lois d'ingénierie globales injectées dès que le plugin est actif |
 | **Skill #1** | `skills/cad-engineering-pipeline/SKILL.md` | Runbook / GOAL complet de conception de A à Z |
 | **Skill #2** | `skills/solidcraft-fem-cfd-loop/SKILL.md` | Boucle fermée SolidCraft ↔ Gmsh/CalculiX & OpenFOAM via STEP AP242 / 3MF-tagged |
+| **Skill #3** | `skills/cad-seal-gasket-design/SKILL.md` | Étanchéité, joints continus en rigole et fermetures directes compactes |
+| **Skill #4** | `skills/cad-cots-reconstruction/SKILL.md` | Reconstruction CAO 3D haute fidélité de composants du commerce (datasheets + photos multi-angles + keep-outs câbles) |
 
-### Les 11 Agents spécialisés (`agents/`)
+### Les 12 Agents spécialisés (`agents/`)
 
 | # | Agent | Pouvoir | Mission principale |
 | :-: | :--- | :--- | :--- |
-| 0 | `cad-master-orchestrator` | Chef d'orchestre | Pilote les phases 0 à 6, arbitre les experts VETO, veille à la RAM (`≥ 30 %` libre) |
-| 1 | `cad-redteam-auditor` | **VETO global** | Contrôle les jalons R1–R4, traque les « patchs sur patchs », points `Fix` et tricheries |
+| 0 | `cad-master-orchestrator` | Chef d'orchestre | Pilote les phases 0 à 6, arbitre les experts VETO, veille à la RAM (`≥ 15 %` libre) |
+| 1 | `cad-redteam-auditor` | **VETO global** | Contrôle les jalons R1–R4, anti-régression `Vn→Vn+1`, isostatisme 6-DDL (`0 DOF`), cinématique, zéro `Fix` |
 | 2 | `cad-architect-sketch` | Architecte | PRD chiffré, table de paramètres maîtres, Master Sketches (`0 DOF`, `0 Fix`) |
-| 3 | `cad-builder-mechanical` | Bâtisseur 3D | Châssis, baies techniques, brides, fûts de maintien, visserie, assemblages SolidCraft |
-| 4 | `cad-builder-classA-surface` | Bâtisseur Surfacique | Peaux G1/G2, lofts multi-sections, conduits étanches, entrées d'air *Surface-First* |
-| 5 | `cad-expert-zebra-surface` | **VETO #1** | Analyse Zébrure (`inspect.zebra`), continuité G1/G2, coupes internes anti-voile |
-| 6 | `cad-expert-aero-cfd` | **VETO #2** | CFD 3D OpenFOAM sur solide réel (`Cd`, pertes de charge, débit, distorsion) |
-| 7 | `cad-expert-fem-thermal` | **VETO #3** | FEM 3D CalculiX + Gmsh (`SF ≥ 1,30` / marge ≥ 30 %) & tenue thermique vs `HDT` |
-| 8 | `cad-expert-materials-dfm` | **VETO #4** | Résines/matériaux, bilan masse, `0,000 mm³` collision, zéro insert à chaud en SLA, câblage |
-| 9 | `cad-expert-sheetmetal-cnc` | **VETO #5** | Découpe CNC/Laser 2D, pliage atelier simple (`≤ 1` pli/bout), flambement `b/t`, isostatisme, DXF |
-| 10 | `cad-expert-sla-slicing` | **VETO Slicing** | Slicing SLA Zero-Overhang (`0` îlot à `0,10 mm`, supports `≥ 45°`, `0` évent réservoir) & livrables |
+| 3 | `cad-builder-mechanical` | Bâtisseur 3D | Châssis, baies FDM `0` support, brides, mécanismes réels (`R-S-S-R`), visserie, assemblages SolidCraft |
+| 4 | `cad-builder-classA-surface` | Bâtisseur Surfacique | Peaux G1/G2, Loi #8 zéro-bosse/zéro-Runge, conduits étanches, entrées d'air *Surface-First*, Karman |
+| 5 | `cad-builder-harness-plumbing` | **Bâtisseur & VETO Routage** | Faisceaux, durites creuses coaxiales évasées sur tétines, raccords 3D HQ creux (OEM retirés), `R_min`, enfilage connecteurs |
+| 6 | `cad-expert-zebra-surface` | **VETO #1** | Analyse Zébrure (`inspect.zebra`), continuité G1/G2, monotonie courbure, coupes internes anti-voile |
+| 7 | `cad-expert-aero-cfd` | **VETO #2** | CFD 3D OpenFOAM sur solide réel (`Cd`, pertes de charge, débit, chasse active aux défauts locaux) |
+| 8 | `cad-expert-fem-thermal` | **VETO #3** | FEM 3D CalculiX + Gmsh (`SF ≥ 1,30` / marge ≥ 30 %) & tenue thermique vs `HDT` |
+| 9 | `cad-expert-materials-dfm` | **VETO #4** | Résines/matériaux, bilan masse, `0,000 mm³`, isostatisme 6-DDL (`0 DOF`), scan 100 % faces interne/externe SLA/FDM |
+| 10 | `cad-expert-sheetmetal-cnc` | **VETO #5** | Découpe CNC/Laser 2D, pliage atelier simple (`≤ 1` pli/bout), flambement `b/t`, isostatisme, DXF |
+| 11 | `cad-expert-sla-slicing` | **VETO Slicing** | Slicing SLA Zero-Overhang (`0` îlot à `0,10 mm`, supports `≥ 45°`, `0` évent réservoir) & livrables |
 
 ---
 

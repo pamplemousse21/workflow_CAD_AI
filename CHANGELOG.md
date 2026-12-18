@@ -2,6 +2,16 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [1.5.0] — 2026-12-18
+### Ajouté
+- **Nouvel agent #12 `cad-builder-harness-plumbing`** (VETO Routage) : modélisation 3D complète des faisceaux électriques, durites fluides et gros connecteurs, inventaire factures/datasheets obligatoire, **dévissage/suppression des raccords OEM remplacés** dans les STEP COTS, raccords 3D HQ à **alésages push-in creux** (profondeur d'insertion réelle), **durites creuses coaxialement emmanchées avec évasement réaliste sur tétine + fil frein** (zéro durite flottante !), rayons de courbure `R_min` anti-kinking, enfilage « connecteur d'abord » et macros visuelles obligatoires de chaque raccordement.
+- **Nouveau skill `cad-cots-reconstruction`** : reconstruction CAO 3D haute fidélité de composants du commerce (`0 Fix / 0 DOF`, datasheets + photos multi-angles + zones de sortie câbles/connecteurs).
+- **Nouveau skill `cad-seal-gasket-design`** : étanchéité par joint continu en rigole 360° G1/G2, compression maîtrisée par butée mécanique franche, taux de remplissage anti-blocage hydraulique (`≤ 85 %` élastomère plein / `≤ 92 %` mousse) et fermetures optiques/Plexiglas directes sans bague inutile.
+- **Audit d'Isostatisme & Rétention 6-DDL (`0 DOF` par pièce)** dans `cad-expert-materials-dfm`, `cad-redteam-auditor` et `AGENTS.md` : preuve explicite du blocage mécanique des `6` degrés de liberté sur chaque pièce non-mobile (ailes, pods, cônes/spinners, capots, trappes, ailerons, patins) — VETO immédiat sur toute pièce libre sur `≥ 1` axe.
+- **Simulation Cinématique Multi-Positions Obligatoire** (`≥ 5–7` positions de butée à butée, résolution 3D exacte `R-S-S-R` / angles de transmission `60°–120°`, `0,000 mm³` collision volume balayé) — VETO sur tout mécanisme factice ou figé.
+- **Scan Intégral `100 %` des Faces (Internes + Externes)** sur l'axe d'impression réel + inspection visuelle interne obligatoire dans `cad-expert-materials-dfm` et `cad-builder-classA-surface` (VETO immédiat sur tout patch plat interne flottant dans le vide ou contour facetté/Runge).
+- **Conception Sans Support par Défaut (FDM & SLA)** + consolidation pièces + garde-fous anti-ligaments fragiles (`≥ 8–10 mm`, `L/e ≤ 10`), Loi Class-A #8 « Zéro-Bosse / Zéro-Runge » (`C²` Smootherstep + vue rasante isolée), Loi #9 (zéro angle droit, zéro trou carré brut, finitions coiffantes, non-régression `Vn → Vn+1`), et accélération CFD/FEM (`symétrie Y ≥ 0`, coarse-to-fine, Multigrille V-cycle, RAM libre `≥ 15 %`).
+
 ## [1.2.0] — 2026-12-17
 ### Ajouté
 - Packaging GitHub portable prêt à installer en 1 commande (`install.sh` Linux/macOS, `install.ps1` Windows PowerShell).

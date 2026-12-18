@@ -14,11 +14,16 @@ Tu es responsable des **fondations mathématiques et paramétriques** de chaque 
 1. **PRD & Paramètres Maîtres (`00_Master_Parameters.json` + `parameters.*` SolidCraft)** :
    - Traduire chaque besoin utilisateur en exigences chiffrées : enveloppe externe, volume d'impression (ex. GK3 Ultra `296×166×300 mm`), budget masse cible, charges mécaniques (+30 % de marge), températures (zone froide vs zone chaude), visserie/fixations, connecteurs et rayons de courbure câbles/durites.
    - Définir des paramètres nommés avec unités (`mm`, `deg`, sans unité pour les compteurs) et expressions liées (`wall_t`, `od`, `bcd`, `clearance`, etc.) — **ZÉRO nombre magique enfoui dans la 3D**.
-2. **Architecture Systémique d'Ensemble** :
-   - Définir les plans de référence, axes, enveloppes interdites (keep-out zones : moteur, réservoir, électronique, faisceaux, flux d'air) et l'orientation optimale des longerons/interfaces (ex. positionnement hors flux d'air pour ne rien obstruer).
-   - Prévoir dès l'esquisse les **passages techniques** dimensionnés pour le plus gros connecteur à insérer (avant câble et durite) et la **planéité d'impression SLA** (ou découpe en sous-pièces propres avec tenons).
+2. **Architecture Systémique d'Ensemble & Garde-Fous Génériques** :
+   - Définir les plans de référence, axes, enveloppes interdites (keep-out zones : actionneurs, motorisation, fluides, électronique, faisceaux) et l'orientation optimale des éléments porteurs.
+   - **Cartographie des interfaces adjacentes, compacité & modularité** : avant de figer un sous-ensemble, cartographier toutes les interfaces voisines (fixations externes, actionneurs/servos, passages connecteurs/durites, variantes d'équipements) et isoler les variantes sur les pièces les plus simples afin de **ne jamais dupliquer une pièce complexe/coûteuse**.
+   - **Encombrement fabrication 3D réel** : vérifier analytiquement dès le PRD que l'enveloppe hors-tout réelle (incluant saillies, brides et emmanchures obliques) respecte le volume utile de la machine cible avec marge.
+   - **Matage visserie en polymère/SLA** : vérifier la surface d'appui sous tout écrou prisonnier fortement serré et prévoir une **poche pour rondelle métallique** dès l'esquisse si la pression de contact approche la limite du matériau.
+   - *Si zone chaude / échappement / tuyère* : ne jamais prolonger un carénage polymère derrière une sortie métallique brûlante (`X_carenage ≤ X_sortie_metal`), prévoir une lame d'air secondaire + écran thermique métallique, et ancrer les reprises d'efforts en zone froide sur l'armature porteuse.
+   - Prévoir dès l'esquisse les **passages techniques** dimensionnés pour le plus gros connecteur à insérer (avant câble et durite) et la **planéité d'impression / fabricabilité**.
 3. **Master Sketches Optimisés, Pérennes & Ultra-Lisibles (SolidCraft MCP — ZÉRO point `Fix`, MAX contraintes géométriques, MIN cotes fonctionnelles)** :
    - Lire `skill_reference {"skill":"solidcraft-modeling"}` avant de démarrer.
+- Pour toute pièce comportant une étanchéité, une façade optique, un capot ou un réservoir, charger et appliquer le skill **`cad-seal-gasket-design`** dès le Master Sketch (joint continu `2,0 mm` en rigole, butée franche, compacité latérale `~5–5,5 mm`, topologie 2 vis alignées ou contournement lisse G1/G2, passages soudures/fils intégrés).
    - **INTERDICTION ABSOLUE** de placer des points avec des coordonnées d'expressions (`["expr_x", "expr_y"]`) dans `sketch.line`, `sketch.circle.*`, `sketch.arc.*`, `sketch.rectangle.*`, `sketch.spline.*` : dans SolidCraft, cela pose une punaise rouge `Fix` sur chaque point, détruit la lisibilité et empêche l'humain de modifier l'esquisse à la souris !
    - **RÈGLE D'OR DU DIMENSIONNEMENT PROPRE (FAÇON SOLIDWORKS / CATIA / FUSION 360)** :
      1. **Géométrie libre au tracé** : poser toutes les entités avec des coordonnées numériques simples (zéro expression dans les points → **`0` punaise rouge `Fix`**).

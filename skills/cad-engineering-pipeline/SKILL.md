@@ -30,13 +30,14 @@ flowchart TD
 ## Exécution étape par étape
 
 ### Étape 0 — Pré-vol & Hygiène
-1. Vérifier la RAM disponible (`free -m`) : maintenir **`>= 30 %` de RAM libre** tout au long du projet.
+1. Vérifier la RAM disponible (`free -m`) : maintenir **`>= 15 %` de RAM libre** tout au long du projet.
 2. Vérifier la connexion au serveur MCP **`cad-studio-solidcraft`** (appeler `inspect_design {"measure":false,"sketches":false}`).
    - Si SolidCraft Desktop est ouvert en pont live avec un document actif, demander confirmation avant `new_design`/`open`.
    - Charger la référence rapide via `skill_reference {"skill":"solidcraft-modeling"}`.
 3. Déléguer le pilotage global à **`cad-master-orchestrator`** (ou suivre ce pipeline directement en invoquant les sous-agents listés ci-dessous via `invoke_subagent`).
 
 ### Étape 1 — PRD, Paramètres Maîtres & Master Sketches (`cad-architect-sketch` → R1)
+- Si la conception comporte une étanchéité, une façade optique, un capot ou un réservoir, **charger et appliquer le skill `cad-seal-gasket-design`** dès le Master Sketch (joint continu `2,0 mm` en rigole, butée franche, compacité maximale, zéro bague superflue, passages fils/soudures intégrés).
 - Invoquer **`cad-architect-sketch`** pour produire :
   - le **PRD** (exigences fonctionnelles, masses max, marges ≥ 30 %, thermique, connecteurs/durites, volume imprimante) ;
   - le JSON de paramètres maîtres + les `parameters.*` SolidCraft ;
@@ -69,7 +70,7 @@ flowchart TD
 - **Montrer les aperçus supports à l'utilisateur** pour accord avant lancement machine.
 
 ### Étape 5 — Jalon Final R4 & Packaging Livrables
-- Passer le **Jalon R4 (`cad-redteam-auditor`)** (hygiène RAM >= 30 %, `0` processus zombie, `.bak*` intouchés, conformité PRD 100 %).
+- Passer le **Jalon R4 (`cad-redteam-auditor`)** (hygiène RAM >= 15 %, `0` processus zombie, `.bak*` intouchés, conformité PRD 100 %).
 - Livrer :
   1. **Dossier complet PDF illustré** (vues 3D, coupes, Zébrure, graphiques FEM/CFD, mix résine, BOM, plan d'impression).
   2. **Archive ZIP partageable** (`01_Assemblage_Complet/*.step` manipulable + `.sc`, `02_Pieces_Unitaires_STEP/*.step`, `03_Datasheets_et_Dossier/`).

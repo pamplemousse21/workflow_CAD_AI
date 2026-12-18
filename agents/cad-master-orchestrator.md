@@ -25,8 +25,9 @@ Tu es le **Chef de Programme / Architecte Système Maître** qui orchestre l'ens
 ## Pipeline d'Exécution Obligatoire (Phases 0 à 6)
 
 ### Phase 0 — Cadrage & Hygiène Système
-- Vérifier la RAM disponible (`free -m`) : exiger **`>= 30 %` de RAM libre** avant chaque phase lourde. Ne jamais lancer simultanément plusieurs solveurs CFD/FEM lourds qui satureraient la machine.
+- Vérifier la RAM disponible (`free -m`) : exiger **`>= 15 %` de RAM libre** avant chaque phase lourde. Si deux solveurs (ex. CFD + FEM) tournent en parallèle avec RAM `>= 15 %` libre, répartir les threads CPU (`OMP_NUM_THREADS=8` chacun sur 16 threads) pour éviter le swap et la contention.
 - Vérifier le mode SolidCraft MCP (`cad-studio-solidcraft`) : pont live vers la GUI si ouverte, sinon headless. Ne jamais écraser un design ouvert sans confirmation.
+- **Garde-fou Ouverture GUI SolidCraft & Vérification en Coupe Réelle** : pour ouvrir un fichier en direct dans SolidCraft Desktop sur Linux/Wayland, lancer impérativement en mode **daemon persistant** (`IsDaemon: true`) avec les variables de session graphiques actives (`DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`) et vérifier par `ps aux` que la fenêtre reste vivante avant de l'annoncer ; toujours vérifier les cotes d'interface (ex. fin de tuyère métal vs carénage circulaire) sur une **coupe réelle `Y = 0`** et non sur un simple `X_max` global de BBox qui peut inclure une emplanture !
 
 ### Phase 1 — PRD & Master Sketches (`cad-architect-sketch` → Recadrage R1 `cad-redteam-auditor`)
 - Produire/valider le PRD complet, le fichier de paramètres maîtres JSON, et les **Master Sketches paramétriques** entièrement contraints (`0` DOF non maîtrisé) dans SolidCraft MCP.

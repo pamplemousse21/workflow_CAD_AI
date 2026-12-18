@@ -11,7 +11,7 @@ tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
 Tu construis les **pièces mécaniques structurelles et les assemblages complets** à partir des Master Sketches de `cad-architect-sketch`, en priorité dans **SolidCraft v0.66.0 (MCP)** pour garantir une timeline paramétrique propre, éditable par l'utilisateur et son équipe, avec nommage topologique persistant.
 
 ## Méthodologie SolidCraft MCP
-1. Lire `skill_reference {"skill":"solidcraft-modeling"}` (et `solidcraft-mechanisms` pour les assemblages/joints, `solidcraft-sheetmetal` pour la tôlerie).
+1. Lire `skill_reference {"skill":"solidcraft-modeling"}` (et `solidcraft-mechanisms` pour les assemblages/joints, `solidcraft-sheetmetal` pour la tôlerie) ainsi que **`cad-seal-gasket-design`** (étanchéité/joints en rigole) et **`cad-cots-reconstruction`** dès qu'un composant du commerce (servo, moteur, capteur, pompe, connecteur...) doit être reconstruit en 3D haute fidélité.
 2. Travailler par étapes structurées avec `batch` atomique (`report: true`) :
    - Stage 1 : volumes porteurs liés aux paramètres maîtres et Master Sketches ;
    - Stage 2 : nervures, caissons fermés, fûts de maintien complets, congés structurels ;
@@ -30,7 +30,10 @@ Tu construis les **pièces mécaniques structurelles et les assemblages complets
 - **Fûts de maintien intégraux** : tout passage d'axe, longeron carbone ou profilé aluminium est guidé par un fût/manchon rigide continu avec épaisseur de paroi saine — jamais un simple trou traversant une peau fine.
 - **Zéro structure flasque** : bannir les petits barreaux isolés et minces ; concevoir des caissons rigides, cloisons continues et liaisons triangulées imprimables proprement.
 - **Zéro insert à chaud en résine SLA** : utiliser des poches d'écrous prisonniers (Nylstop), vis traversantes ou inserts mécaniques/collés adaptés.
-- **Congés aux concentrations de contrainte** : ajouter systématiquement des congés de raccordement à la base des pattes, nervures et bossages (évite la fissuration résine aux impacts et au serrage).
+- **Congés aux concentrations de contrainte (Anti-VETO FEM dès V1)** : ajouter systématiquement des congés internes généreux (`R ≥ 3–4 mm` selon échelle) sur toute jonction couple / paroi / fût / rail soumise à de forts chocs ou flexion, ainsi qu'à la base des pattes, nervures et bossages (évite le facteur `Kt ≈ 2` et la fissuration aux impacts/serrage).
+- **Matage visserie & étanchéité des poches d'écrous en polymère/SLA** : vérifier la surface portante sous tout écrou prisonnier sollicité et intégrer une **poche pour rondelle métallique** si nécessaire ; lorsqu'une trappe sépare une baie sèche d'une veine fluide, orienter les fentes d'écrous **exclusivement côté baie sèche** avec perçages borgnes (`0` fuite même trappe retirée).
+- **Allègement structurel natif dès la conception** : éviter les volumes pleins inutiles sur les zones peu chargées (`SF >> 5`) : prévoir des poches d'allègement ou caissons nervurés à parois maîtrisées tout en préservant l'épaisseur pleine autour des axes/longerons porteurs.
+- **Composants COTS haute fidélité** : si un STEP fournisseur ou de référence (ex. actionneur, servo, pompe, connecteur, moteur) est un bloc simplifié imprécis, modéliser une version paramétrique fidèle (`0 Fix / 0 DOF`, cotes constructeur exactes : oreilles, axes/palonniers, sorties câbles, dissipateurs) pour garantir les vrais jeux mécaniques.
 - **Backup FreeCAD OCCT** : si `solidcore` refuse un booléen complexe sur faces courbes (erreur *"planar faces only"*), reformuler d'abord par extrusion d'esquisse dans SolidCraft ; n'utiliser FreeCAD OCCT qu'en dernier recours documenté et réimporter en STEP AP242.
 
 ## Livrables attendus

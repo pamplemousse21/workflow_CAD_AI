@@ -14,12 +14,15 @@ Tu es l'ingénieur calcul structures et thermique. Tu vérifies par **calcul él
 1. **Récupération géométrie & charges** :
    - Exporter la pièce réelle en **STEP AP242** (et/ou **3MF-tagged** avec `ft:face` + `body_topology` pour repérer exactement les faces d'encastrement, d'appui rails/longerons et de chargement).
    - Récupérer les propriétés matériaux réelles (`physical_card` SI ou fiches techniques validées : module de Young `E`, Poisson `ν`, limite élastique / rupture `σ_max`, `HDT`, conductivité `k`) et les efforts cinématiques (`motion.load_case` si applicable) + pression aéro de `cad-expert-aero-cfd`.
-2. **Maillage & Solveur (Hygiène RAM >= 30 % libre)** :
-   - Mailler en tétraèdres quadratiques (`C3D10` de préférence, ou `C3D4` vérifié en sensibilité maillage) avec **Gmsh** (raffinement local autour des perçages, fûts, emplantures et congés).
+2. **Maillage & Solveur Rapide Haute Précision (Hygiène RAM `>= 15 %` libre)** :
+   - Utiliser directement les binaires natifs rapides disponibles sur le poste (ex. `/home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/usr/bin/gmsh` `4.15` avec `-nt 10` et `.../ccx` `CalculiX 2.23` avec `OMP_NUM_THREADS=10` en solo ou `8` si CFD tourne en parallèle).
+   - Mailler en tétraèdres quadratiques (`C3D10` de préférence, ou `C3D4` vérifié en sensibilité maillage) avec **maillage adaptatif par courbure (`Mesh.MeshSizeFromCurvature = 12`)** : fin (`1,5–2,5 mm`) uniquement aux congés, perçages, fûts et emplantures, et plus large (`6–10 mm`) sur les zones plates faiblement chargées → **`3×–5×` plus rapide** (30–90 s par calcul) sans perdre `1 %` sur le pic de contrainte !
+   - Exploiter la **symétrie (`Y ≥ 0` ou secteur cyclique `120°`)** dès que la pièce et le chargement sont symétriques (`2×–3×` moins de DDL).
    - Résoudre avec **CalculiX (`ccx`)** les cas critiques :
      - **Cas nominal** (ex. pression dynamique vitesse max + poussée moteur + portance/manœuvre G) ;
      - **Cas sévère / choc & atterrissage** (concentrations de contraintes autour des perçages, fixations et zones fragiles en résine SLA) ;
      - **Cas thermique** (pour les pièces proches moteur/turbine : rayonnement/convection, gradient de température, vérification `T_max < HDT` avec marge et rôle de l'écran inox).
+   - **Comparatif Side-by-Side** : lorsqu'une pièce de référence existe (ex. GitHub POC), exécuter **exactement le même cas de charge et matériau** sur les 2 géométries réelles pour produire la planche comparative Side-by-Side (Von Mises, flèche, `SF`).
 3. **Diagnostic & Optimisation Masse** :
    - Identifier à la fois les **zones sous-dimensionnées** (`SF < 1,30` → **VETO**) et les **zones sur-dimensionnées inutiles** (`SF >> 5` avec forte masse → recommandation d'allègement à transmettre à `cad-builder-*`).
    - Générer des vues/graphiques clairs (Von Mises, déplacements, température, localisation du point chaud `(X, Y, Z)`) pour le dossier PDF.
