@@ -10,3 +10,5 @@ Thumbs.db
 mcp_config.local.json
 .env
 .env.*
+__pycache__/
+*.py[cod]
