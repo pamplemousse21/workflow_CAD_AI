@@ -2,6 +2,16 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [1.5.2] — 2026-12-18
+### Ajouté — Outil Générique de Détection Automatique DFM 3D (`scripts/dfm_geometry_auditor.py`)
+- **Nouvel auditeur géométrique B-Rep générique & agnostique (`scripts/dfm_geometry_auditor.py`)** exécutable en 1 commande via FreeCAD CLI (`freecadcmd`) sans aucune dépendance externe :
+  1. **Détection aveugle des cloisons/ponts « feuille de papier »** (`t < 2,0 mm` FDM / `< 1,8 mm` SLA / `< 1,5 mm` CNC) par distance OCCT exacte entre toutes les paires de faces non-adjacentes opposées + preuve géométrique `solid.isInside(midpoint)` (distingue à 100 % les vraies cloisons fines des jeux d'air, chanfreins et bords de fuite !).
+  2. **Détection automatique des trous/lamages en demi-lune** (`span < 340°`) mordant un plan de joint, une arête ou un congé courbe (surfaces cylindriques/coniques concaves).
+  3. **Détection automatique des balafres/cratères obliques tangentiels** sur peaux courbes (`rim_skew / D > 0,45`).
+  4. **Scan `100 %` faces internes + externes des surplombs d'impression** (`> 45°` et plafonds plats flottants `> 70°` sur l'axe d'impression choisi).
+  5. **Sorties automatiques** : rapport JSON, code retour `0 = PASS / 2 = VETO BLOQUANT`, et **carte PNG 3 vues + récapitulatif pointant en rouge les coordonnées exactes `(X, Y, Z)` de chaque défaut**.
+- Intégré comme **porte bloquante obligatoire** dans `rules/AGENTS.md`, `cad-expert-materials-dfm`, `cad-builder-mechanical`, `cad-builder-classA-surface` et `cad-redteam-auditor`.
+
 ## [1.5.1] — 2026-12-18
 ### Ajouté / Renforcé
 - **Loi « Zéro Cloison Papier & Zéro Morsure de Vis »** (`rules/AGENTS.md`, `cad-expert-materials-dfm`, `cad-builder-mechanical`, `cad-builder-classA-surface`, `cad-redteam-auditor`) :

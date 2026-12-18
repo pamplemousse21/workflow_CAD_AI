@@ -1,7 +1,7 @@
 {
   "name": "cad-engineering-studio",
   "displayName": "CAD Engineering Studio (SolidCraft MCP + 12 Agents)",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Équipe complète de 12 agents spécialisés CAO/Aéro/Méca/Tôlerie-CNC/Câblage-Durites/FEM/CFD/SLA pour Antigravity (optimisé Gemini 4 Neon) avec orchestrateur maître, auditeur Red-Team VETO, skills spécialisés (étanchéité, reconstruction COTS HQ, FEM/CFD rapide) et serveur MCP SolidCraft.",
   "logo": "assets/logo.svg",
   "author": {
