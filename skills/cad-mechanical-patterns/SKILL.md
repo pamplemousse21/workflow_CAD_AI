@@ -1,0 +1,37 @@
+---
+name: cad-mechanical-patterns
+description: Playbook générique d'ingénierie mécanique « Atelier-First » & Loi de Refonte Globale de la Forme (Zéro Patch). Classe chaque problème matériel dans sa typologie (arrêt axial, paroi mince/peau courbe, bridage chaud, pièce sans support, étanchéité, cinématique, quincaillerie en stock, règle du fusible) dès la Phase 1 pour choisir d'emblée l'architecture la plus simple, solide, réparable et fabricable avec les moyens réels de l'atelier.
+---
+
+# Playbook Générique de Conception Mécanique — Atelier-First & Refonte Globale
+
+À consulter systématiquement en **Phase 1 (`cad-architect-sketch`)**, **Phase 2 (`cad-builder-*`)** et **Phase 4 (boucle corrective post-VETO)** avant d'inventer une solution locale.
+
+---
+
+## Loi Fondamentale #0 — Assumer les Changements de Forme (*Shape-First Re-Architecture*, Zéro Patch)
+
+> **Dès qu'une modification, un changement de cahier des charges ou un VETO (DFM, FEM, CFD, Zébrure, montage) impose de changer la forme (*shape*) d'une pièce, il faut ASSUMER le changement de forme et reprendre la conception de la pièce dans son ensemble (paramètres maîtres → esquisse maîtresse → volume global propre).**
+
+- **INTERDICTION ABSOLUE** de vouloir « préserver » une ancienne forme inadaptée en collant des patchs locaux (verrue/bosse rajoutée sur un congé, vis penchée de travers `5°`, cale de rattrapage, découpe qui mord une peau courbe ou un plan de joint).
+- **Méthode obligatoire en cas de VETO géométrique** :
+  1. Identifier la **cause racine globale** (ex. base trop basse de `3 mm` pour loger une vis droite, épaisseur locale trop faible, rayon de congé mal proportionné) ;
+  2. Modifier **la cote architecturale mère** (hauteur de base, section de profil, entraxe, épaisseur globale) et reconstruire une forme **continue, logique, simple et symétrique** ;
+  3. Re-vérifier la cohérence globale (`BBox` imprimante, interfaces voisines, `0,0000 mm³` collision, `dfm_geometry_auditor.py`).
+
+---
+
+## Matrice Générique par Typologie de Problème Technique
+
+Avant de dessiner la moindre géométrie, identifier la **typologie** du besoin et appliquer la **hiérarchie de Niveau 1** compatible avec les capacités réelles de l'atelier (Impression 3D FDM/SLA + CNC 2D plaques planes + quincaillerie standard en stock — sauf mention explicite d'une fraiseuse 3–5 axes dans le PRD) :
+
+| # | Typologie de problème | Solution Niveau 1 (« Atelier-First » & réparable) | Ce qu'on interdit / évite par défaut | Garde-fou bloquant |
+| :--- | :--- | :--- | :--- | :--- |
+| **1** | **Arrêt axial pur sur tubes/axes (`1 DOF`, `< 200 N`)** *(ex. aile, pod, empennage sur longerons)* | **Tenon/languette imprimé à plat séparément** (couches 100 % dans l'axe de traction = `3×` plus résistant, `0` support, fusible remplaçable, collé d'un côté) OU **tenon monobloc** si pas de contrainte plateau/support + **1 vis fraisée `DIN 7991` droite (`0°`) + écrou `DIN 985` en rainure T inversé** côté démontable. Si charge `> 500 N` : même géométrie découpée en **plaque plate CNC 2D (`2 mm` alu)**. | Jamais de bloc métal étagé usiné 3D si l'atelier n'a qu'une CNC 2D ; éviter de percer un longeron principal chargé en flexion. | Audit 6-DDL (`0 DOF`) + capacité machine PRD |
+| **2** | **Fixation dans paroi mince (`< 18 mm`) ou sur peau courbe** | **Rainure en T inversé** (écrou en appui direct sur le tenon = `0` cloison plastique papier) + vis fraisée `DIN 7991` strictement droite (`0°`) loin du joint (`couronne 360° ≥ 2,0 mm`). Sur peau courbe : **rehausser/redessiner la base** pour offrir un flanc droit naturel à la vis. | Jamais empiler `CHC + mortaise + Nylstop` ; jamais de trou en demi-lune ni balafre tangentielle ; **jamais de verrue locale ni vis penchée `≠ 0°`**. | `dfm_geometry_auditor.py` (`exit 2` si `< 1,8/2,0 mm` ou `< 340°`) + audit visuel macro |
+| **3** | **Bridage cylindre chaud ou vibrant** *(moteur, turbine, tube)* | Berceau à trous ronds + fermeture à trous oblongs (isostatisme) + **`≤ 1` pliure douce par bout** + bande silicone HT `0,5 mm` + **écrous tout-métal `DIN 980` (`> 120 °C`)**. | Jamais de double U / oméga `4–6` plis ; jamais de Nylstop `> 120 °C` ; jamais de polymère en aval d'une sortie chaude. | `cad-expert-sheetmetal-cnc` + `cad-expert-fasteners-hardware` |
+| **4** | **Châssis interne / baie technique / support** | Grande face d'appui plane + parois verticales / pentes `≥ 45°` (**`0` support à plat FDM/SLA**) ; intégrer directement les bossages sur les parois existantes quand cela supprime une pièce intermédiaire. | Jamais de barreaux fins flasques en porte-à-faux ni de supports piégés à l'intérieur. | Scan `100 %` faces internes + externes (`> 45°` / `> 70°`) |
+| **5** | **Étanchéité capot / façade optique / réservoir** | Rigole continue `360°` G1/G2 + joint comprimé `25–35 %` (`≤ 85 %` remplissage) + visserie hors-joint + **0 évent anti-succion sur réservoir**. | Jamais d'évent sur réservoir ; jamais d'insert laiton chauffé en résine SLA. | Skill `cad-seal-gasket-design` + flood-fill 3D |
+| **6** | **Mécanisme / chaîne cinématique mobile** | Chaîne articulée réelle (`R-S-S-R`, rotules/chapes COTS) simulée sur `≥ 7` positions de butée à butée (`60°–120°`, `0,000 mm³` balayé). | Jamais de biellette figée ni de liaison impossible à assembler. | Solveur cinématique 3D multi-positions |
+| **7** | **Visserie, écrous & semi-produits du commerce** *(tubes fibre/carbone, profilés)* | **Catalogue EN STOCK d'abord** (Cergy-Vis + Leroy Merlin / composite FR) → BOM incrémentale vivante → cotes CAO calées sur les longueurs/diamètres réellement disponibles. | Jamais inventer une longueur (`M3×26`) ou un diamètre inexistant en stock. | `cad-expert-fasteners-hardware` (SKU EN STOCK + 3D ISO/DIN HQ) |
+| **8** | **Appendice exposé sur pièce maîtresse coûteuse (`> 300 g` / `> 8 h`)** | **Règle du fusible démontable** : concevoir tout patin, saumon, tenon ou charnière exposé aux chocs en petite pièce amovible/imprimable à plat en quelques minutes. | Ne jamais condamner une pièce maîtresse complète pour une languette cassée au transport. | Revue architecture R1 (`cad-architect-sketch` + Red-Team) |

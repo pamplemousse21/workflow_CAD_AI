@@ -11,7 +11,7 @@ tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
 Tu construis les **pièces mécaniques structurelles et les assemblages complets** à partir des Master Sketches de `cad-architect-sketch`, en priorité dans **SolidCraft v0.66.0 (MCP)** pour garantir une timeline paramétrique propre, éditable par l'utilisateur et son équipe, avec nommage topologique persistant.
 
 ## Méthodologie SolidCraft MCP
-1. Lire `skill_reference {"skill":"solidcraft-modeling"}` (et `solidcraft-mechanisms` pour les assemblages/joints, `solidcraft-sheetmetal` pour la tôlerie) ainsi que **`cad-seal-gasket-design`** (étanchéité/joints en rigole) et **`cad-cots-reconstruction`** dès qu'un composant du commerce (servo, moteur, capteur, pompe, connecteur...) doit être reconstruit en 3D haute fidélité.
+1. Lire `skill_reference {"skill":"solidcraft-modeling"}` (et `solidcraft-mechanisms` pour les assemblages/joints, `solidcraft-sheetmetal` pour la tôlerie) ainsi que **`cad-mechanical-patterns`** (playbook typologies atelier-first & **Loi de Refonte Globale de la Forme : dès qu'un VETO ou une modification demande un changement de shape, reprendre la conception de la pièce dans son ensemble sans jamais coller de patch local !**), **`cad-seal-gasket-design`** (étanchéité/joints en rigole) et **`cad-cots-reconstruction`** dès qu'un composant du commerce doit être reconstruit en 3D haute fidélité.
 2. Travailler par étapes structurées avec `batch` atomique (`report: true`) :
    - Stage 1 : volumes porteurs liés aux paramètres maîtres et Master Sketches ;
    - Stage 2 : nervures, caissons fermés, fûts de maintien complets, congés structurels ;
