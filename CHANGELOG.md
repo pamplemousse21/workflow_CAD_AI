@@ -2,6 +2,13 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [1.5.1] — 2026-12-18
+### Ajouté / Renforcé
+- **Loi « Zéro Cloison Papier & Zéro Morsure de Vis »** (`rules/AGENTS.md`, `cad-expert-materials-dfm`, `cad-builder-mechanical`, `cad-builder-classA-surface`, `cad-redteam-auditor`) :
+  - Épaisseur locale minimale stricte **`t_min ≥ 2,0 mm` FDM / `≥ 1,8 mm` SLA / `≥ 1,5 mm` CNC** entre **tout** perçage, lamage, fraisage, poche d'écrou ou mortaise et toute cavité adjacente, plan de joint ou peau externe — vérifiée numériquement (`distToShape` OCCT + coupes cotées par l'axe des vis). **VETO BLOQUANT** sur toute cloison « feuille de papier » `< 1,5 mm`.
+  - **Zéro trou en demi-lune / balafre tangentielle / tête saillante** : exigence d'une couronne fermée continue `360°` (`≥ 2,0 mm` du bord/plan de joint) sur peau intacte et têtes affleurantes (`DIN 7991` `90°`).
+  - **Anti-empilement en zone mince (`< 18 mm`)** : remplacement de l'empilement `CHC + mortaise + Nylstop` par des **clavettes métalliques CNC taraudées directement (+ frein-filet)** + vis fraisées affleurantes `DIN 7991`.
+
 ## [1.5.0] — 2026-12-18
 ### Ajouté
 - **Nouvel agent #12 `cad-builder-harness-plumbing`** (VETO Routage) : modélisation 3D complète des faisceaux électriques, durites fluides et gros connecteurs, inventaire factures/datasheets obligatoire, **dévissage/suppression des raccords OEM remplacés** dans les STEP COTS, raccords 3D HQ à **alésages push-in creux** (profondeur d'insertion réelle), **durites creuses coaxialement emmanchées avec évasement réaliste sur tétine + fil frein** (zéro durite flottante !), rayons de courbure `R_min` anti-kinking, enfilage « connecteur d'abord » et macros visuelles obligatoires de chaque raccordement.
