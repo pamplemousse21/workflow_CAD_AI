@@ -2,6 +2,17 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [1.8.0] — 2026-12-18
+### Refonte Architecturale — Agent #14 `cad-builder-cots` & Auditeur Exécutable Anti-Hallucination `scripts/cots_passport_auditor.py`
+- **Séparation stricte des responsabilités (ZÉRO COTS improvisé de mémoire lors de l'intégration)** :
+  - **Nouvel agent #14 `agents/cad-builder-cots.md`** : seul spécialiste dédié à l'enquête Internet, au téléchargement et à l'inspection `read_file` des vraies photos constructeur, à la reconstruction CAO 3D HQ fidèle, à la planche Side-by-Side `Vraie Photo ↔ 3D HQ` et à la signature du passeport dans `cots_manifest.json` (protocole d'arrêt honnête si page bloquée ou introuvable : ne JAMAIS deviner).
+  - **Nouvelle règle globale `§ 2 bis` dans `rules/AGENTS.md`** appliquée automatiquement aux 14 agents + **Porte « Passeport COTS Obligatoire Avant Intégration »** gravée dans `cad-builder-harness-plumbing`, `cad-builder-mechanical` et `cad-builder-classA-surface` (interdiction absolue pour un intégrateur d'improviser un composant commercial de mémoire).
+  - **Nouvelle Phase 1 bis** dans `cad-master-orchestrator` et `cad-engineering-pipeline` (création/certification de la bibliothèque COTS AVANT toute intégration 3D).
+- **Nouvel auditeur exécutable générique `scripts/cots_passport_auditor.py` (`EXIT 0 = PASS` / `EXIT 2 = VETO BLOQUANT`)** :
+  - Scanne `100 %` des `.step` du dossier COTS (interdiction de tout `.step` orphelin non déclaré).
+  - Vérifie sur disque les URLs Internet publiques vérifiées (`source_urls`), les magic bytes/dimensions/tailles réelles de `real_photo_path` (`≥ 5 Ko`, `≥ 200×200`) et de `side_by_side_path` (`≥ 15 Ko`, `≥ 600×300`, SHA256 strictement distinct anti-triche), ainsi que la **Bounding Box 3D B-Rep OCCT exacte (`--check-bbox` via `freecadcmd`)** face aux cotes constructeur officielles `spec_bbox_mm` !
+  - Câblé en porte bloquante obligatoire aux jalons **Red-Team R2, R3 et R4** (`cad-redteam-auditor`).
+
 ## [1.7.1] — 2026-12-18
 ### Renforcé — Porte Bloquante Anti-Hallucination COTS (`cad-cots-reconstruction` + Red-Team)
 - **VETO BLOQUANT Anti-Hallucination COTS** : interdiction absolue de modéliser un composant COTS de mémoire ou sur simple texte ; obligation d'inspecter au moins **1 vraie photo produit réelle** via `read_file` avant toute géométrie et de livrer un **Side-by-Side `Vraie Photo ↔ 3D HQ`** vérifié en revue Red-Team R2.

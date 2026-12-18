@@ -1,9 +1,9 @@
 ---
 name: cad-engineering-pipeline
-description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/Tôlerie-CNC/SLA orchestré par les 11 agents spécialisés du plugin cad-engineering-studio (SolidCraft MCP + FreeCAD fallback + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
+description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 14 agents spécialisés du plugin cad-engineering-studio (SolidCraft MCP + FreeCAD fallback + cots_passport_auditor.py + dfm_geometry_auditor.py + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
 ---
 
-# Pipeline Complet de Conception CAO Assistée par IA (11 Agents)
+# Pipeline Complet de Conception CAO Assistée par IA (14 Agents)
 
 Ce runbook définit le **GOAL standard réutilisable** pour concevoir, simuler, auditer et livrer n'importe quelle pièce ou sous-ensemble mécanique/aéronautique imprimable en résine SLA (ou usinable) avec une qualité industrielle et **zéro patch**.
 
@@ -15,13 +15,14 @@ flowchart TD
     M --> P1["Phase 1: cad-architect-sketch<br/>(PRD + Paramètres + Master Sketches)"]
     P1 --> R1{"Jalon R1<br/>cad-redteam-auditor"}
     R1 -->|VETO| P1
-    R1 -->|GO| P2["Phase 2: Construction 3D SolidCraft MCP<br/>cad-builder-mechanical + cad-builder-classA-surface"]
-    P2 --> R2{"Jalon R2<br/>cad-redteam-auditor"}
+    R1 -->|GO| P1B["Phase 1 bis: cad-builder-cots<br/>Enquête Internet + Photos réelles + cots_passport_auditor (EXIT 0)"]
+    P1B --> P2["Phase 2: Construction 3D SolidCraft MCP<br/>mechanical + classA-surface + harness-plumbing"]
+    P2 --> R2{"Jalon R2<br/>cad-redteam-auditor (COTS + DFM + 6-DDL)"}
     R2 -->|VETO| P2
-    R2 -->|GO| P3["Phase 3: 5 Experts VETO Contradictoires<br/>Zébrure | CFD 3D | FEM CalculiX | Matériaux/DFM | Tôlerie-CNC"]
+    R2 -->|GO| P3["Phase 3: 7 Experts VETO Contradictoires<br/>Zébrure | CFD 3D | FEM | DFM | Tôlerie-CNC | Routage | Visserie"]
     P3 --> R3{"Jalon R3<br/>0 VETO & anti-régression ?"}
     R3 -->|VETO| P2
-    R3 -->|GO 5/5 PASS| P5["Phase 5: cad-expert-sla-slicing<br/>Supports >=45°, Audit 0.10mm, 0 évent réservoir"]
+    R3 -->|GO 7/7 PASS| P5["Phase 5: cad-expert-sla-slicing<br/>Supports >=45°, Audit 0.10mm, 0 évent réservoir"]
     P5 --> VAL["Validation visuelle supports par l'Utilisateur"]
     VAL --> R4{"Jalon Final R4<br/>cad-redteam-auditor"}
     R4 -->|GO| LIV["Livraison: PDF complet + ZIP STEP + .ctb/.lys"]
@@ -44,7 +45,11 @@ flowchart TD
   - les **Master Sketches** 100 % contraints (`sketch.solve` = `0` DOF résiduel) + test `check_parameters` (±10 %).
 - Invoquer **`cad-redteam-auditor`** (Jalon **R1**) : bloquer tant que le squelette n'est pas cohérent et pérenne.
 
-### Étape 2 — Construction 3D Propre (`cad-builder-mechanical` + `cad-builder-classA-surface` → R2)
+### Étape 1 bis — Bibliothèque COTS Certifiée Internet (`cad-builder-cots` → `cots_passport_auditor.py`)
+- Avant toute intégration mécanique, surfacique ou câblage/plomberie, confier **100 % des composants du commerce manquants** à **`cad-builder-cots`** (enquête Internet obligatoire, sauvegarde + `read_file` d'une vraie photo produit, reconstruction 3D HQ fidèle, planche Side-by-Side Photo↔3D, enregistrement dans `cots_manifest.json`).
+- Valider obligatoirement par `cots_passport_auditor.py --check-bbox` (`EXIT 0 = PASS`) — **aucun autre bâtisseur n'est autorisé à improviser un COTS de mémoire**.
+
+### Étape 2 — Construction 3D Propre (`cad-builder-mechanical` + `cad-builder-classA-surface` + `cad-builder-harness-plumbing` → R2)
 - Construire la 3D proprement dans **SolidCraft MCP** (timeline éditable, `batch` atomiques, nommage topologique persistant, matériaux `physical_card`, `body.print_face`).
   - Réserver **FreeCAD 1.1.4 (OCCT)** uniquement aux surfaces NURBS mathématiques extrêmes ou si `solidcore` échoue sur un booléen/STEP complexe.
 - Exiger immédiatement : fûts de maintien complets, zéro insert à chaud en résine SLA, cavités de flux 100 % fermées, `inspect.interference {}` = `0`, et `screenshot` multi-angles.

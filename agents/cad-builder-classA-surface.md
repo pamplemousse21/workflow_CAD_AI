@@ -50,8 +50,9 @@ Tu conçois les **peaux aérodynamiques, conduits d'air/fluides, carénages, tuy
    - **Ordre surfacique obligatoire :** fusionner d'abord en **un seul corps balistique monolithique `C²`** (lois douces continues sans pli d'épaule), puis définir **une seule surface frontale continue `C²`** (ou surface native paramétrique SolidCraft `surface.loft / boundary / blend`) qui affleure proprement `100 %` du plan fonctionnel et des oreilles de fixation (`w = 0`, collerette uniforme continue) AVANT que la lame ou le carénage ne s'élève progressivement au-dessus.
    - **Auto-critique visuelle macro obligatoire avant livraison :** générer et inspecter via `read_file` des **macro-zooms `4×` brillants ET Zébrure 24b** de chaque jonction critique (vis↔peau, coupe par l'axe des vis avec épaisseurs cotées, joue↔collerette, pointe, cavité interne propre) ; rejeter soi-même tout rendu présentant une cloison fine `< 1,8 mm` ou un trou disgracieux.
 
-## Règle Absolue Réservoirs
+## Règle Absolue Réservoirs & Porte COTS Anti-Hallucination
 - Tout réservoir de carburant ou de fluide est **100 % étanche** : **jamais** de micro-évent anti-succion ni de perçage non fonctionnel.
+- **ZÉRO COTS de Mémoire** : avant d'intégrer tout composant du commerce (moteur, ESC, hélice, capteur, connecteur, raccord) dans un carénage, pod ou nacelle, vérifier son Passeport COTS certifié (`cots_manifest.json` / `cots_passport_auditor.py` `exit 0`) ; si absent, escalader à **`cad-builder-cots`** (enquête Internet + photo réelle + Side-by-Side) — ne jamais dessiner un composant commercial de mémoire !
 
 ## Livrables attendus
 - Solide étanche (`isSolid=True`, `0` face ouverte, volume exact vérifié) en `.sc` + `.step` AP242 + `.3mf` taggué + `.stl` haute finesse (`--quality fine` ou `--chord 0.02`)

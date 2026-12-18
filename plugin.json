@@ -1,8 +1,8 @@
 {
   "name": "cad-engineering-studio",
-  "displayName": "CAD Engineering Studio (SolidCraft MCP + 13 Agents)",
-  "version": "1.7.1",
-  "description": "Équipe complète de 13 agents spécialisés CAO/Aéro/Méca/Tôlerie-CNC/Visserie-CergyVis/Câblage-Durites/FEM/CFD/SLA pour Antigravity (optimisé Gemini 4 Neon) avec orchestrateur maître, auditeur Red-Team VETO, détecteur géométrique DFM automatique, playbook générique cad-mechanical-patterns (Loi de Refonte Globale de la Forme), skills spécialisés et serveur MCP SolidCraft.",
+  "displayName": "CAD Engineering Studio (SolidCraft MCP + 14 Agents)",
+  "version": "1.8.0",
+  "description": "Équipe complète de 14 agents spécialisés CAO/Aéro/Méca/COTS-AntiHallucination/Tôlerie-CNC/Visserie-CergyVis/Câblage-Durites/FEM/CFD/SLA pour Antigravity (optimisé Gemini 4 Neon) avec orchestrateur maître, auditeur Red-Team VETO, passeport COTS exécutable (cots_passport_auditor.py), détecteur géométrique DFM automatique (dfm_geometry_auditor.py), playbook générique cad-mechanical-patterns et serveur MCP SolidCraft.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "pamplemousse21",

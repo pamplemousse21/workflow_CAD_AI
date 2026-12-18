@@ -57,8 +57,12 @@ Ce skill s'active dès qu'un assemblage nécessite un **composant du commerce (C
 
 ---
 
-## Phase 5 — Livrables Réutilisables en Bibliothèque COTS
+## Phase 5 — Livrables Réutilisables & Validation Exécutable (`cots_passport_auditor.py`)
 - `COTS_<Nom>_HQ.sc` (source paramétrique éditable `0 Fix / 0 DOF`)
 - `COTS_<Nom>_HQ.step` (échange universel AP242 prêt à insérer dans tout assemblage)
-- `COTS_<Nom>_Spec.json` (cotes certifiées datasheet + sources + keep-outs)
-- `preview_COTS_<Nom>_HQ.png` (planche visuelle 4 vues / comparatif vérifiée)
+- `COTS_Refs/<Nom>_real.{jpg,png}` (vraie photo constructeur sauvegardée localement et inspectée via `read_file`)
+- `preview_COTS_<Nom>_SideBySide.png` (planche comparative obligatoire **Vraie Photo ↔ 3D HQ même angle** vérifiée via `read_file`)
+- Entrée certifiée dans `cots_manifest.json` validée par le script exécutable du plugin (**`EXIT 0 = PASS` obligatoire**, **`EXIT 2 = VETO BLOQUANT`**) :
+  ```bash
+  python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/cots_passport_auditor.py <cots_dir> --manifest <cots_manifest.json> --check-bbox --json <audit_cots.json>
+  ```
