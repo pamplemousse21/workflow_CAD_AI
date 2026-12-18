@@ -7,7 +7,9 @@ description: Méthodologie complète de reconstruction CAO 3D haute fidélité d
 
 Ce skill s'active dès qu'un assemblage nécessite un **composant du commerce (COTS)** introuvable en STEP officiel, ou dont le modèle 3D existant est un bloc simpliste/imprécis risquant de fausser les jeux mécaniques, les passages câbles/durites ou le réalisme visuel.
 
-**Principe fondamental : ZÉRO pavé approximatif, ZÉRO cote inventée.**
+**Principe fondamental : ZÉRO pavé approximatif, ZÉRO cote inventée, ZÉRO forme hallucinée de mémoire (VETO BLOQUANT ANTI-HALLUCINATION COTS).**
+
+> **RÈGLE D'OR BLOQUANTE** : **INTERDICTION ABSOLUE** de modéliser un composant COTS de mémoire ou à partir d'un simple texte ! Avant d'écrire une seule ligne de CAO, le bâtisseur DOIT avoir **inspecté visuellement via `read_file` au moins 1 vraie photo produit réelle** (ou plan coté illustré constructeur) ET livrer une **planche comparative Side-by-Side `Vraie Photo Produit ↔ Modèle 3D HQ`** prouvant la fidélité exacte de la silhouette, des proportions, des ports et des pattes de fixation. Tout COTS créé sans photo vérifiée reçoit un **VETO immédiat**.
 
 ---
 
@@ -50,8 +52,8 @@ Ce skill s'active dès qu'un assemblage nécessite un **composant du commerce (C
    - `inspect.interference {}` : **`0,000 mm³`** de collision interne non intentionnelle ;
    - `measure {}` : vérifier la Bounding Box à **`±0,1 mm`** de la datasheet sur chaque cote critique ;
    - Export **STEP AP242** valide (`isValid == True`, `ΔV < 0,05 %`).
-2. **Vérification visuelle multi-angles (`read_file` obligatoire)** :
-   - Générer une planche 4 vues (`iso`, `front`, `side`, `top`) — ou **Side-by-Side `Photo constructeur / Ancien bloc ↔ Nouvelle 3D HQ`** — et l'inspecter réellement pour valider proportions, orientation de sortie câble, position d'axe et fidélité esthétique.
+2. **Vérification visuelle comparative OBLIGATOIRE (`Side-by-Side Vraie Photo ↔ 3D HQ` via `read_file`)** :
+   - Générer une planche **Side-by-Side juxtaposant la vraie photo constructeur réelle à gauche et le modèle 3D HQ reconstruit sous le même angle à droite** (plus les vues cotées `L × W × H`) et l'inspecter via `read_file` — si la silhouette, les ports, les pattes ou les couleurs ne correspondent pas à la vraie photo, **VETO immédiat et reprise totale** !
 
 ---
 

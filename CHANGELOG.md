@@ -2,6 +2,10 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [1.7.1] — 2026-12-18
+### Renforcé — Porte Bloquante Anti-Hallucination COTS (`cad-cots-reconstruction` + Red-Team)
+- **VETO BLOQUANT Anti-Hallucination COTS** : interdiction absolue de modéliser un composant COTS de mémoire ou sur simple texte ; obligation d'inspecter au moins **1 vraie photo produit réelle** via `read_file` avant toute géométrie et de livrer un **Side-by-Side `Vraie Photo ↔ 3D HQ`** vérifié en revue Red-Team R2.
+
 ## [1.7.0] — 2026-12-18
 ### Ajouté — Nouveau Skill `cad-mechanical-patterns` & Loi Fondamentale #0 de Refonte Globale de la Forme
 - **Loi Fondamentale #0 (*Shape-First Re-Architecture*, Zéro Patch Local)** gravée dans `rules/AGENTS.md`, `cad-master-orchestrator`, `cad-architect-sketch`, `cad-builder-mechanical`, `cad-builder-classA-surface` et `cad-redteam-auditor` : dès qu'une modification ou un VETO impose un changement de *shape*, **assumer le changement de forme et reprendre la conception dans son ensemble** (interdiction absolue des verrues locales, vis penchées et patchs sur une ancienne forme).
