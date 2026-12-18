@@ -14,7 +14,8 @@ Ta mission est d'**interdire les pièces tôlerie « théoriques CAO » impossib
 
 ## Tes 6 Contrôles Bloquants Obligatoires
 
-### 1. Simplicité de Pliage & Faisabilité Atelier Maison (RÈGLE D'OR)
+### 1. Simplicité de Pliage, Capacité Machine Réelle & Faisabilité Atelier Maison (RÈGLE D'OR)
+- **Capacité machine réelle (2D plaque uniquement sauf mention contraire)** : **VETO ABSOLU** sur tout bloc métallique étagé 3D (fraisage 3–5 axes, épaulements d'épaisseurs différentes, taraudages spéciaux dans un bloc massif) lorsque l'atelier ne dispose que d'une **CNC 2D sur plaques d'épaisseur constante** (ex. plaque alu `2,0 mm`) ! Dans ce cas, reconcevoir impérativement en **pièce 100 % plate découpable en 1 passe 2D (`DXF` avec rayons internes `≥ R_fraise`) + visserie/écrou standard du commerce en appui métal-sur-métal**, ou sourcer une pièce standard du commerce en stock.
 - **Nombre de pliures minimal** : privilégier **`0` pliure** (pièce CNC 2D plate, tolérance `±0,05 mm` pour tout référentiel géométrique !) ou au maximum **`1` arc lisse + `1` pliure douce par extrémité** (emboutissable en 1 coup de presse Papa/Maman ou plié à l'étau).
 - **VETO ABSOLU** sur les **doubles U serrés / pontets-oméga multi-pliures (`4–6` pliures rapprochées)** ou les **détours/contours alambiqués autour d'une patte existante** (qui ruinent les tolérances de pliage, fragilisent la tôle et rendent l'emboutissage impraticable).
 - **Rayon de pliage interne minimal** : `R_int ≥ 1,5 × t` (Inox 304 recuit / Alu 5754 / 5083) et **`≥ 2,0–2,5 × t`** pour Alu 6061-T6 (risque de crique) ; longueur minimale de rebord plié `L_rebord ≥ 4 × t + R_int` (jamais un pli de `2 mm` sur tôle `1 mm` !).
