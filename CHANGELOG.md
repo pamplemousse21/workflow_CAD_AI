@@ -2,6 +2,25 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.1.0] — 2026-12-22
+### Ajouté — Porte 0 Bloquante Câblage & Fluides (Manuels Constructeurs + Schéma TDA Validé Utilisateur avant toute CAO 3D)
+- **Nouvelle règle `00. PORTE 0 BLOQUANTE`** gravée dans `agents/cad-builder-harness-plumbing.md` et câblée en étape bloquante **`P0W`** dans `skills/cad-engineering-pipeline/SKILL.md` et `README.md` :
+  1. **Fouille & Lecture 100 % Manuels Constructeurs (Locaux + Web)** : obligation d'inspecter tous les manuels PDF présents dans le projet et les photos matérielles utilisateur avant toute CAO 3D (liste complète des boîtiers intermédiaires physiques type ECU/PCU/Hub, nombre exact de câbles/durites par organe, matrice tension/courant/niveaux logiques `3,3 V` vs `5 V`, broches `+5 V` à isoler).
+  2. **Schéma d'Architecture TDA Visuel Superposé (`01 Électrique` au-dessus de `02 Hydraulique / Air`)** : esthétique industrielle sobre, règle stricte **« 1 fil = 1 signal »**, planarité topologique (`0` croisement évitable), vraies photos de composants, exportable en **PDF A3 vectoriel + HTML autonome** (`var(--token, #fallback)`).
+  3. **STOP & Validation Utilisateur (`GO ARCHI TDA`)** obligatoire sur *« qui est branché à quoi, par où, avec quel connecteur et quelle tension »* avant de lancer la Co-Conception 2A et le routage 3D.
+
+## [2.0.0] — 2026-12-20
+### Refonte Gouvernance Multi-Métiers — Agent #16 `cad-architecture-change-gate` (Gardien Amont Anti-Patch) + `dfm_geometry_auditor.py v1.6.0` + Co-Conception 2A + Loi Anti-Origami
+- **Nouvel Agent #16 `agents/cad-architecture-change-gate.md` (Gardien Amont Triage de Modification & Anti-Patch Multi-Métiers)** :
+  - **Porte A (Pré-Modif)** : intercepte **AVANT** toute écriture de code/CAO/routage/tôlerie/slicing chaque demande de modif ou retour VETO, vérifie la dette technique et les impacts croisés, et émet un ticket contraignant **`GO-RACINE`** (édition Master Sketch / paramètres), **`GO-REFONTE`** (feuille blanche obligatoire, interdiction de patcher le vieux script) ou **`STOP-REMONTER-ARCHI`** (problème à résoudre un cran plus haut dans l'architecture !).
+  - **Porte B (Post-Modif / Contrôle Diff)** : audite le diff produit par le bâtisseur et pose un **`VETO ANTI-PATCH`** immédiat s'il a greffé un `.fuse()`/`.cut()` de rattrapage ou contourné un `EXIT 2` DFM.
+- **Loi Fondamentale #0 généralisée à TOUS les métiers** (`rules/AGENTS.md`, `cad-master-orchestrator`, `cad-engineering-pipeline`, `cad-builder-mechanical`, `cad-builder-classA-surface`, `cad-builder-harness-plumbing`, `cad-expert-sla-slicing`, `cad-expert-sheetmetal-cnc`, `cad-expert-dfa-assembly-bom`, `cad-expert-materials-dfm`, `cad-redteam-auditor`) :
+  - **Étape 2A Co-Conception Amont Obligatoire Méca ↔ Câblage/Plomberie** (*Fluides, Air & Connecteurs d'Abord* + contrat Keep-Out 3D amont) ;
+  - **Loi Anti-Origami** (pièces franches massives `≥ 3–4 mm`, imprimables à plat sans support) & **Fixations Normales à la Peau Courbe (*Skin-Normal Fasteners*)** ;
+  - **Interdiction absolue de l'excuse « P1 hérité »** (`dfm_geometry_auditor.py EXIT 2` = VETO bloquant strict) et **vues axiales `+X / -X` + coupe longitudinale `Y = 0` obligatoires** sur toute pièce creuse ou conduit.
+- **Montée de version `scripts/dfm_geometry_auditor.py` → `v1.6.0`** (100 % générique, hybride B-Rep + lancer de rayons maillage vectorisé NumPy) :
+  - Détecte désormais automatiquement les **micro-fentes d'air flottantes (`< 0,80 mm`)**, les **coins-rasoirs solides & pincements booléens aigus (`< 22°`)**, les **ailettes/lèvres fines par sonde rayon interne**, et les **cavités internes scellées (`len(Shells) > 1`)**.
+
 ## [1.9.0] — 2026-12-18
 ### Ajouté — Nouvel Agent #15 `cad-expert-dfa-assembly-bom` (VETO #8 Assemblage Humain DFA & Optimisation BOM) + Règle Stricte d'Imprimabilité Verticale des Trappes
 - **Nouvel agent #15 `agents/cad-expert-dfa-assembly-bom.md` (VETO #8)** :

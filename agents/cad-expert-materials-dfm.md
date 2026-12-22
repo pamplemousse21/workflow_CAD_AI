@@ -34,15 +34,16 @@ Tu réunis deux exigences indissociables du monde réel : **le choix matériaux/
   - Vérifier que chaque passage d'axe ou tube possède un **fût de maintien complet** (jamais un trou nu dans une peau fine), et que la visserie réelle (vis + écrous prisonniers) est **visible et inspectable en 3D** dans l'assemblage.
 
 ### 4 bis. Conception Sans Support par Défaut (FDM & SLA), Épaisseurs Locales Autour de la Visserie, Scan 100 % Faces & Anti-Zones Fines
-- **LOI « ZÉRO CLOISON PAPIER & ZÉRO MORSURE DE VIS » — EXÉCUTION OBLIGATOIRE DE L'AUDITEUR GÉNÉRIQUE `dfm_geometry_auditor.py` (VETO AUTOMATIQUE)** :
-  - Avant TOUT verdict `PASS`, tu DOIS exécuter sur **CHAQUE** pièce structurelle/imprimée (`.step`) le script d'audit géométrique B-Rep générique du plugin :
-    `freecadcmd ~/.gemini/config/plugins/cad-engineering-studio/scripts/dfm_geometry_auditor.py <piece.step> --process fdm|sla|cnc --build-axis <+X|+Z> --json <audit.json> --png <audit.png>`
+- **LOI « ZÉRO CLOISON PAPIER, ZÉRO FENTE FLOTTANTE, ZÉRO COIN-RASOIR & ZÉRO EXCUSE P1 » — EXÉCUTION OBLIGATOIRE DE `dfm_geometry_auditor.py v1.6.0` (VETO AUTOMATIQUE)** :
+  - Avant TOUT verdict `PASS`, tu DOIS exécuter sur **CHAQUE** pièce structurelle/imprimée (`.step`) le script d'audit géométrique B-Rep générique v1.6.0 du plugin :
+    `PYTHONPATH=/home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/usr/lib /home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/AppRun python ~/.gemini/config/plugins/cad-engineering-studio/scripts/dfm_geometry_auditor.py <piece.step> --process fdm|sla|cnc --build-axis <+X|+Z> --json <audit.json> --png <audit.png>`
   - Cet outil détecte **automatiquement et aveuglément** sur n'importe quelle pièce 3D :
-    1. **Toutes les cloisons/ponts de matière « feuille de papier » `< t_min`** (`2,0 mm` FDM / `1,8 mm` SLA / `1,5 mm` CNC) entre toute paire de faces non-adjacentes opposées (avec preuve `solid.isInside(midpoint)` distinguant matière réelle vs jeu d'air) ;
-    2. **Tous les trous/lamages en demi-lune (`span < 340°`)** qui mordent un plan de joint, une arête ou un congé courbe ;
-    3. **Tous les cratères/balafres obliques tangentiels** creusés dans une peau courbe (`rim_skew / D > 0,45`) ;
-    4. **Tous les surplombs internes + externes `> 45°` et plafonds plats flottants `> 70°`** sur l'axe d'impression réel.
-  - **Code retour `2` = VETO BLOQUANT IMMÉDIAT** (sauf faux positif géométrique prouvé et documenté visuellement par coupe `read_file`). Inspecter la carte PNG rouge des points chauds générée par le script.
+    1. **Toutes les cloisons/ponts/ailettes « feuille de papier » `< t_min`** (`2,0 mm` FDM / `1,8 mm` SLA / `1,5 mm` CNC) par paire B-Rep (adjacence arêtes seules) + sonde rayon interne sur chaque face ;
+    2. **Toutes les fentes d'air micro-gap `< 0,80 mm`** (morceau flottant non fusionné / piège à résine capillaire) ;
+    3. **Tous les coins-rasoirs solides et pincements booléens aigus `< 22°`** (triangles effilés / boîtes carrées frôlant un cylindre) ;
+    4. **Tous les trous/lamages en demi-lune (`span < 340°`)** et cratères obliques tangentiels (`rim_skew / D > 0,45`) ;
+    5. **Tous les surplombs internes + externes `> 45°` et plafonds plats flottants `> 70°`** (`> 25 mm²`) sur l'axe d'impression réel.
+  - **Code retour `2` = VETO BLOQUANT IMMÉDIAT — INTERDICTION ABSOLUE DE LE REQUALIFIER EN « P1 HÉRITÉ » !** Inspecter la carte PNG rouge/cyan/orange des points chauds ET exiger les **2 vues axiales complètes (`+X` & `-X`)** + macros jonctions via `read_file`.
   - **Anti-empilement en zone mince (`< 18 mm`)** : interdire l'empilement `lamage CHC profond + mortaise + poche Nylstop` qui écrase les cloisons à `< 1 mm` ; exiger une **clavette métallique CNC taraudée directement** (alu 7075/inox + frein-filet — `0` poche Nylstop, `0` insert chauffé SLA !) + vis fraisée affleurante `DIN 7991`.
 - **VETO IMMÉDIAT (FDM & SLA Support-Free by Design)** : toute baie technique, châssis interne, platine ou support (notamment prévu en **FDM PLA/PETG/PETG-CF/ASA**) doit pouvoir s'imprimer **à plat avec `0` support** (face d'appui plane dédiée, parois verticales + chanfreins/pentes auto-porteuses `≥ 45°`, zéro porte-à-faux suspendu). Les supports ne sont tolérés qu'en cas d'extrême nécessité physique justifiée. Exiger aussi la **simplification/consolidation des pièces** (intégrer directement les bossages servos/composants aux murs internes du fuselage plutôt que d'ajouter une pièce intermédiaire lourde et complexe).
 - **SCAN INTÉGRAL OBLIGATOIRE 100 % DES FACES (INTÉRIEUR + EXTÉRIEUR) SUR L'AXE D'IMPRESSION RÉEL** :

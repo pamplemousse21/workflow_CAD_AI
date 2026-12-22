@@ -1,9 +1,9 @@
 ---
 name: cad-engineering-pipeline
-description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 15 agents spécialisés du plugin cad-engineering-studio (SolidCraft MCP + FreeCAD fallback + cots_passport_auditor.py + dfm_geometry_auditor.py + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
+description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 16 agents spécialisés du plugin cad-engineering-studio (SolidCraft MCP + FreeCAD fallback + cad-architecture-change-gate anti-patch amont + cots_passport_auditor.py + dfm_geometry_auditor.py v1.6.0 + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
 ---
 
-# Pipeline Complet de Conception CAO Assistée par IA (15 Agents)
+# Pipeline Complet de Conception CAO Assistée par IA (16 Agents)
 
 Ce runbook définit le **GOAL standard réutilisable** pour concevoir, simuler, auditer et livrer n'importe quelle pièce ou sous-ensemble mécanique/aéronautique imprimable en résine SLA (ou usinable) avec une qualité industrielle et **zéro patch**.
 
@@ -16,12 +16,18 @@ flowchart TD
     P1 --> R1{"Jalon R1<br/>cad-redteam-auditor"}
     R1 -->|VETO| P1
     R1 -->|GO| P1B["Phase 1 bis: cad-builder-cots<br/>Enquête Internet + Photos réelles + cots_passport_auditor (EXIT 0)"]
-    P1B --> P2["Phase 2: Construction 3D SolidCraft MCP<br/>mechanical + classA-surface + harness-plumbing"]
-    P2 --> R2{"Jalon R2<br/>cad-redteam-auditor (COTS + DFM + 6-DDL)"}
-    R2 -->|VETO| P2
+    P1B --> P0W["Porte 0 Câblage/Fluides (BLOQUANTE)<br/>Manuels PDF + Schéma TDA (1 fil = 1 signal) → GO Utilisateur"]
+    P0W --> GATEA{"Porte A Amont<br/>cad-architecture-change-gate<br/>GO-RACINE / GO-REFONTE / STOP"}
+    GATEA -->|STOP-REMONTER-ARCHI| P1
+    GATEA -->|GO| P2A["Étape 2A: Co-Conception Amont<br/>Méca ↔ Plomberie/Câblage (Fluides/Keep-Outs d'abord)"]
+    P2A --> P2["Étape 2B: Construction 3D Propre<br/>mechanical + classA-surface + harness-plumbing"]
+    P2 --> GATEB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>(Diff + DFM v1.6 EXIT 0 + Coupes)"}
+    GATEB -->|VETO ANTI-PATCH| GATEA
+    GATEB -->|PASS| R2{"Jalon R2<br/>cad-redteam-auditor (COTS + DFM + 6-DDL + Vues Axiales)"}
+    R2 -->|VETO| GATEA
     R2 -->|GO| P3["Phase 3: 8 Experts VETO Contradictoires<br/>Zébrure | CFD | FEM | DFM/Imprimabilité | Tôlerie | Routage | Visserie | DFA Assemblage & BOM"]
     P3 --> R3{"Jalon R3<br/>0 VETO & anti-régression ?"}
-    R3 -->|VETO| P2
+    R3 -->|VETO| GATEA
     R3 -->|GO 8/8 PASS| P5["Phase 5: cad-expert-sla-slicing<br/>Supports >=45°, Audit 0.10mm, 0 évent réservoir"]
     P5 --> VAL["Validation visuelle supports par l'Utilisateur"]
     VAL --> R4{"Jalon Final R4<br/>cad-redteam-auditor"}
