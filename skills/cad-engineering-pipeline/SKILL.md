@@ -1,6 +1,6 @@
 ---
 name: cad-engineering-pipeline
-description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 16 agents spécialisés du plugin cad-engineering-studio (SolidCraft MCP + FreeCAD fallback + cad-architecture-change-gate anti-patch amont + cots_passport_auditor.py + dfm_geometry_auditor.py v1.6.0 + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
+description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 16 agents spécialisés du plugin cad-engineering-studio (SolidCraft MCP + FreeCAD fallback + registre amont print_manufacturing_plan.json + cad-architecture-change-gate anti-patch amont + cots_passport_auditor.py + dfm_geometry_auditor.py v1.7.0 + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
 ---
 
 # Pipeline Complet de Conception CAO Assistée par IA (16 Agents)
@@ -12,7 +12,7 @@ Ce runbook définit le **GOAL standard réutilisable** pour concevoir, simuler, 
 ```mermaid
 flowchart TD
     U["Demande Utilisateur"] --> M["cad-master-orchestrator"]
-    M --> P1["Phase 1: cad-architect-sketch<br/>(PRD + Paramètres + Master Sketches)"]
+    M --> P1["Phase 1: cad-architect-sketch + DFM/SLA<br/>(PRD + Paramètres + print_manufacturing_plan.json + Master Sketches)"]
     P1 --> R1{"Jalon R1<br/>cad-redteam-auditor"}
     R1 -->|VETO| P1
     R1 -->|GO| P1B["Phase 1 bis: cad-builder-cots<br/>Enquête Internet + Photos réelles + cots_passport_auditor (EXIT 0)"]
@@ -21,7 +21,7 @@ flowchart TD
     GATEA -->|STOP-REMONTER-ARCHI| P1
     GATEA -->|GO| P2A["Étape 2A: Co-Conception Amont<br/>Méca ↔ Plomberie/Câblage (Fluides/Keep-Outs d'abord)"]
     P2A --> P2["Étape 2B: Construction 3D Propre<br/>mechanical + classA-surface + harness-plumbing"]
-    P2 --> GATEB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>(Diff + DFM v1.6 EXIT 0 + Coupes)"}
+    P2 --> GATEB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>(Diff + DFM v1.7 --plan EXIT 0 + Coupes)"}
     GATEB -->|VETO ANTI-PATCH| GATEA
     GATEB -->|PASS| R2{"Jalon R2<br/>cad-redteam-auditor (COTS + DFM + 6-DDL + Vues Axiales)"}
     R2 -->|VETO| GATEA
@@ -43,13 +43,14 @@ flowchart TD
    - Charger la référence rapide via `skill_reference {"skill":"solidcraft-modeling"}`.
 3. Déléguer le pilotage global à **`cad-master-orchestrator`** (ou suivre ce pipeline directement en invoquant les sous-agents listés ci-dessous via `invoke_subagent`).
 
-### Étape 1 — PRD, Paramètres Maîtres & Master Sketches (`cad-architect-sketch` → R1)
+### Étape 1 — PRD, Registre Fabrication/Orientation (`print_manufacturing_plan.json`), Paramètres Maîtres & Master Sketches (`cad-architect-sketch` + DFM/SLA → R1)
 - Si la conception comporte une étanchéité, une façade optique, un capot ou un réservoir, **charger et appliquer le skill `cad-seal-gasket-design`** dès le Master Sketch (joint continu `2,0 mm` en rigole, butée franche, compacité maximale, zéro bague superflue, passages fils/soudures intégrés).
-- Invoquer **`cad-architect-sketch`** pour produire :
+- Invoquer **`cad-architect-sketch`** (co-signé par `cad-expert-materials-dfm` / `cad-expert-sla-slicing`) pour produire :
   - le **PRD** (exigences fonctionnelles, masses max, marges ≥ 30 %, thermique, connecteurs/durites, volume imprimante) ;
+  - le **Registre Unique Fabrication & Orientation `<projet>/print_manufacturing_plan.json`** (procédé SLA/FDM/CNC, matière, `build_axis` exact, face posée sur le plateau, politique supports, règle trappes **1 plat en bas + 1 seul V 45° en haut** et **0 démarrage brutal en surplomb**) ;
   - le JSON de paramètres maîtres + les `parameters.*` SolidCraft ;
   - les **Master Sketches** 100 % contraints (`sketch.solve` = `0` DOF résiduel) + test `check_parameters` (±10 %).
-- Invoquer **`cad-redteam-auditor`** (Jalon **R1**) : bloquer tant que le squelette n'est pas cohérent et pérenne.
+- Invoquer **`cad-redteam-auditor`** (Jalon **R1**) : bloquer tant que le squelette et `print_manufacturing_plan.json` ne sont pas cohérents et pérennes.
 
 ### Étape 1 bis — Bibliothèque COTS Certifiée Internet (`cad-builder-cots` → `cots_passport_auditor.py`)
 - Avant toute intégration mécanique, surfacique ou câblage/plomberie, confier **100 % des composants du commerce manquants** à **`cad-builder-cots`** (enquête Internet obligatoire, sauvegarde + `read_file` d'une vraie photo produit, reconstruction 3D HQ fidèle, planche Side-by-Side Photo↔3D, enregistrement dans `cots_manifest.json`).

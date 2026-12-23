@@ -2,6 +2,20 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.2.0] — 2026-12-23
+### Ajouté — `dfm_geometry_auditor.py v1.7.0` (Anti-Marches en Surplomb + `--plan`), Registre Amont `print_manufacturing_plan.json` (Trade-Off Macro R1), Trappes `1-Plat / 1-V`, Joint G1 Contournant Vis/Gaines & Loi Zéro Clip Mobile
+- **Montée de version `scripts/dfm_geometry_auditor.py` → `v1.7.0`** :
+  - **Option `--plan <print_manufacturing_plan.json>` (Single Source of Truth)** : résout automatiquement `process`, `build_axis`, `supports_policy` et `allow_knife_slivers` pour chaque pièce et pose un **`EXIT 2 (VETO)`** sur toute pièce non enregistrée dans le plan de fabrication.
+  - **Nouveau Check #6 `audit_abrupt_planar_overhangs()`** : scanne les faces planes exactes OCCT hors plateau (`proj > z_min + 0,8 mm`) et pose un **`EXIT 2 (VETO)`** immédiat sur toute marche/bossage/palier démarrant brutalement dans le vide (`≥ 65°` sur `≥ 6 mm²`, ou `≥ 52°` sur `≥ 25 mm²` selon le `build_axis` officiel).
+- **Trade-Off d'Orientation Macro en Phase 1 / Jalon R1 (`cad-architect-sketch`, `cad-expert-materials-dfm`, `cad-expert-sla-slicing`, `cad-redteam-auditor`, `cad-master-orchestrator`, `cad-engineering-pipeline`)** :
+  - Obligation de figer `<projet>/print_manufacturing_plan.json` dès la Phase 1 / R1 **avant** toute modélisation de bossages internes, avec **comparaison obligatoire des orientations candidates** (`+X` vs `-X` vs `+Z`...) sur l'enveloppe macro seule (anti-biais circulaire).
+  - **Règle Trappes Verticales `1-Plat (côté plateau) / 1-V ≥ 45° (côté haut)`** : bannit les trappes à double V (`<==>`) au profit d'une base plate posée à plat sur le plateau + 1 seul chevron V auto-porteur à l'opposé.
+  - **Bossages Internes** : montée progressive `≤ 44°` depuis la peau OU support sacrificiel explicitement conçu en CAO (zéro surprise au slicer).
+- **Étanchéité & Fermetures (`skills/cad-seal-gasket-design/SKILL.md`, `rules/AGENTS.md`)** :
+  - Codification de l'ouverture maximale circulaire + **rigole de joint analytique continue G1/G2 contournant localement chaque vis et gaine** (interdiction formelle des cols polygonaux facettés étranglant l'ouverture).
+- **DFA Assemblage Humain (`agents/cad-expert-dfa-assembly-bom.md`)** :
+  - **Loi Zéro Clip / Barrette Mobile Flottante en Glissière Aveugle** : intégrer les noyaux/poches d'écrous monolithiquement dans la coque ou via tenons solidaires du tronçon adjacent pour éliminer toute pièce libre impossible à aligner.
+
 ## [2.1.0] — 2026-12-22
 ### Ajouté — Porte 0 Bloquante Câblage & Fluides (Manuels Constructeurs + Schéma TDA Validé Utilisateur avant toute CAO 3D)
 - **Nouvelle règle `00. PORTE 0 BLOQUANTE`** gravée dans `agents/cad-builder-harness-plumbing.md` et câblée en étape bloquante **`P0W`** dans `skills/cad-engineering-pipeline/SKILL.md` et `README.md` :

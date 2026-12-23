@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v1.6.0)
+CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v1.7.0)
 =================================================================
 100% generic, part-agnostic B-Rep + mesh geometric auditor runnable directly via
 FreeCAD Python (`AppRun python dfm_geometry_auditor.py <part.step> ...`).
@@ -19,15 +19,21 @@ Automatically detects WITHOUT any prior knowledge of the part:
          acute grazing crevices (< 22° air wedge) along edges >= 3.0 mm!
   4. HALF-MOON / EDGE-CHEWING HOLES & OBLIQUE TANGENTIAL BORES (Exact OCCT analysis):
        - Concave bores (R in [0.8, 12.0] mm) with angular span < 340° or skew/D > 0.45.
-  5. 100% INTERNAL + EXTERNAL PRINT OVERHANG SCANNER (--build-axis +X|-X|+Y|-Y|+Z|-Z):
+  5. 100% INTERNAL + EXTERNAL PRINT OVERHANG SCANNER (--build-axis or --plan):
        - Scans EVERY triangle (internal cavities + external skin), flagging overhanging
          areas (> 45°) and flat floating ceilings (> 70°, VETO > 25 mm²).
-  6. DIAGNOSTIC REPORT (JSON + Exit Code 0=PASS / 2=VETO + 4-Panel Hotspot PNG).
+  6. ABRUPT PLANAR OVERHANG LEDGE / BOSS-START DETECTOR (Exact OCCT Plane scan):
+       - Catches ANY sudden horizontal/steep planar ledge starting in mid-air
+         (>= 65° & area >= 6.0 mm² OR >= 52° & area >= 25.0 mm²) — ZERO abrupt boss starts!
+  7. SINGLE SOURCE OF TRUTH (--plan print_manufacturing_plan.json):
+       - Automatically resolves official process, build_axis & supports_policy per part
+         and VETOes unregistered parts!
+  8. DIAGNOSTIC REPORT (JSON + Exit Code 0=PASS / 2=VETO + 4-Panel Hotspot PNG).
 
 Usage:
   PYTHONPATH=/home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/usr/lib \\
     /home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/AppRun python \\
-    dfm_geometry_auditor.py part.step --process sla --build-axis +X --json out.json --png out.png
+    dfm_geometry_auditor.py part.step --plan print_manufacturing_plan.json --json out.json --png out.png
 """
 
 import argparse
@@ -646,8 +652,9 @@ def audit_concave_bores(solid, r_min=0.8, r_max=11.0):
         if span_deg > 360.0:
             span_deg = 360.0
 
-        # Axial height range of the face
-        hs = [(p - center).dot(adir) for p in pts_sample]
+        # Axial height range of the face along canonical axis origin c_proj
+        # (Using c_proj instead of per-face center prevents merging coaxial opposite bores!)
+        hs = [(p - c_proj).dot(adir) for p in pts_sample]
         h_min, h_max = min(hs), max(hs)
         height = h_max - h_min
 
@@ -684,7 +691,7 @@ def audit_concave_bores(solid, r_min=0.8, r_max=11.0):
             if non_axial_pts:
                 # Split by mid-height into upper rim & lower rim
                 h_mid = 0.5 * (h_min + h_max)
-                h_vals = [(p - center).dot(adir) for p in non_axial_pts]
+                h_vals = [(p - c_proj).dot(adir) for p in non_axial_pts]
                 # If face has 2 rims separated in h, inspect each rim independently!
                 # Check edge-by-edge skew for every non-line edge (the curve of intersection with outer skin!)
                 for e in w.Edges:
@@ -694,14 +701,14 @@ def audit_concave_bores(solid, r_min=0.8, r_max=11.0):
                         ep = e.discretize(24)
                     except Exception:
                         continue
-                    eh = [(p - center).dot(adir) for p in ep]
+                    eh = [(p - c_proj).dot(adir) for p in ep]
                     if eh:
                         skew = max(eh) - min(eh)
                         if skew > max_closed_loop_skew:
                             max_closed_loop_skew = skew
 
         # Also check exact angular distribution at mid-height slice (handles trimmed faces where u1-u0 is still 2*pi!)
-        mid_pt_axis = center + adir * (0.5 * (h_min + h_max))
+        mid_pt_axis = c_proj + adir * (0.5 * (h_min + h_max))
         # Count angular bins (36 bins x 10 deg) that have a surface point actually INSIDE face f
         bins_hit = 0
         n_bins = 36
@@ -780,12 +787,12 @@ def audit_concave_bores(solid, r_min=0.8, r_max=11.0):
         # Measure combined 360-deg coverage across ALL axial slices (25%, 50%, 75%)
         adir = rep["adir"]
         e1, e2 = rep["e1"], rep["e2"]
-        center = rep["center"]
+        c_proj = rep["c_proj"]
         n_bins = 36
         slice_spans = []
         for frac in (0.20, 0.50, 0.80):
             h_s = h0 + frac * h_total
-            p_ax = center + adir * h_s
+            p_ax = c_proj + adir * h_s
             hits = 0
             for b in range(n_bins):
                 ang = 2.0 * math.pi * (b + 0.5) / n_bins
@@ -818,7 +825,7 @@ def audit_concave_bores(solid, r_min=0.8, r_max=11.0):
         skew_ratio = max_rim_skew / diam if diam > 0 else 0.0
 
         # Compute 3D center
-        p_mid = center + adir * (0.5 * (h0 + h1))
+        p_mid = c_proj + adir * (0.5 * (h0 + h1))
         c3d = [round(p_mid.x, 2), round(p_mid.y, 2), round(p_mid.z, 2)]
 
         # 1. HALF-MOON / OPEN BORE CHECK:
@@ -938,6 +945,110 @@ def audit_overhangs(solid, build_axis, max_overhang_deg=45.0, tess_tol=0.25):
     }
 
 
+def audit_abrupt_planar_overhangs(
+    shape,
+    build_axis,
+    flat_deg=65.0,
+    flat_min_area=6.0,
+    steep_deg=52.0,
+    steep_min_area=25.0,
+    plate_tol=0.8,
+):
+    """
+    Exact B-Rep planar overhang scanner along `build_axis` (v1.7.0).
+    Catches ANY abrupt flat/steep planar ledge, internal boss start, or shelf
+    starting suddenly in mid-air away from the build plate (proj > z_min + plate_tol):
+      - Rule 6A (Sudden Flat Ledge):  overhang >= flat_deg  (65°) AND area >= flat_min_area  (6.0 mm²)
+      - Rule 6B (Steep Large Ledge):  overhang >= steep_deg (52°) AND area >= steep_min_area (25.0 mm²)
+    """
+    if build_axis is None:
+        return []
+    u = np.array([build_axis.x, build_axis.y, build_axis.z], dtype=float)
+    u /= np.linalg.norm(u)
+
+    # Exact z_min along build_axis from tessellated vertices
+    verts, _ = shape.tessellate(0.5)
+    if not verts:
+        return []
+    V = np.array([[p.x, p.y, p.z] for p in verts], dtype=float)
+    z_min = float(np.min(V @ u))
+
+    cos_steep = -math.sin(math.radians(steep_deg))  # dot = -sin(overhang_deg)
+
+    findings = []
+    for f_idx, f in enumerate(shape.Faces):
+        area = float(f.Area)
+        if area < flat_min_area:
+            continue
+        if not isinstance(f.Surface, Part.Plane):
+            continue
+        try:
+            n = f.Surface.Axis
+            if f.Orientation == "Reversed":
+                n = n * (-1.0)
+            dot = float(n.x * u[0] + n.y * u[1] + n.z * u[2])
+            if dot > cos_steep:
+                continue
+            c = f.CenterOfMass
+            proj = float(c.x * u[0] + c.y * u[1] + c.z * u[2])
+            if proj <= z_min + plate_tol:
+                continue
+            # Also exclude faces touching the build plate at their lowest edge
+            fverts = [v.Point for v in f.Vertexes]
+            if fverts:
+                f_min_proj = min(float(p.x * u[0] + p.y * u[1] + p.z * u[2]) for p in fverts)
+                if f_min_proj <= z_min + plate_tol:
+                    continue
+            oh_deg = 90.0 - math.degrees(math.acos(max(-1.0, min(1.0, -dot))))
+            if oh_deg >= flat_deg and area >= flat_min_area:
+                kind = "ABRUPT_FLAT_LEDGE"
+            elif oh_deg >= steep_deg and area >= steep_min_area:
+                kind = "STEEP_PLANAR_OVERHANG"
+            else:
+                continue
+            findings.append({
+                "face_idx": f_idx,
+                "kind": kind,
+                "overhang_deg": round(oh_deg, 1),
+                "area_mm2": round(area, 2),
+                "height_above_plate_mm": round(proj - z_min, 2),
+                "center_3d": [round(float(c.x), 2), round(float(c.y), 2), round(float(c.z), 2)],
+                "normal": [round(float(n.x), 3), round(float(n.y), 3), round(float(n.z), 3)],
+                "severity": "VETO",
+            })
+        except Exception:
+            continue
+
+    findings.sort(key=lambda x: (-x["overhang_deg"], -x["area_mm2"]))
+    return findings
+
+
+def lookup_manufacturing_plan(plan_path, step_file):
+    """Resolve part entry from print_manufacturing_plan.json by filename, stem, or part_id."""
+    with open(plan_path, "r", encoding="utf-8") as fp:
+        data = json.load(fp)
+    base = os.path.basename(step_file)
+    stem = os.path.splitext(base)[0]
+    entries = data.get("parts", data) if isinstance(data, dict) else data
+    if isinstance(entries, dict):
+        for k, v in entries.items():
+            if not isinstance(v, dict):
+                continue
+            sf = os.path.basename(str(v.get("step_file", "")))
+            if k in (base, stem) or sf == base or os.path.splitext(sf)[0] == stem or v.get("part_id") == stem:
+                out = dict(v)
+                out.setdefault("part_id", k)
+                return out
+    elif isinstance(entries, list):
+        for v in entries:
+            if not isinstance(v, dict):
+                continue
+            sf = os.path.basename(str(v.get("step_file", "")))
+            if sf == base or os.path.splitext(sf)[0] == stem or v.get("part_id") == stem:
+                return dict(v)
+    return None
+
+
 def render_diagnostic_png(solid, report, png_path):
     """Render a clean 3-view + zoom diagnostic PNG highlighting all VETO hotspots in RED."""
     import matplotlib
@@ -955,7 +1066,7 @@ def render_diagnostic_png(solid, report, png_path):
     verdict = report["verdict"]
     vcol = "#2ecc71" if verdict == "PASS" else "#ff4d4f"
     fig.suptitle(
-        f"DFM GEOMETRY AUDITOR v1.6.0 — {os.path.basename(report['file'])} | "
+        f"DFM GEOMETRY AUDITOR v1.7.0 — {os.path.basename(report['file'])} | "
         f"Process={report['process'].upper()} (t_min={report['t_min_mm']} mm) | VERDICT: {verdict}",
         color=vcol, fontsize=13, fontweight="bold", y=0.98
     )
@@ -1054,11 +1165,14 @@ def render_diagnostic_png(solid, report, png_path):
         lines.append(f"  - HM{k+1}: Ø{hm['diameter_mm']} mm, span {hm['min_angular_span_deg']:.0f}° @ {hm['center_3d']}")
     if report["overhangs"] is not None:
         oh = report["overhangs"]
+        abrupt = report.get("abrupt_planar_overhangs", [])
         lines.append(
             f"[5] OVERHANGS (>{oh['max_overhang_deg_limit']}°): {oh['bad_area_mm2']} mm² "
-            f"(FLAT >70°: {oh['flat_ceiling_area_mm2']} mm²)"
+            f"(FLAT >70°: {oh['flat_ceiling_area_mm2']} mm² | ABRUPT LEDGES: {len(abrupt)})"
         )
-        for k, cl in enumerate([c for c in oh["clusters"] if c.get("is_flat_ceiling")][:3]):
+        for k, ab in enumerate(abrupt[:3]):
+            lines.append(f"  - LEDGE{k+1}: {ab['area_mm2']} mm² ({ab['overhang_deg']}°) @ {ab['center_3d']}")
+        for k, cl in enumerate([c for c in oh["clusters"] if c.get("is_flat_ceiling")][:2]):
             lines.append(f"  - FLAT{k+1}: {cl['area_mm2']} mm² ({cl['max_overhang_deg']}°) @ {cl['center_3d']}")
     ax4.text(
         0.03, 0.96, "\n".join(lines),
@@ -1072,15 +1186,21 @@ def render_diagnostic_png(solid, report, png_path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor (Thin Walls, Half-Moon Bores, Overhangs)")
+    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v1.7.0 (Thin Walls, Slits, Knives, Half-Moon Bores, Overhangs & Abrupt Ledges)")
     parser.add_argument("step_file", help="Path to .step / .stp / .brep file")
-    parser.add_argument("--process", choices=["fdm", "sla", "cnc"], default="sla", help="Manufacturing process (sets default t_min)")
+    parser.add_argument("--plan", type=str, default=None, help="Path to print_manufacturing_plan.json (Single Source of Truth for process, build_axis & supports_policy)")
+    parser.add_argument("--process", choices=["fdm", "sla", "cnc"], default=None, help="Manufacturing process (sets default t_min; auto-resolved if --plan is given)")
     parser.add_argument("--t-min", type=float, default=None, help="Override minimum local wall thickness (mm)")
-    parser.add_argument("--build-axis", type=str, default=None, help="Print build direction (+X/-X/+Y/-Y/+Z/-Z) for internal+external overhang scan")
+    parser.add_argument("--build-axis", type=str, default=None, help="Print build direction (+X/-X/+Y/-Y/+Z/-Z; auto-resolved if --plan is given)")
     parser.add_argument("--max-overhang", type=float, default=45.0, help="Max self-supporting overhang angle (deg)")
     parser.add_argument("--json", type=str, default=None, help="Output JSON report path")
     parser.add_argument("--png", type=str, default=None, help="Output diagnostic PNG path")
     parser.add_argument("--strict-overhang-area", type=float, default=25.0, help="Flat overhang area threshold (mm²) triggering VETO")
+    parser.add_argument("--abrupt-flat-deg", type=float, default=65.0, help="Abrupt planar flat-ledge overhang threshold (deg, default 65)")
+    parser.add_argument("--abrupt-flat-area", type=float, default=6.0, help="Min area (mm²) for abrupt planar flat-ledge VETO (default 6.0)")
+    parser.add_argument("--abrupt-steep-deg", type=float, default=52.0, help="Steep planar overhang threshold (deg, default 52)")
+    parser.add_argument("--abrupt-steep-area", type=float, default=25.0, help="Min area (mm²) for steep planar overhang VETO (default 25.0)")
+    parser.add_argument("--allow-abrupt-overhangs", action="store_true", help="Downgrade abrupt planar overhang ledges to WARN (only when supports_policy=SUPPORTS_ALLOWED)")
     parser.add_argument("--slit-max", type=float, default=0.80, help="Max hairline air-gap slit width (mm) triggering VETO (default 0.80)")
     parser.add_argument("--knife-deg", type=float, default=22.0, help="Acute dihedral wedge/crevice threshold (deg) triggering VETO (default 22.0)")
     parser.add_argument("--allow-knife-slivers", action="store_true", help="Report knife slivers as WARN instead of VETO (only for intentional sharp blades)")
@@ -1097,6 +1217,29 @@ def main(argv=None):
                 k += 1
         argv = fixed_argv
     args = parser.parse_args(argv)
+
+    plan_entry = None
+    unregistered_in_plan = False
+    if args.plan:
+        plan_entry = lookup_manufacturing_plan(args.plan, args.step_file)
+        if plan_entry is None:
+            unregistered_in_plan = True
+        else:
+            if args.process is None and plan_entry.get("process"):
+                p_low = str(plan_entry["process"]).lower()
+                if p_low in PROCESS_DEFAULTS:
+                    args.process = p_low
+            if args.build_axis is None and plan_entry.get("build_axis"):
+                ba = str(plan_entry["build_axis"]).strip()
+                if ba.upper() not in ("NONE", "N/A", "CNC"):
+                    args.build_axis = ba
+            if str(plan_entry.get("supports_policy", "")).upper() == "SUPPORTS_ALLOWED":
+                args.allow_abrupt_overhangs = True
+            if plan_entry.get("allow_knife_slivers"):
+                args.allow_knife_slivers = True
+
+    if args.process is None:
+        args.process = "sla"
 
     cfg = PROCESS_DEFAULTS[args.process]
     t_min = args.t_min if args.t_min is not None else cfg["t_min"]
@@ -1152,11 +1295,26 @@ def main(argv=None):
         all_hm.extend(hm)
         all_ob.extend(ob)
 
+    oh_report = None
+    abrupt_overhangs = []
     if build_vec is not None:
         # Run overhang scan on whole shape (all solids)
         oh_report = audit_overhangs(shape, build_vec, max_overhang_deg=args.max_overhang)
+        abrupt_overhangs = audit_abrupt_planar_overhangs(
+            shape,
+            build_vec,
+            flat_deg=args.abrupt_flat_deg,
+            flat_min_area=args.abrupt_flat_area,
+            steep_deg=args.abrupt_steep_deg,
+            steep_min_area=args.abrupt_steep_area,
+        )
+        if args.allow_abrupt_overhangs:
+            for ab in abrupt_overhangs:
+                ab["severity"] = "WARN"
 
     veto_reasons = []
+    if unregistered_in_plan:
+        veto_reasons.append(f"Part '{os.path.basename(args.step_file)}' is NOT registered in {os.path.basename(args.plan)} — lock print orientation & manufacturing rules BEFORE modeling!")
     veto_thin = [x for x in all_thin if x["thickness_mm"] < t_min]
     if veto_thin:
         veto_reasons.append(f"{len(veto_thin)} paper-thin solid wall(s)/fin(s) < {t_min} mm (min = {min(x['thickness_mm'] for x in veto_thin):.3f} mm)")
@@ -1172,15 +1330,24 @@ def main(argv=None):
         veto_reasons.append(f"{len(veto_ob)} severe oblique tangential bore crater(s)")
     if oh_report and oh_report["flat_ceiling_area_mm2"] > args.strict_overhang_area:
         veto_reasons.append(f"Flat internal/external ceiling overhang = {oh_report['flat_ceiling_area_mm2']} mm² (> {args.strict_overhang_area} mm²)")
+    veto_abrupt = [x for x in abrupt_overhangs if x["severity"] == "VETO"]
+    if veto_abrupt:
+        veto_reasons.append(
+            f"{len(veto_abrupt)} abrupt planar overhang ledge(s)/boss-start(s) "
+            f"(max = {max(x['overhang_deg'] for x in veto_abrupt):.1f}°, "
+            f"total = {sum(x['area_mm2'] for x in veto_abrupt):.1f} mm² — add >=45° chamfer/ramp along build axis!)"
+        )
     if sealed_voids:
         veto_reasons.append(f"{len(sealed_voids)} solid(s) with sealed internal hollow void(s) (un-drainable SLA resin trap!)")
 
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.6.0",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.7.0",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
+        "build_axis": args.build_axis,
+        "manufacturing_plan_entry": plan_entry,
         "t_min_mm": t_min,
         "slit_max_mm": args.slit_max,
         "knife_deg_limit": args.knife_deg,
@@ -1196,10 +1363,11 @@ def main(argv=None):
         "half_moon_bores": all_hm,
         "oblique_bores": all_ob,
         "overhangs": oh_report,
+        "abrupt_planar_overhangs": abrupt_overhangs,
     }
 
-    print(f"=== DFM GEOMETRY AUDITOR v1.6.0 — {os.path.basename(args.step_file)} ===")
-    print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
+    print(f"=== DFM GEOMETRY AUDITOR v1.7.0 — {os.path.basename(args.step_file)} ===")
+    print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
     if veto_reasons:
         for r in veto_reasons:
@@ -1229,6 +1397,10 @@ def main(argv=None):
         print(f"  Bad area: {oh_report['bad_area_mm2']} mm² | Flat ceiling (>70°): {oh_report['flat_ceiling_area_mm2']} mm² | Clusters: {len(oh_report['clusters'])}")
         for k, cl in enumerate(oh_report["clusters"][:8]):
             print(f"  OH{k+1}: area={cl['area_mm2']} mm², max={cl['max_overhang_deg']}° @ {cl['center_3d']} {'[FLAT!]' if cl['is_flat_ceiling'] else ''}")
+    if abrupt_overhangs:
+        print(f"--- Abrupt Planar Overhang Ledges ({len(abrupt_overhangs)}) ---")
+        for k, ab in enumerate(abrupt_overhangs[:12]):
+            print(f"  LEDGE{k+1}: [{ab['severity']}] {ab['kind']} {ab['overhang_deg']}° area={ab['area_mm2']} mm² (z+{ab['height_above_plate_mm']}mm) @ {ab['center_3d']}")
 
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fp:

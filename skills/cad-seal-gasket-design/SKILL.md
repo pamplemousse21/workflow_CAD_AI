@@ -76,9 +76,12 @@ Choisir explicitement l'une de ces 3 topologies selon la géométrie de la pièc
 - **Bénéfice majeur :** réduit la largeur totale au strict minimum (`largeur PCB + ~10–11 mm`), supprime toute bague de bridage et aligne la reprise mécanique dans les zones les plus rigides (lames).
 - **Condition :** distance bord extérieur gorge → bord alésage vis **`>= 0,70 mm`** (idéal `>= 1,0 mm`), raideur suffisante du couvercle entre les 2 vis (`e >= 2,0 mm` PMMA/PC/Verre sur portée `<= 60 mm` → flèche milieu `< 0,08 mm` sous charge de compression mousse `~0,15 N/mm`).
 
-### Topologie 2 — Contournement Lisse Rentrant des Vis *(Ref. Nexus Tracker R11 & R2_CM3 `proposition.png`)*
-- **Principe :** lorsque 2 à 4 vis doivent rester dans l'enveloppe compacte d'un boîtier, la rigole **contourne les fûts de vis vers l'intérieur** par une boucle d'arcs tangents G1/G2 (`R_tour_vis = R_bossage + marge_trou_gorge`, `R_raccord >= 1,5 mm`), sans jamais élargir la coque extérieure.
-- **Règle Sketch :** utiliser des contraintes **`Tangent` + `Equal` + `Symmetry`** (zéro `Fix`), en pilotant l'arc de contournement par le centre de la vis + `marge_trou_gorge >= 0,50–0,70 mm`.
+### Topologie 2 — Contournement Lisse Rentrant G1/G2 des Vis & Gaines — **OBLIGATOIRE SUR TUBES / RÉSERVOIRS POUR OUVERTURE MAXIMALE** *(Ref. Photo Réelle Réservoir SLA & Nexus Tracker R11)*
+- **Principe (LOI ANTI-ÉTRANGLEMENT & ZÉRO POLYGONE FACETTÉ) :** sur tout réservoir, tube ou boîtier cylindrique comportant des vis de couvercle et/ou des gaines de rails/câbles en périphérie, **INTERDICTION ABSOLUE** de rétrécir tout le diamètre interne en un col facetté/polygonal pour faire passer un joint circulaire *à l'intérieur* des vis !
+- **Règle obligatoire :**
+  1. **Ouverture interne maximale** : conserver la paroi circulaire lisse au rayon maximal (`R_cav`) sur tous les secteurs libres entre les gaines/vis (accès maximal mains, poches, raccords).
+  2. **Rigole continue périphérique à lobes lisses G1/G2** : faire courir la rigole du joint (`W_gorge = 2,20–2,50 mm`) au plus près de la périphérie sur les grands arcs circulaires lisses, et la faire **contourner localement vers l'intérieur chaque vis et chaque gaine/tunnel par des arcs circulaires tangents G1/G2 purs (`R >= 2,0 mm`, `0` polygone facetté, `0` cassure anguleuse !)** — les vis et gaines restent **100 % hors-joint** (zéro fuite possible !) tout en préservant une **grande ouverture propre et fluide** !
+  3. **Règle Sketch :** utiliser uniquement des arcs circulaires analytiques + congés tangents (`Tangent` + `Equal` + `Symmetry`, zéro `Fix`, zéro discrétisation polygonale brute), en pilotant chaque lobe de contournement par `R_bossage_vis + marge_trou_gorge (>= 0,70 mm)`.
 
 ### Topologie 3 — Rigole + Languette de Compression (« Chicane IP67 ») *(Ref. Nexus Tracker R11 `03_COUPE_JOINT.png`)*
 - **Principe :** le capot/couvercle imprimé porte une **languette continue** (`W_languette = W_gorge - 1,0 mm`, ex. `1,50 mm` dans une rigole de `2,50 mm`) qui descend comprimer le joint au fond de la rigole tout en créant une **chicane labyrinthique + auto-centrage mécanique**.
@@ -110,7 +113,7 @@ Choisir explicitement l'une de ces 3 topologies selon la géométrie de la pièc
 
 ## 6. Checklist d'Audit Étanchéité (À Vérifier avant Tout Jalons R1 / R2 / R3)
 
-- [ ] **Boucle 360° continue** : rigole fermée G1/G2, `R_int >= 1,50 mm`, zéro interruption par vis/câble.
+- [ ] **Boucle 360° continue G1/G2 & Grande Ouverture Maximale** : rigole fermée en vrais arcs circulaires tangents (`R_int >= 1,50–2,00 mm`, zéro polygone facetté, zéro rétrécissement inutile de l'ouverture — contournement local lisse des vis et gaines hors-joint !).
 - [ ] **Compression contrôlée par butée** : `h_comp = P_gorge`, taux `25–45 %` (mousse) ou `15–30 %` (élastomère plein), remplissage `<= 85 %` (plein) / `<= 92 %` (mousse).
 - [ ] **Parois SLA imprimables** : lèvre intérieure `>= 1,00 mm`, mur extérieur `>= 1,50 mm`, marge trou-vis ↔ gorge `>= 0,70 mm`.
 - [ ] **Zéro bague superflue & compacité maximale** : empilement latéral vérifié (`~5,0–5,5 mm` si topologie 2 vis N/S), zéro vis inutile sur les flancs critiques aéro.

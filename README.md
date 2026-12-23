@@ -1,6 +1,6 @@
 # CAD Engineering Studio — Plugin Antigravity (SolidCraft MCP + 16 Agents)
 
-> **Équipe industrielle autonome de 16 agents CAO / Gardien Anti-Patch Amont / Aéro / Mécanique / COTS Anti-Hallucination / DFA Assemblage Humain & Optimiseur BOM / Câblage-Plomberie / Tôlerie-CNC / Visserie EN STOCK / FEM / CFD / Impression 3D**, conçue pour **[Antigravity](https://antigravity.google/)** (optimisée pour **Gemini 4 Neon**) et pilotant **SolidCraft** via **MCP** (mode pont temps réel ou headless), avec filet de sécurité **FreeCAD OCCT**, **auditeurs exécutables COTS & DFM `v1.6.0`**, **Gmsh + CalculiX (FEM)**, **OpenFOAM (CFD)** et **Lychee Slicer (SLA)**.
+> **Équipe industrielle autonome de 16 agents CAO / Gardien Anti-Patch Amont / Aéro / Mécanique / COTS Anti-Hallucination / DFA Assemblage Humain & Optimiseur BOM / Câblage-Plomberie / Tôlerie-CNC / Visserie EN STOCK / FEM / CFD / Impression 3D**, conçue pour **[Antigravity](https://antigravity.google/)** (optimisée pour **Gemini 4 Neon**) et pilotant **SolidCraft** via **MCP** (mode pont temps réel ou headless), avec filet de sécurité **FreeCAD OCCT**, **auditeurs exécutables COTS & DFM `v1.7.0`**, **Gmsh + CalculiX (FEM)**, **OpenFOAM (CFD)** et **Lychee Slicer (SLA)**.
 
 ---
 
@@ -23,7 +23,7 @@ Concevoir une pièce mécanique ou aéronautique exploitable avec une IA échoue
 ```mermaid
 flowchart TD
     U["Demande Utilisateur"] --> M["cad-master-orchestrator"]
-    M --> P1["Phase 1 : cad-architect-sketch<br/>PRD + Paramètres + Master Sketches (0 Fix)"]
+    M --> P1["Phase 1 : cad-architect-sketch<br/>PRD + Paramètres + Master Sketches (0 Fix) + print_manufacturing_plan.json"]
     P1 --> R1{"Jalon R1<br/>cad-redteam-auditor"}
     R1 -->|VETO| P1
     R1 -->|GO| P1B["Phase 1 bis : cad-builder-cots<br/>Enquête Internet + Photos réelles + cots_passport_auditor (EXIT 0)"]
@@ -32,7 +32,7 @@ flowchart TD
     GA -->|STOP-REMONTER-ARCHI| P1
     GA -->|GO| P2A["Étape 2A : Co-Conception Amont<br/>Méca ↔ Plomberie/Câblage (Fluides & Keep-Outs d'abord)"]
     P2A --> P2["Étape 2B : Construction 3D SolidCraft MCP<br/>mechanical + classA-surface + harness-plumbing"]
-    P2 --> GB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>Diff + DFM v1.6.0 EXIT 0 + Vues Axiales"}
+    P2 --> GB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>Diff + DFM v1.7.0 --plan EXIT 0 + Vues Axiales"}
     GB -->|VETO ANTI-PATCH| GA
     GB -->|PASS| R2{"Jalon R2<br/>cad-redteam-auditor (COTS + DFM + 6-DDL + Cinématique)"}
     R2 -->|VETO| GA
