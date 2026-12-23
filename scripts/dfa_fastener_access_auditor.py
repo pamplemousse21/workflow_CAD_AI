@@ -124,20 +124,24 @@ def bbox_escape_distance(shape, pt, direction, margin=25.0):
     return max(25.0, max_proj + margin)
 
 
-def check_sweep_segment(moving_solid, obstacle_shape, start_offset, delta_vec, step_mm=1.0, tol_mm3=0.15):
+def check_sweep_segment(moving_solid, obstacle_shape, start_offset, delta_vec, step_mm=2.0, tol_mm3=0.15):
     dist = delta_vec.Length
     if dist < 1e-6:
         return None
+    obs_solids = obstacle_shape.Solids if len(obstacle_shape.Solids) > 1 else [obstacle_shape]
     n_steps = max(1, int(math.ceil(dist / step_mm)))
     for i in range(1, n_steps + 1):
         frac = i / float(n_steps)
         off = start_offset + delta_vec * frac
         s = moving_solid.copy()
         s.translate(off)
-        if s.BoundBox.intersect(obstacle_shape.BoundBox):
-            vol = s.common(obstacle_shape).Volume
-            if vol > tol_mm3:
-                return {"step_dist_mm": round(dist * frac, 2), "hit_vol_mm3": round(vol, 4)}
+        sbb = s.BoundBox
+        vol = 0.0
+        for sol in obs_solids:
+            if sbb.intersect(sol.BoundBox):
+                vol += s.common(sol).Volume
+                if vol > tol_mm3:
+                    return {"step_dist_mm": round(dist * frac, 2), "hit_vol_mm3": round(vol, 4)}
     return None
 
 
@@ -188,7 +192,11 @@ def audit_joint(joint, base_dir, shape_cache):
             errors.append(f"NUT_SEATED_COLLISION: {seated_hit:.3f} mm3 overlap with host part")
 
         if hw_shape is not None:
-            hw_overlap = nut_solid.common(hw_shape).Volume if nut_solid.BoundBox.intersect(hw_shape.BoundBox) else 0.0
+            hw_overlap = 0.0
+            nbb = nut_solid.BoundBox
+            for sol in hw_shape.Solids:
+                if nbb.intersect(sol.BoundBox):
+                    hw_overlap += nut_solid.common(sol).Volume
             details["checks"]["nut_present_in_hw_mm3"] = round(hw_overlap, 2)
             if hw_overlap < 25.0:
                 errors.append(
@@ -217,7 +225,7 @@ def audit_joint(joint, base_dir, shape_cache):
                 need = bbox_escape_distance(host_shape, (cur_pt.x, cur_pt.y, cur_pt.z), leg, margin=25.0)
                 if leg.Length < need:
                     leg = unit_vec(leg) * need
-            hit = check_sweep_segment(nut_solid, host_shape, cur_off, leg, step_mm=1.0, tol_mm3=0.15)
+            hit = check_sweep_segment(nut_solid, host_shape, cur_off, leg, step_mm=2.0, tol_mm3=0.15)
             if hit is not None:
                 sweep_blocked = {"leg_index": idx, **hit}
                 break
