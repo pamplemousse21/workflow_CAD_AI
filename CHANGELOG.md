@@ -2,6 +2,14 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.5.0] — 2026-12-23
+### Ajouté — Audit Structurel Anti-Tringleries Factices : `dfa_fastener_access_auditor.py v1.2.0` (`already_installed_steps` + `subassembly_sweeps` + `mechanism_chains` Pair-à-Pair) & Loi « Zéro Mécanisme / Quincaillerie Factice »
+- **Montée de version `scripts/dfa_fastener_access_auditor.py` → `v1.2.0`** :
+  1. **`already_installed_steps`** : évalue les couloirs d'insertion écrous/doigts et les couloirs tournevis **avec tous les voisins déjà posés à l'étape `k`** (éradique les impasses « poule et œuf » type écrou caché derrière un profilé alu une fois la coque enfilée !).
+  2. **`subassembly_sweeps`** : balaie en 3D B-Rep l'insertion/extraction complète d'un sous-ensemble entier (ex. plateau technique coulissant, servo KST) contre tous ses voisins déjà montés (`0,000 mm³`).
+  3. **`mechanism_chains`** : vérifie les **collisions B-Rep pair-à-pair ENTRE chaque maillon d'un mécanisme** (`Palonnier × CorpsChape`, `Chape × Guignol`, `Bras × Tige`, `Vis × Bras`) sur l'articulation réelle — empêche définitivement un cylindre de rotule factice de traverser un palonnier !
+- **Loi « Zéro Tringlerie / Quincaillerie Mécanique Factice »** gravée dans `rules/AGENTS.md`, `agents/cad-builder-cots.md`, `agents/cad-expert-fasteners-hardware.md`, `scripts/run_cad_gates.py` : palonniers 25T, chapes à rotule (`ball-links`), tiges filetées, contre-écrous et vis de rotule passent obligatoirement par `cad-builder-cots` + `cad-expert-fasteners-hardware` (références EN STOCK, vraies photos, 3D HQ avec empilement axial réel zéro-clipping, `cots_passport_auditor.py EXIT 0`).
+
 ## [2.4.0] — 2026-12-23
 ### Ajouté — Protocole Universel « Zéro Raccourci » (Création ET Correctif Incrémental) + Runner Unifié `scripts/run_cad_gates.py`
 - **Nouveau runner unique non-contournable `scripts/run_cad_gates.py`** : une seule commande (`--project <projet> [--parts ...] --require-dfa`) enchaînant automatiquement **Gate 1 `DFM v1.7.0 --plan`** + **Gate 2 `dfa_fastener_access_auditor.py` (écrou présent + insertion balayée + couloir doigt/outil + anti-arrachement `d_insert ⟂ d_pull`)** + **Gate 3 `cots_passport_auditor.py`**, renvoyant `EXIT 0` uniquement si `100 %` des verrous passent (impossible d'oublier un auditeur sur une retouche rapide !).

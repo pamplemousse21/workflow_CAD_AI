@@ -1,8 +1,8 @@
 {
   "name": "cad-engineering-studio",
   "displayName": "CAD Engineering Studio (SolidCraft MCP + 16 Agents)",
-  "version": "2.4.0",
-  "description": "Équipe complète de 16 agents spécialisés CAO/Aéro/Méca/COTS-AntiHallucination/DFA-Assemblage-BOM/Tôlerie-CNC/Visserie-CergyVis/Câblage-Durites/FEM/CFD/SLA pour Antigravity (optimisé Gemini 4 Neon) avec orchestrateur maître, Protocole Universel Zéro-Raccourci (création ET correctif incrémental), gardien amont anti-patch (cad-architecture-change-gate), registre amont print_manufacturing_plan.json (Trade-Off Orientation Macro R1), Porte 0 bloquante Manuels & TDA, runner unifié run_cad_gates.py enchaînant DFM v1.7.0 + DFA insertion/couloir/anti-arrachement 6-DDL (dfa_fastener_access_auditor.py) + COTS Passport (cots_passport_auditor.py), playbook cad-mechanical-patterns et serveur MCP SolidCraft.",
+  "version": "2.5.0",
+  "description": "Équipe complète de 16 agents spécialisés CAO/Aéro/Méca/COTS-AntiHallucination/DFA-Assemblage-BOM/Tôlerie-CNC/Visserie-CergyVis/Câblage-Durites/FEM/CFD/SLA pour Antigravity (optimisé Gemini 4 Neon) avec orchestrateur maître, Protocole Universel Zéro-Raccourci (création ET correctif incrémental), gardien amont anti-patch (cad-architecture-change-gate), registre amont print_manufacturing_plan.json (Trade-Off Orientation Macro R1), Porte 0 bloquante Manuels & TDA, runner unifié run_cad_gates.py enchaînant DFM v1.7.0 + DFA v1.2.0 (insertion balayée multi-pièces already_installed_steps, subassembly_sweeps, collisions internes de mécanismes pair-à-pair mechanism_chains & anti-arrachement 6-DDL) + COTS Passport strict (incluant tringleries/palonniers/chapes à rotule réels EN STOCK), playbook cad-mechanical-patterns et serveur MCP SolidCraft.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "pamplemousse21",

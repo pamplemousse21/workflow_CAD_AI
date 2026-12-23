@@ -372,9 +372,47 @@ def audit_subassembly_sweep(sw, base_dir, shape_cache):
     return {"id": sid, "verdict": "PASS" if not errors else "VETO", "seated_hit_mm3": round(seated, 4), "sweep": "PASS" if blocked is None else blocked, "errors": errors}
 
 
+def audit_mechanism_chain(chain, base_dir, shape_cache):
+    """Verify pairwise non-overlapping B-Rep clearances BETWEEN links of a real COTS mechanism chain
+    (e.g. Horn x BallLink_Body, Horn x Pushrod, Guignol x BallLink_Body — NEVER test only a fused blob!)."""
+    cid = chain["id"]
+    errors = []
+
+    def get_shape(rel_or_abs_list):
+        paths = [p if os.path.isabs(p) else os.path.normpath(os.path.join(base_dir, p)) for p in rel_or_abs_list]
+        key = tuple(paths)
+        if key not in shape_cache:
+            shape_cache[key] = load_compound(paths)
+        return shape_cache[key]
+
+    tol_mm3 = float(chain.get("tol_mm3", 0.10))
+    pair_reports = []
+    for pair in chain.get("check_pairs", []):
+        a_name, a_steps = pair["a_name"], pair["a_steps"]
+        b_name, b_steps = pair["b_name"], pair["b_steps"]
+        sa = get_shape(a_steps)
+        sb = get_shape(b_steps)
+        sols_a = sa.Solids if len(sa.Solids) > 1 else [sa]
+        sols_b = sb.Solids if len(sb.Solids) > 1 else [sb]
+        vol = 0.0
+        for xa in sols_a:
+            abb = xa.BoundBox
+            for xb in sols_b:
+                if abb.intersect(xb.BoundBox):
+                    vol += xa.common(xb).Volume
+        ok = vol <= tol_mm3
+        pair_reports.append({"pair": f"{a_name} x {b_name}", "hit_mm3": round(vol, 4), "pass": ok})
+        if not ok:
+            errors.append(
+                f"MECHANISM_INTERNAL_CLIPPING: {a_name} x {b_name} overlap by {vol:.3f} mm3 (> {tol_mm3} mm3) — fake/clipping linkage!"
+            )
+
+    return {"id": cid, "verdict": "PASS" if not errors else "VETO", "pairs": pair_reports, "errors": errors}
+
+
 def main():
-    parser = argparse.ArgumentParser(description="DFA Fastener Insertion, Access Corridor, Subassembly Sweep & 6-DOF Pull-Out Auditor v1.1.0")
-    parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints and subassembly_sweeps to audit")
+    parser = argparse.ArgumentParser(description="DFA Fastener Insertion, Access Corridor, Subassembly Sweep, Mechanism Pairwise & 6-DOF Pull-Out Auditor v1.2.0")
+    parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints, subassembly_sweeps, and mechanism_chains to audit")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON output report path")
     args = parser.parse_args()
 
@@ -386,12 +424,14 @@ def main():
     shape_cache = {}
     results = []
     sweep_results = []
+    mech_results = []
     veto_count = 0
 
     joints = manifest.get("joints", [])
     sweeps = manifest.get("subassembly_sweeps", [])
-    print(f"=== DFA FASTENER ACCESS, SUBASSEMBLY SWEEP & 6-DOF RETENTION AUDITOR v1.1.0 ===")
-    print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} subassembly sweep(s))")
+    mechs = manifest.get("mechanism_chains", [])
+    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM & 6-DOF AUDITOR v1.2.0 ===")
+    print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mechanism chain(s))")
     for joint in joints:
         res = audit_joint(joint, base_dir, shape_cache)
         results.append(res)
@@ -412,19 +452,31 @@ def main():
         for err in sres["errors"]:
             print(f"        -> {err}")
 
-    total_checks = len(results) + len(sweep_results)
+    for mc in mechs:
+        mres = audit_mechanism_chain(mc, base_dir, shape_cache)
+        mech_results.append(mres)
+        tag = "PASS" if mres["verdict"] == "PASS" else "VETO"
+        if mres["verdict"] != "PASS":
+            veto_count += 1
+        print(f"  [{tag}] [MECH] {mres['id']}")
+        for err in mres["errors"]:
+            print(f"        -> {err}")
+
+    total_checks = len(results) + len(sweep_results) + len(mech_results)
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "manifest": manifest_path,
         "total_checks": total_checks,
         "total_joints": len(results),
         "total_sweeps": len(sweep_results),
+        "total_mechanisms": len(mech_results),
         "passed": total_checks - veto_count,
         "vetos": veto_count,
         "verdict": "PASS" if veto_count == 0 else "VETO",
         "results": results,
         "subassembly_sweeps": sweep_results,
+        "mechanism_chains": mech_results,
     }
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:

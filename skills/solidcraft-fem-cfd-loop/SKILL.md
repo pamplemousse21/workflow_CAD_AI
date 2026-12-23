@@ -32,7 +32,11 @@ SolidCraft ne contient pas de solveur FEM/CFD intégré, mais expose nativement 
    - **Séquençage Grossier → Fin (`2× Δx → Δx`) + Warm-Start** : initialiser le champ `(u, v, w, p)` sur grille `2×` grossière (`~15 s`) ou depuis le `.npz` de l'itération précédente avant de converger la grille fine finale (`3×–4×` moins de pas fins !) ;
    - **Poisson Multigrille V-cycle (Numba parallèle)** au lieu d'un SOR plat seul (`5×–8×` plus rapide, `div_rel < 1e-6`) ;
    - **Similarité de Reynolds sur cas statiques redondants** : simuler le point statique dimensionnant (haut débit / haut Mach) + les régimes vol critique (`700 km/h`), et dériver les bas débits statiques depuis `ζ_loss` exact.
-   - Si OpenFOAM est installé : `simpleFoam` (`M < 0,3`) ou `rhoSimpleFoam` (`M > 0,3`, `decomposePar` 10–12 cœurs).
+   - **Protocole OpenFOAM Haute Efficacité (`4×–6×` plus rapide, obligatoire)** :
+     - Calculer `NP = min(12, max(4, nproc - 4))` (laisser 2–4 cœurs libres au système/visio pour éviter les attentes de barrière MPI) ;
+     - **Maillage parallèle obligatoire** : `blockMesh` → `decomposePar` (`scotch`, `NP`) → **`mpirun -np $NP snappyHexMesh -parallel -overwrite`** → lancer directement `simpleFoam`/`rhoSimpleFoam -parallel` sans reconstruire avant la fin (`~1 min 30` vs `7 min` en mono-cœur) ;
+     - **2 étages** : **Screening express (`250k–450k` cell. demi-domaine, `180–250` it., `~3–5 min`)** sur toute nouvelle variante avant **Certification HD (`600k–900k` cell., warm-start `mapFields`, `residualControl 1e-5` + stabilité `|ΔCd/Cd| < 0,15 %`)** ;
+     - **Fail-Fast & réutilisation** : si `α = 0°` prend un VETO, stopper sans lancer les incidences secondaires ; sur `α = -10°`, réutiliser le maillage déjà décomposé + warm-start depuis `α = 0°` (`200–250` it. max avec `residualControl 1e-5`).
 4. Extraire `Cd`, `F_drag`, récupération de pression totale `η`, débit massique, `DC60`/`DPCP` et générer les coupes PNG (et **Side-by-Side** face à la baseline si comparaison demandée).
 
 ## Étape 4 — Boucle de rétroaction paramétrique vers SolidCraft MCP
