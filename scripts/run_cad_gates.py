@@ -109,12 +109,21 @@ def run_dfa_gate(project_dir, require_dfa=False, joint_filter=None):
                 for tok in joint_filter
             )
         ]
-        if not sub_joints:
-            print(f"  [INFO] Aucun joint DFA correspondant à {joint_filter} (0 joint filtré, manifeste global inchangé).")
-            return True, {"status": "PASS", "note": "no matching joints for filter"}
+        sub_sweeps = [
+            sw for sw in data.get("subassembly_sweeps", [])
+            if any(
+                tok in sw["id"]
+                or any(tok in s for s in sw.get("moving_steps", []))
+                or any(tok in s for s in sw.get("already_installed_steps", []))
+                for tok in joint_filter
+            )
+        ]
+        if not sub_joints and not sub_sweeps:
+            print(f"  [INFO] Aucun joint/sweep DFA correspondant à {joint_filter} (0 filtré, manifeste global inchangé).")
+            return True, {"status": "PASS", "note": "no matching joints/sweeps for filter"}
         tmp_manifest = os.path.join(project_dir, ".tmp_dfa_filtered_manifest.json")
         with open(tmp_manifest, "w", encoding="utf-8") as f:
-            json.dump({"joints": sub_joints}, f, indent=2)
+            json.dump({"joints": sub_joints, "subassembly_sweeps": sub_sweeps}, f, indent=2)
         run_manifest = tmp_manifest
 
     try:
