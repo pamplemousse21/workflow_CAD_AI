@@ -158,6 +158,10 @@ def audit_joint(joint, base_dir, shape_cache):
         return shape_cache[key]
 
     host_shape = get_shape(joint["host_steps"])
+    # Optional assembly-level context: all parts ALREADY installed when this fastener/nut is mounted at Step k!
+    # Catches chicken-and-egg deadlocks (e.g. nut/screw hidden behind Alu-U rails or outer fuselage shell!).
+    installed_list = list(joint["host_steps"]) + list(joint.get("already_installed_steps", []))
+    context_shape = host_shape if len(installed_list) == len(joint["host_steps"]) else get_shape(installed_list)
     # Optional assembly-level extra shear retainers (e.g. drilled Alu U rail web that locks the screw shank in shear)
     shear_retainers = get_shape(joint["shear_retainer_steps"]) if joint.get("shear_retainer_steps") else None
     retainer_compound = host_shape if shear_retainers is None else Part.makeCompound([host_shape, shear_retainers])
@@ -225,7 +229,7 @@ def audit_joint(joint, base_dir, shape_cache):
                 need = bbox_escape_distance(host_shape, (cur_pt.x, cur_pt.y, cur_pt.z), leg, margin=25.0)
                 if leg.Length < need:
                     leg = unit_vec(leg) * need
-            hit = check_sweep_segment(nut_solid, host_shape, cur_off, leg, step_mm=2.0, tol_mm3=0.15)
+            hit = check_sweep_segment(nut_solid, context_shape, cur_off, leg, step_mm=2.0, tol_mm3=0.15)
             if hit is not None:
                 sweep_blocked = {"leg_index": idx, **hit}
                 break
@@ -248,11 +252,15 @@ def audit_joint(joint, base_dir, shape_cache):
             # Start 0.5 mm outside mouth so exact flush mouth face does not false-trigger
             c_start = App.Vector(*mouth_pt) + c_dir * 0.5
             corridor = Part.makeCylinder(c_dia / 2.0, c_len, c_start, c_dir)
-            c_hit = corridor.common(host_shape).Volume if corridor.BoundBox.intersect(host_shape.BoundBox) else 0.0
+            c_hit = sum(
+                corridor.common(sol).Volume
+                for sol in (context_shape.Solids if len(context_shape.Solids) > 1 else [context_shape])
+                if corridor.BoundBox.intersect(sol.BoundBox)
+            )
             details["checks"]["finger_tool_corridor_hit_mm3"] = round(c_hit, 4)
             if c_hit > 0.15:
                 errors.append(
-                    f"BLOCKED_FINGER_TOOL_CORRIDOR: Ø{c_dia}x{c_len} mm corridor outside pocket mouth hits host by {c_hit:.2f} mm3 (wall blocking entry)!"
+                    f"BLOCKED_FINGER_TOOL_CORRIDOR: Ø{c_dia}x{c_len} mm corridor outside pocket mouth hits context by {c_hit:.2f} mm3 (wall/neighbor blocking entry)!"
                 )
 
     # 4. Screw solid & Driver Access Corridor (optional)
@@ -269,10 +277,14 @@ def audit_joint(joint, base_dir, shape_cache):
             drv_dia = float(screw_cfg.get("driver_dia_mm", 6.0))
             drv_len = float(screw_cfg.get("driver_len_mm", 35.0))
             drv_cyl = Part.makeCylinder(drv_dia / 2.0, drv_len, App.Vector(*s_head) + drv_dir * 0.5, drv_dir)
-            drv_hit = drv_cyl.common(host_shape).Volume if drv_cyl.BoundBox.intersect(host_shape.BoundBox) else 0.0
+            drv_hit = sum(
+                drv_cyl.common(sol).Volume
+                for sol in (context_shape.Solids if len(context_shape.Solids) > 1 else [context_shape])
+                if drv_cyl.BoundBox.intersect(sol.BoundBox)
+            )
             details["checks"]["driver_corridor_hit_mm3"] = round(drv_hit, 4)
             if drv_hit > 0.15:
-                errors.append(f"BLOCKED_SCREWDRIVER_ACCESS: Ø{drv_dia}x{drv_len} mm driver corridor hits host by {drv_hit:.2f} mm3!")
+                errors.append(f"BLOCKED_SCREWDRIVER_ACCESS: Ø{drv_dia}x{drv_len} mm driver corridor hits context by {drv_hit:.2f} mm3!")
 
     # 5. 6-DOF Pull-Out / Load-Path Retention Test (Anti Open-End Slip-Off!)
     # Translates the locked hardware unit (nut + optional shear-engaged screw shank) along each declared
@@ -314,9 +326,55 @@ def audit_joint(joint, base_dir, shape_cache):
     return details
 
 
+def audit_subassembly_sweep(sw, base_dir, shape_cache):
+    """Verify a whole removable part/tray/servo sweeps cleanly into/out of all already-installed neighbors."""
+    sid = sw["id"]
+    errors = []
+
+    def get_shape(rel_or_abs_list):
+        paths = [p if os.path.isabs(p) else os.path.normpath(os.path.join(base_dir, p)) for p in rel_or_abs_list]
+        key = tuple(paths)
+        if key not in shape_cache:
+            shape_cache[key] = load_compound(paths)
+        return shape_cache[key]
+
+    moving = get_shape(sw["moving_steps"])
+    obstacles = get_shape(sw["already_installed_steps"])
+    step_mm = float(sw.get("step_mm", 5.0))
+    tol_mm3 = float(sw.get("tol_mm3", 0.15))
+
+    # Seated check (d = 0)
+    obs_sols = obstacles.Solids if len(obstacles.Solids) > 1 else [obstacles]
+    mov_sols = moving.Solids if len(moving.Solids) > 1 else [moving]
+    seated = 0.0
+    for ms in mov_sols:
+        mbb = ms.BoundBox
+        for os_ in obs_sols:
+            if mbb.intersect(os_.BoundBox):
+                seated += ms.common(os_).Volume
+    if seated > tol_mm3:
+        errors.append(f"SUBASSEMBLY_SEATED_COLLISION: {seated:.3f} mm3 overlap at d=0")
+
+    legs = [App.Vector(*w) for w in sw["extract_path"]]
+    cur_off = App.Vector(0, 0, 0)
+    blocked = None
+    for idx, leg in enumerate(legs):
+        hit = check_sweep_segment(moving, obstacles, cur_off, leg, step_mm=step_mm, tol_mm3=tol_mm3)
+        if hit is not None:
+            blocked = {"leg_index": idx, **hit}
+            break
+        cur_off = cur_off + leg
+    if blocked is not None:
+        errors.append(
+            f"SUBASSEMBLY_SWEEP_BLOCKED: Extraction/insertion leg #{blocked['leg_index']} blocked at "
+            f"d={blocked['step_dist_mm']} mm (hit={blocked['hit_vol_mm3']} mm3)!"
+        )
+    return {"id": sid, "verdict": "PASS" if not errors else "VETO", "seated_hit_mm3": round(seated, 4), "sweep": "PASS" if blocked is None else blocked, "errors": errors}
+
+
 def main():
-    parser = argparse.ArgumentParser(description="DFA Fastener Insertion, Access Corridor & 6-DOF Pull-Out Auditor v1.0.0")
-    parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints to audit")
+    parser = argparse.ArgumentParser(description="DFA Fastener Insertion, Access Corridor, Subassembly Sweep & 6-DOF Pull-Out Auditor v1.1.0")
+    parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints and subassembly_sweeps to audit")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON output report path")
     args = parser.parse_args()
 
@@ -327,11 +385,14 @@ def main():
 
     shape_cache = {}
     results = []
+    sweep_results = []
     veto_count = 0
 
-    print(f"=== DFA FASTENER ACCESS & 6-DOF RETENTION AUDITOR v1.0.0 ===")
-    print(f"Manifest: {manifest_path} ({len(manifest.get('joints', []))} joint(s))")
-    for joint in manifest.get("joints", []):
+    joints = manifest.get("joints", [])
+    sweeps = manifest.get("subassembly_sweeps", [])
+    print(f"=== DFA FASTENER ACCESS, SUBASSEMBLY SWEEP & 6-DOF RETENTION AUDITOR v1.1.0 ===")
+    print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} subassembly sweep(s))")
+    for joint in joints:
         res = audit_joint(joint, base_dir, shape_cache)
         results.append(res)
         tag = "PASS" if res["verdict"] == "PASS" else "VETO"
@@ -341,21 +402,35 @@ def main():
         for err in res["errors"]:
             print(f"        -> {err}")
 
+    for sw in sweeps:
+        sres = audit_subassembly_sweep(sw, base_dir, shape_cache)
+        sweep_results.append(sres)
+        tag = "PASS" if sres["verdict"] == "PASS" else "VETO"
+        if sres["verdict"] != "PASS":
+            veto_count += 1
+        print(f"  [{tag}] [SWEEP] {sres['id']}")
+        for err in sres["errors"]:
+            print(f"        -> {err}")
+
+    total_checks = len(results) + len(sweep_results)
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "manifest": manifest_path,
+        "total_checks": total_checks,
         "total_joints": len(results),
-        "passed": len(results) - veto_count,
+        "total_sweeps": len(sweep_results),
+        "passed": total_checks - veto_count,
         "vetos": veto_count,
         "verdict": "PASS" if veto_count == 0 else "VETO",
         "results": results,
+        "subassembly_sweeps": sweep_results,
     }
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2)
 
-    print(f"VERDICT: {report['verdict']} ({report['passed']}/{report['total_joints']} PASS | VETOS={veto_count})")
+    print(f"VERDICT: {report['verdict']} ({report['passed']}/{total_checks} PASS | VETOS={veto_count})")
     sys.exit(0 if veto_count == 0 else 2)
 
 
