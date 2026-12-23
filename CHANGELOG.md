@@ -2,6 +2,10 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.5.1] — 2026-12-23
+### Ajouté — Loi Universelle Anti-Collision `ALL-PAIRS` (`N×(N-1)/2`) sur TOUT Assemblage Statique & Mouvant (`dfa_fastener_access_auditor.py v1.3.0`)
+- Ajout du contrôle exhaustif **`assembly_all_pairs`** dans `scripts/dfa_fastener_access_auditor.py v1.3.0` + `scripts/run_cad_gates.py` + `rules/AGENTS.md` : vérifie automatiquement **TOUTES les `N×(N-1)/2` paires de solides distincts** dans n'importe quel assemblage statique ou pose cinématique mouvante (`EXIT 2 VETO` dès `> 0,05 mm³` sur 2 pièces distinctes hors filetage nominal explicitement déclaré — zéro angle mort, interdiction de fusionner avant contrôle !).
+
 ## [2.5.0] — 2026-12-23
 ### Ajouté — Audit Structurel Anti-Tringleries Factices : `dfa_fastener_access_auditor.py v1.2.0` (`already_installed_steps` + `subassembly_sweeps` + `mechanism_chains` Pair-à-Pair) & Loi « Zéro Mécanisme / Quincaillerie Factice »
 - **Montée de version `scripts/dfa_fastener_access_auditor.py` → `v1.2.0`** :

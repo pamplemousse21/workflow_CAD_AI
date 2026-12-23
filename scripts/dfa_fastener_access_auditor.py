@@ -410,9 +410,77 @@ def audit_mechanism_chain(chain, base_dir, shape_cache):
     return {"id": cid, "verdict": "PASS" if not errors else "VETO", "pairs": pair_reports, "errors": errors}
 
 
+def audit_assembly_all_pairs(asm, base_dir, shape_cache):
+    """Universal exhaustive N*(N-1)/2 anti-collision check on ANY static or moving-pose assembly STEP
+    (or list of component STEPs). Zero blind spots: checks EVERY distinct solid pair (i < j)!
+    Optional `allow_thread_pairs` lets declared screw-nut nominal thread engagements pass while
+    blocking ANY real structural or mechanism clipping (> tol_mm3)."""
+    aid = asm["id"]
+    errors = []
+    tol_mm3 = float(asm.get("tol_mm3", 0.05))
+    allow_thread_names = [tuple(p) for p in asm.get("allow_thread_pairs", [])]
+
+    def is_allowed_thread(na, nb):
+        la, lb = na.lower(), nb.lower()
+        for pa, pb in allow_thread_names:
+            if (pa.lower() in la and pb.lower() in lb) or (pa.lower() in lb and pb.lower() in la):
+                return True
+        return False
+
+    # Load labeled solids: either from `components` ([{name, step}]) or a single multi-solid `step`
+    labeled_solids = []
+    if "components" in asm:
+        for comp in asm["components"]:
+            sp = comp["step"] if os.path.isabs(comp["step"]) else os.path.normpath(os.path.join(base_dir, comp["step"]))
+            if sp not in shape_cache:
+                shape_cache[sp] = Part.read(sp)
+            sh = shape_cache[sp]
+            sols = sh.Solids if sh.Solids else [sh]
+            for idx, sol in enumerate(sols):
+                nm = comp["name"] if len(sols) == 1 else f"{comp['name']}[{idx}]"
+                labeled_solids.append((nm, comp["name"], sol, sol.BoundBox))
+    else:
+        sp = asm["step"] if os.path.isabs(asm["step"]) else os.path.normpath(os.path.join(base_dir, asm["step"]))
+        if sp not in shape_cache:
+            shape_cache[sp] = Part.read(sp)
+        sh = shape_cache[sp]
+        for idx, sol in enumerate(sh.Solids):
+            nm = f"Solid_{idx}"
+            labeled_solids.append((nm, nm, sol, sol.BoundBox))
+
+    n = len(labeled_solids)
+    checked_pairs = 0
+    hits = []
+    skipped_threads = 0
+    for i in range(n):
+        na, ga, sa, bba = labeled_solids[i]
+        for j in range(i + 1, n):
+            nb, gb, sb, bbb = labeled_solids[j]
+            if not bba.intersect(bbb):
+                continue
+            if is_allowed_thread(ga, gb):
+                skipped_threads += 1
+                continue
+            checked_pairs += 1
+            vol = sa.common(sb).Volume
+            if vol > tol_mm3:
+                hits.append({"a": na, "b": nb, "hit_mm3": round(vol, 4)})
+                errors.append(f"ASSEMBLY_COLLISION: {na} x {nb} = {vol:.3f} mm3 (> {tol_mm3} mm3)")
+
+    return {
+        "id": aid,
+        "verdict": "PASS" if not errors else "VETO",
+        "solids": n,
+        "bbox_overlapping_pairs_checked": checked_pairs,
+        "allowed_thread_pairs_skipped": skipped_threads,
+        "hits": hits[:20],
+        "errors": errors[:20],
+    }
+
+
 def main():
-    parser = argparse.ArgumentParser(description="DFA Fastener Insertion, Access Corridor, Subassembly Sweep, Mechanism Pairwise & 6-DOF Pull-Out Auditor v1.2.0")
-    parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints, subassembly_sweeps, and mechanism_chains to audit")
+    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision & 6-DOF Auditor v1.3.0")
+    parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints, subassembly_sweeps, mechanism_chains, and assembly_all_pairs")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON output report path")
     args = parser.parse_args()
 
@@ -425,13 +493,15 @@ def main():
     results = []
     sweep_results = []
     mech_results = []
+    asm_results = []
     veto_count = 0
 
     joints = manifest.get("joints", [])
     sweeps = manifest.get("subassembly_sweeps", [])
     mechs = manifest.get("mechanism_chains", [])
-    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM & 6-DOF AUDITOR v1.2.0 ===")
-    print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mechanism chain(s))")
+    asms = manifest.get("assembly_all_pairs", [])
+    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS COLLISION & 6-DOF AUDITOR v1.3.0 ===")
+    print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s))")
     for joint in joints:
         res = audit_joint(joint, base_dir, shape_cache)
         results.append(res)
@@ -462,21 +532,33 @@ def main():
         for err in mres["errors"]:
             print(f"        -> {err}")
 
-    total_checks = len(results) + len(sweep_results) + len(mech_results)
+    for asm in asms:
+        ares = audit_assembly_all_pairs(asm, base_dir, shape_cache)
+        asm_results.append(ares)
+        tag = "PASS" if ares["verdict"] == "PASS" else "VETO"
+        if ares["verdict"] != "PASS":
+            veto_count += 1
+        print(f"  [{tag}] [ALL-PAIRS] {ares['id']} ({ares['solids']} solids, {ares['bbox_overlapping_pairs_checked']} overlapping pairs checked)")
+        for err in ares["errors"]:
+            print(f"        -> {err}")
+
+    total_checks = len(results) + len(sweep_results) + len(mech_results) + len(asm_results)
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "manifest": manifest_path,
         "total_checks": total_checks,
         "total_joints": len(results),
         "total_sweeps": len(sweep_results),
         "total_mechanisms": len(mech_results),
+        "total_all_pairs_assemblies": len(asm_results),
         "passed": total_checks - veto_count,
         "vetos": veto_count,
         "verdict": "PASS" if veto_count == 0 else "VETO",
         "results": results,
         "subassembly_sweeps": sweep_results,
         "mechanism_chains": mech_results,
+        "assembly_all_pairs": asm_results,
     }
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:

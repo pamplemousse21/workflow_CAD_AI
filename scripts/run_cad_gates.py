@@ -126,12 +126,21 @@ def run_dfa_gate(project_dir, require_dfa=False, joint_filter=None):
                 for tok in joint_filter
             )
         ]
-        if not sub_joints and not sub_sweeps and not sub_mechs:
-            print(f"  [INFO] Aucun joint/sweep/mécanisme DFA correspondant à {joint_filter} (0 filtré, manifeste global inchangé).")
-            return True, {"status": "PASS", "note": "no matching joints/sweeps/mechs for filter"}
+        sub_asms = [
+            a for a in data.get("assembly_all_pairs", [])
+            if any(
+                tok in a["id"]
+                or tok in a.get("step", "")
+                or any(tok in c.get("step", "") for c in a.get("components", []))
+                for tok in joint_filter
+            )
+        ]
+        if not sub_joints and not sub_sweeps and not sub_mechs and not sub_asms:
+            print(f"  [INFO] Aucun joint/sweep/mécanisme/assemblage DFA correspondant à {joint_filter} (0 filtré, manifeste global inchangé).")
+            return True, {"status": "PASS", "note": "no matching entries for filter"}
         tmp_manifest = os.path.join(project_dir, ".tmp_dfa_filtered_manifest.json")
         with open(tmp_manifest, "w", encoding="utf-8") as f:
-            json.dump({"joints": sub_joints, "subassembly_sweeps": sub_sweeps, "mechanism_chains": sub_mechs}, f, indent=2)
+            json.dump({"joints": sub_joints, "subassembly_sweeps": sub_sweeps, "mechanism_chains": sub_mechs, "assembly_all_pairs": sub_asms}, f, indent=2)
         run_manifest = tmp_manifest
 
     try:
