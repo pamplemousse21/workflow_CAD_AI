@@ -46,9 +46,10 @@ Dès qu'un correctif, une évolution ou un retour VETO arrive sur une pièce ou 
 Quand le bâtisseur déclare sa modification terminée :
 1. **Audit du diff / de la structure du script ou de la timeline** :
    - Le bâtisseur a-t-il réellement exécuté le ticket `GO-RACINE` ou `GO-REFONTE` ?
-   - **VETO ANTI-PATCH IMMÉDIAT** s'il a discrètement rajouté un `.fuse()`/`.cut()` de rattrapage en fin de script, laissé un vieux bout mort (patte vestigiale, boîte carrée dans un cercle, cloison croisée), ou contourné un `EXIT 2` de `dfm_geometry_auditor.py v1.6.0` sous prétexte de « P1 hérité » !
+   - **VETO ANTI-PATCH IMMÉDIAT** s'il a discrètement rajouté un `.fuse()`/`.cut()` de rattrapage en fin de script, laissé un vieux bout mort (patte vestigiale, boîte carrée dans un cercle, cloison croisée), ou contourné un `EXIT 2` de `dfm_geometry_auditor.py v1.7.0` ou `dfa_fastener_access_auditor.py` sous prétexte de « P1 hérité » !
 2. **Contrôle des preuves obligatoires avant passage aval** :
-   - `dfm_geometry_auditor.py v1.6.0` = **`EXIT 0 (PASS)`** (zéro tolérance « P1 hérité ») ;
+   - `dfm_geometry_auditor.py v1.7.0 --plan print_manufacturing_plan.json` = **`EXIT 0 (PASS)`** (zéro tolérance « P1 hérité ») ;
+   - Si la modification touche une vis, un écrou prisonnier, un tenon ou une liaison mécanique : **`dfa_fastener_access_auditor.py` = `EXIT 0 (PASS)` OBLIGATOIRE** (insertion balayée sans mur + couloir doigt/outil + rétention anti-arrachement `d_insert ⟂ d_pull` + écrou réellement modélisé — jamais de raccourci sur les modifs incrémentales !) ;
    - Sur toute pièce creuse / conduit / tronçon : présence des **vues axiales `+X` et `-X` + coupe longitudinale centrale + macros jonctions** inspectées via `read_file` ;
    - Cohérence multi-métiers préservée (pas de régression sur durites, câblage, visserie, assemblage ou impression 3D).
 

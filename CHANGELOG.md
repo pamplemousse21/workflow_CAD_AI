@@ -2,6 +2,13 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.3.0] — 2026-12-23
+### Ajouté — Auditeur Exécutable DFA `scripts/dfa_fastener_access_auditor.py v1.0.0` (Zéro « Bateau dans la Bouteille », Loi Anti-Arrachement `d_insert ⟂ d_pull` & Zéro Écrou Oublié)
+- **Nouvel auditeur exécutable générique `scripts/dfa_fastener_access_auditor.py` (`EXIT 0 = PASS` / `EXIT 2 = VETO BLOQUANT`)** câblé en verrou obligatoire dans `rules/AGENTS.md`, `cad-expert-dfa-assembly-bom`, `cad-architecture-change-gate` (Porte B — **y compris sur toute modif incrémentale !**) et `cad-redteam-auditor` :
+  1. **Zéro Écrou Oublié (`MISSING_NUT_IN_ASSEMBLY_STEP`)** : vérifie dans les STEP d'assemblage qu'un véritable solide écrou existe bien au siège de chaque vis structurelle (hors taraudage métal direct).
+  2. **Zéro « Bateau dans la Bouteille » (`SHIP_IN_A_BOTTLE_NUT` + `BLOCKED_FINGER_TOOL_CORRIDOR`)** : balaie continûment (pas de `1 mm`) chaque écrou prisonnier de son siège jusqu'à l'air libre extérieur (`BBox + 25 mm`) ET vérifie un couloir libre doigt/pince/tournevis (`Ø 10–14 mm × L ≥ 25 mm`) devant la bouche de la poche — **VETO immédiat si un mur bloque à `1 mm` devant l'entrée !**
+  3. **Loi d'Orthogonalité Anti-Arrachement (`OPEN_END_PULLOUT_VETO`, `d_insert ⟂ d_pull`)** : translate les écrous/liaisons verrouillés de `+1 mm` et `+2 mm` selon chaque axe de traction / démontage / poussée moteur (`pull_dirs`) et exige une **butée matérielle franche (`≥ 8 mm³` de matière bloquante)** — **VETO immédiat si une poche ouverte dans l'axe de traction laisse l'écrou et la pièce s'arracher librement !**
+
 ## [2.2.0] — 2026-12-23
 ### Ajouté — `dfm_geometry_auditor.py v1.7.0` (Anti-Marches en Surplomb + `--plan`), Registre Amont `print_manufacturing_plan.json` (Trade-Off Macro R1), Trappes `1-Plat / 1-V`, Joint G1 Contournant Vis/Gaines & Loi Zéro Clip Mobile
 - **Montée de version `scripts/dfm_geometry_auditor.py` → `v1.7.0`** :

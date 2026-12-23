@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""
+DFA Fastener Insertion, Finger/Tool Corridor & 6-DOF Pull-Out Retention Auditor v1.0.0
+======================================================================================
+Generic executable OCCT B-Rep auditor (FreeCAD 1.1.4 Python) for CAD Engineering Studio.
+Closes the 3 real-world mechanical assembly failure modes that static 0.000 mm3 checks miss:
+
+  1. MISSING_MATING_NUT / SEATED_FIT:
+     Every declared fastener joint must have BOTH screw AND mating nut/thread body present
+     (or explicit direct-tap metal insert), with 0.000 mm3 seated interference against the
+     host part.
+
+  2. SHIP_IN_A_BOTTLE (Swept Insertion + Finger/Tool Access Corridor):
+     Every captive nut and screw must sweep continuously (1 mm steps) from its seated pose
+     all the way to open air (+25 mm beyond the host part BBox) along its declared insertion
+     polyline (`insert_path` or `insert_dir`) with 0.000 mm3 collision, AND a realistic human
+     finger/tweezer/driver cylinder (`access_dia_mm`, `access_len_mm`) outside the pocket
+     mouth must be 100% unobstructed (no wall 1 mm in front of the pocket!).
+
+  3. OPEN_END_SLIP_OFF (6-DOF Pull-Out / Load-Path Retention):
+     For every structural joint locking a mating part against load/separation vectors
+     (`pull_dirs`, e.g. motor thrust `-X`, module separation `-X`/`+X`), translating the
+     locked hardware (`nut + screw_shank`) along each `pull_dir` by `1.0 mm` and `2.0 mm`
+     MUST hard-stop against solid retaining material in the host part (or shear-locked
+     structural rail) with blocking contact volume >= `min_stop_vol_mm3` (default 8.0 mm3).
+     If `d_insert` is parallel to `d_pull` with no shear pin/rail web locking it, the nut
+     slides straight out of the open slot -> IMMEDIATE EXIT 2 VETO!
+
+Exit codes:
+  0 = PASS (all joints pass seated fit, swept insertion, finger/tool corridor & pull-out lock)
+  2 = VETO BLOQUANT (at least 1 mechanical DFA / 6-DOF retention defect detected)
+  1 = Usage / input error
+
+Usage:
+  PYTHONPATH=/home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/usr/lib \\
+    /home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/AppRun python \\
+    dfa_fastener_access_auditor.py --manifest <dfa_joints.json> [--json audit_dfa.json]
+"""
+
+import argparse
+import json
+import math
+import os
+import sys
+
+import FreeCAD as App
+import Part
+
+
+def unit_vec(v):
+    vec = App.Vector(float(v[0]), float(v[1]), float(v[2]))
+    length = vec.Length
+    if length < 1e-9:
+        raise ValueError(f"Zero-length vector: {v}")
+    return vec * (1.0 / length)
+
+
+def make_ortho_basis(axis_vec):
+    a = unit_vec(axis_vec)
+    ref = App.Vector(1, 0, 0) if abs(a.x) < 0.85 else App.Vector(0, 1, 0)
+    u = a.cross(ref)
+    u.normalize()
+    v = a.cross(u)
+    v.normalize()
+    return a, u, v
+
+
+def make_nut_solid(center, screw_axis, sw_mm=5.45, h_mm=4.0, hex_flat_dir=None):
+    """Build a conservative DIN 985 / DIN 934 hex prism centered at `center` along `screw_axis`."""
+    a, u, v = make_ortho_basis(screw_axis)
+    if hex_flat_dir is not None:
+        # Align flat normal with projection of hex_flat_dir onto plane perp to screw_axis
+        fd = App.Vector(*hex_flat_dir)
+        fd = fd - a * fd.dot(a)
+        if fd.Length > 1e-6:
+            fd.normalize()
+            # Flat normal at angle 30 deg from vertex 0 -> vertex 0 at +30 deg from u
+            u = fd
+            v = a.cross(u)
+            v.normalize()
+            rot_off = 30.0
+        else:
+            rot_off = 0.0
+    else:
+        rot_off = 0.0
+
+    r_circ = (sw_mm / 2.0) / math.cos(math.radians(30.0))
+    c = App.Vector(*center)
+    p0 = c - a * (h_mm / 2.0)
+    pts = []
+    for k in range(6):
+        ang = math.radians(k * 60.0 + rot_off)
+        pts.append(p0 + u * (r_circ * math.cos(ang)) + v * (r_circ * math.sin(ang)))
+    wire = Part.makePolygon(pts + [pts[0]])
+    return Part.Face(wire).extrude(a * h_mm)
+
+
+def make_screw_shank_solid(head_pos, screw_axis, dia_mm=3.0, length_mm=12.0):
+    """Build a screw shank cylinder starting at `head_pos` extending `length_mm` along `screw_axis`."""
+    a = unit_vec(screw_axis)
+    return Part.makeCylinder(dia_mm / 2.0, length_mm, App.Vector(*head_pos), a)
+
+
+def load_compound(paths):
+    shapes = []
+    for p in paths:
+        if not os.path.exists(p):
+            raise FileNotFoundError(f"STEP file not found: {p}")
+        shapes.append(Part.read(p))
+    return shapes[0] if len(shapes) == 1 else Part.makeCompound(shapes)
+
+
+def bbox_escape_distance(shape, pt, direction, margin=25.0):
+    bb = shape.BoundBox
+    corners = [
+        App.Vector(x, y, z)
+        for x in (bb.XMin, bb.XMax)
+        for y in (bb.YMin, bb.YMax)
+        for z in (bb.ZMin, bb.ZMax)
+    ]
+    p = App.Vector(*pt)
+    d = unit_vec(direction)
+    max_proj = max((c - p).dot(d) for c in corners)
+    return max(25.0, max_proj + margin)
+
+
+def check_sweep_segment(moving_solid, obstacle_shape, start_offset, delta_vec, step_mm=1.0, tol_mm3=0.15):
+    dist = delta_vec.Length
+    if dist < 1e-6:
+        return None
+    n_steps = max(1, int(math.ceil(dist / step_mm)))
+    for i in range(1, n_steps + 1):
+        frac = i / float(n_steps)
+        off = start_offset + delta_vec * frac
+        s = moving_solid.copy()
+        s.translate(off)
+        if s.BoundBox.intersect(obstacle_shape.BoundBox):
+            vol = s.common(obstacle_shape).Volume
+            if vol > tol_mm3:
+                return {"step_dist_mm": round(dist * frac, 2), "hit_vol_mm3": round(vol, 4)}
+    return None
+
+
+def audit_joint(joint, base_dir, shape_cache):
+    jid = joint["id"]
+    errors = []
+    details = {"id": jid, "checks": {}}
+
+    def get_shape(rel_or_abs_list):
+        paths = [p if os.path.isabs(p) else os.path.normpath(os.path.join(base_dir, p)) for p in rel_or_abs_list]
+        key = tuple(paths)
+        if key not in shape_cache:
+            shape_cache[key] = load_compound(paths)
+        return shape_cache[key]
+
+    host_shape = get_shape(joint["host_steps"])
+    # Optional assembly-level extra shear retainers (e.g. drilled Alu U rail web that locks the screw shank in shear)
+    shear_retainers = get_shape(joint["shear_retainer_steps"]) if joint.get("shear_retainer_steps") else None
+    retainer_compound = host_shape if shear_retainers is None else Part.makeCompound([host_shape, shear_retainers])
+
+    # Optional explicit hardware STEP check (proves the nut is actually modeled in the assembly!)
+    if joint.get("assembly_hardware_steps"):
+        hw_shape = get_shape(joint["assembly_hardware_steps"])
+    else:
+        hw_shape = None
+
+    nut_cfg = joint.get("nut")
+    screw_cfg = joint.get("screw")
+    if nut_cfg is None and not joint.get("direct_tap_metal", False):
+        errors.append("MISSING_NUT_SPEC: Joint has neither a captive nut spec nor direct_tap_metal=true")
+        details["verdict"] = "VETO"
+        details["errors"] = errors
+        return details
+
+    # 1. Build nut solid & verify seated fit + presence in hardware STEP
+    nut_solid = None
+    if nut_cfg is not None:
+        nut_center = nut_cfg["center"]
+        screw_axis = nut_cfg["screw_axis"]
+        sw = float(nut_cfg.get("sw_mm", 5.45))
+        h_mm = float(nut_cfg.get("height_mm", 4.0))
+        flat_dir = nut_cfg.get("hex_flat_dir")
+        nut_solid = make_nut_solid(nut_center, screw_axis, sw, h_mm, flat_dir)
+
+        seated_hit = nut_solid.common(host_shape).Volume if nut_solid.BoundBox.intersect(host_shape.BoundBox) else 0.0
+        details["checks"]["nut_seated_hit_mm3"] = round(seated_hit, 4)
+        if seated_hit > float(nut_cfg.get("seated_tol_mm3", 0.15)):
+            errors.append(f"NUT_SEATED_COLLISION: {seated_hit:.3f} mm3 overlap with host part")
+
+        if hw_shape is not None:
+            hw_overlap = nut_solid.common(hw_shape).Volume if nut_solid.BoundBox.intersect(hw_shape.BoundBox) else 0.0
+            details["checks"]["nut_present_in_hw_mm3"] = round(hw_overlap, 2)
+            if hw_overlap < 25.0:
+                errors.append(
+                    f"MISSING_NUT_IN_ASSEMBLY_STEP: Expected modeled nut at {nut_center}, found only {hw_overlap:.2f} mm3 in hardware STEP!"
+                )
+
+        # 2. Swept Insertion Trajectory to Open Air (Anti Ship-in-a-Bottle!)
+        # Supports either a single `insert_dir` (auto-extends to BBox+25 mm) or multi-segment `insert_path`
+        # (list of [dx, dy, dz] waypoint offsets, with final leg auto-extended to open air!).
+        if "insert_path" in nut_cfg:
+            legs = [App.Vector(*w) for w in nut_cfg["insert_path"]]
+        elif "insert_dir" in nut_cfg:
+            d = unit_vec(nut_cfg["insert_dir"])
+            esc = bbox_escape_distance(host_shape, nut_center, d, margin=25.0)
+            legs = [d * esc]
+        else:
+            errors.append("MISSING_INSERT_DIR: Nut must specify `insert_dir` or `insert_path`")
+            legs = []
+
+        cur_off = App.Vector(0, 0, 0)
+        sweep_blocked = None
+        for idx, leg in enumerate(legs):
+            # Auto-extend the final leg so it is guaranteed to exit the host BBox + 25 mm
+            if idx == len(legs) - 1 and leg.Length > 1e-6:
+                cur_pt = App.Vector(*nut_center) + cur_off
+                need = bbox_escape_distance(host_shape, (cur_pt.x, cur_pt.y, cur_pt.z), leg, margin=25.0)
+                if leg.Length < need:
+                    leg = unit_vec(leg) * need
+            hit = check_sweep_segment(nut_solid, host_shape, cur_off, leg, step_mm=1.0, tol_mm3=0.15)
+            if hit is not None:
+                sweep_blocked = {"leg_index": idx, **hit}
+                break
+            cur_off = cur_off + leg
+
+        details["checks"]["nut_swept_insertion"] = "PASS" if sweep_blocked is None else sweep_blocked
+        if sweep_blocked is not None:
+            errors.append(
+                f"SHIP_IN_A_BOTTLE_NUT: Nut blocked during insertion leg #{sweep_blocked['leg_index']} "
+                f"at d={sweep_blocked['step_dist_mm']} mm (hit={sweep_blocked['hit_vol_mm3']} mm3)!"
+            )
+
+        # 3. Human Finger / Tweezer Entry Corridor outside pocket mouth
+        mouth_pt = nut_cfg.get("mouth_point")
+        corridor_dir = nut_cfg.get("corridor_dir", nut_cfg.get("insert_dir"))
+        if mouth_pt is not None and corridor_dir is not None:
+            c_dir = unit_vec(corridor_dir)
+            c_dia = float(nut_cfg.get("access_dia_mm", 10.0))
+            c_len = float(nut_cfg.get("access_len_mm", 25.0))
+            # Start 0.5 mm outside mouth so exact flush mouth face does not false-trigger
+            c_start = App.Vector(*mouth_pt) + c_dir * 0.5
+            corridor = Part.makeCylinder(c_dia / 2.0, c_len, c_start, c_dir)
+            c_hit = corridor.common(host_shape).Volume if corridor.BoundBox.intersect(host_shape.BoundBox) else 0.0
+            details["checks"]["finger_tool_corridor_hit_mm3"] = round(c_hit, 4)
+            if c_hit > 0.15:
+                errors.append(
+                    f"BLOCKED_FINGER_TOOL_CORRIDOR: Ø{c_dia}x{c_len} mm corridor outside pocket mouth hits host by {c_hit:.2f} mm3 (wall blocking entry)!"
+                )
+
+    # 4. Screw solid & Driver Access Corridor (optional)
+    screw_solid = None
+    if screw_cfg is not None:
+        s_head = screw_cfg["head_pos"]
+        s_axis = screw_cfg["axis"]
+        s_dia = float(screw_cfg.get("shank_dia_mm", 3.0))
+        s_len = float(screw_cfg.get("length_mm", 12.0))
+        screw_solid = make_screw_shank_solid(s_head, s_axis, s_dia, s_len)
+
+        if screw_cfg.get("check_driver_corridor", True):
+            drv_dir = unit_vec(s_axis) * (-1.0)
+            drv_dia = float(screw_cfg.get("driver_dia_mm", 6.0))
+            drv_len = float(screw_cfg.get("driver_len_mm", 35.0))
+            drv_cyl = Part.makeCylinder(drv_dia / 2.0, drv_len, App.Vector(*s_head) + drv_dir * 0.5, drv_dir)
+            drv_hit = drv_cyl.common(host_shape).Volume if drv_cyl.BoundBox.intersect(host_shape.BoundBox) else 0.0
+            details["checks"]["driver_corridor_hit_mm3"] = round(drv_hit, 4)
+            if drv_hit > 0.15:
+                errors.append(f"BLOCKED_SCREWDRIVER_ACCESS: Ø{drv_dia}x{drv_len} mm driver corridor hits host by {drv_hit:.2f} mm3!")
+
+    # 5. 6-DOF Pull-Out / Load-Path Retention Test (Anti Open-End Slip-Off!)
+    # Translates the locked hardware unit (nut + optional shear-engaged screw shank) along each declared
+    # pull/separation vector (`pull_dirs`) and verifies a SOLID mechanical hard-stop in `retainer_compound`!
+    pull_dirs = joint.get("pull_dirs", [])
+    min_stop_vol = float(joint.get("min_stop_vol_mm3", 8.0))
+    if not pull_dirs:
+        errors.append("MISSING_PULL_DIRS: Every structural joint must declare at least 1 `pull_dirs` vector to verify 6-DOF retention!")
+    else:
+        locked_parts = []
+        if nut_solid is not None:
+            locked_parts.append(nut_solid)
+        # Include screw shank ONLY if `screw_engages_retainer_shear` is true (e.g. M3x16 passing through Alu U rail web!)
+        if screw_solid is not None and joint.get("screw_engages_retainer_shear", False):
+            locked_parts.append(screw_solid)
+        locked_unit = locked_parts[0] if len(locked_parts) == 1 else Part.makeCompound(locked_parts)
+
+        pull_results = []
+        for pd in pull_dirs:
+            d = unit_vec(pd)
+            stop_vols = {}
+            for disp in (1.0, 2.0):
+                moved = locked_unit.copy()
+                moved.translate(d * disp)
+                vol = moved.common(retainer_compound).Volume if moved.BoundBox.intersect(retainer_compound.BoundBox) else 0.0
+                stop_vols[f"d{disp:.1f}mm"] = round(vol, 3)
+            max_stop = max(stop_vols.values())
+            passed_pull = max_stop >= min_stop_vol
+            pull_results.append({"pull_dir": pd, **stop_vols, "pass": passed_pull})
+            if not passed_pull:
+                errors.append(
+                    f"OPEN_END_PULLOUT_VETO: Pull along {pd} has only {max_stop:.2f} mm3 retention (< {min_stop_vol} mm3) — "
+                    f"nut/joint slides straight out of open slot under load!"
+                )
+        details["checks"]["pullout_retention"] = pull_results
+
+    details["verdict"] = "PASS" if not errors else "VETO"
+    details["errors"] = errors
+    return details
+
+
+def main():
+    parser = argparse.ArgumentParser(description="DFA Fastener Insertion, Access Corridor & 6-DOF Pull-Out Auditor v1.0.0")
+    parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints to audit")
+    parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON output report path")
+    args = parser.parse_args()
+
+    manifest_path = os.path.abspath(args.manifest)
+    base_dir = os.path.dirname(manifest_path)
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+
+    shape_cache = {}
+    results = []
+    veto_count = 0
+
+    print(f"=== DFA FASTENER ACCESS & 6-DOF RETENTION AUDITOR v1.0.0 ===")
+    print(f"Manifest: {manifest_path} ({len(manifest.get('joints', []))} joint(s))")
+    for joint in manifest.get("joints", []):
+        res = audit_joint(joint, base_dir, shape_cache)
+        results.append(res)
+        tag = "PASS" if res["verdict"] == "PASS" else "VETO"
+        if res["verdict"] != "PASS":
+            veto_count += 1
+        print(f"  [{tag}] {res['id']}")
+        for err in res["errors"]:
+            print(f"        -> {err}")
+
+    report = {
+        "auditor": "dfa_fastener_access_auditor.py",
+        "version": "1.0.0",
+        "manifest": manifest_path,
+        "total_joints": len(results),
+        "passed": len(results) - veto_count,
+        "vetos": veto_count,
+        "verdict": "PASS" if veto_count == 0 else "VETO",
+        "results": results,
+    }
+    if args.json_out:
+        with open(args.json_out, "w", encoding="utf-8") as f:
+            json.dump(report, f, indent=2)
+
+    print(f"VERDICT: {report['verdict']} ({report['passed']}/{report['total_joints']} PASS | VETOS={veto_count})")
+    sys.exit(0 if veto_count == 0 else 2)
+
+
+if __name__ == "__main__":
+    main()

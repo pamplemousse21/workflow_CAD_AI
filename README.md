@@ -32,7 +32,7 @@ flowchart TD
     GA -->|STOP-REMONTER-ARCHI| P1
     GA -->|GO| P2A["Étape 2A : Co-Conception Amont<br/>Méca ↔ Plomberie/Câblage (Fluides & Keep-Outs d'abord)"]
     P2A --> P2["Étape 2B : Construction 3D SolidCraft MCP<br/>mechanical + classA-surface + harness-plumbing"]
-    P2 --> GB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>Diff + DFM v1.7.0 --plan EXIT 0 + Vues Axiales"}
+    P2 --> GB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>Diff + DFM v1.7.0 --plan + DFA Access/6-DDL EXIT 0"}
     GB -->|VETO ANTI-PATCH| GA
     GB -->|PASS| R2{"Jalon R2<br/>cad-redteam-auditor (COTS + DFM + 6-DDL + Cinématique)"}
     R2 -->|VETO| GA
