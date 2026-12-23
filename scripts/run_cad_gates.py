@@ -102,7 +102,13 @@ def run_dfa_gate(project_dir, require_dfa=False, joint_filter=None):
     if joint_filter:
         with open(manifest_path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        sub_joints = [j for j in data.get("joints", []) if any(tok in j["id"] for tok in joint_filter)]
+        sub_joints = [
+            j for j in data.get("joints", [])
+            if any(
+                tok in j["id"] or any(tok in s for s in j.get("host_steps", []))
+                for tok in joint_filter
+            )
+        ]
         if not sub_joints:
             print(f"  [INFO] Aucun joint DFA correspondant à {joint_filter} (0 joint filtré, manifeste global inchangé).")
             return True, {"status": "PASS", "note": "no matching joints for filter"}
