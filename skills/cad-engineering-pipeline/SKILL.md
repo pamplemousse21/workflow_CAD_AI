@@ -34,6 +34,15 @@ flowchart TD
     R4 -->|GO| LIV["Livraison: PDF complet + ZIP STEP + .ctb/.lys"]
 ```
 
+## Protocole Universel « Zéro Raccourci » (Création ET Modification / Correctif Incrémental)
+Pour éviter de perdre du temps en allers-retours lorsqu'on corrige une pièce existante, **AUCUNE création ni correction** ne peut sauter les **4 verrous bloquants** ci-dessous :
+1. **Verrou 1 (Amont)** : `Porte A` (`cad-architecture-change-gate` → `GO-RACINE` / `GO-REFONTE` / `STOP-REMONTER-ARCHI`) + cohérence `print_manufacturing_plan.json` + inventaire des pièces voisines impactées.
+2. **Verrou 2 (Exécutable Unifié `EXIT 0` — impossible d'oublier un auditeur !)** : exécuter **en une seule commande** le runner unifié :
+   `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py --project <projet> --require-dfa`
+   qui enchaîne automatiquement **`DFM v1.7.0 --plan`** (`0` marche en surplomb, `0` cloison fine, `0` fente) + **`dfa_fastener_access_auditor.py`** (`0` écrou oublié, `0` mur à `1 mm` bloquant l'insertion, couloir doigt/outil `≥ 25 mm`, **anti-arrachement `d_insert ⟂ d_pull`**) + **`cots_passport_auditor.py`**.
+3. **Verrou 3 (VETO Contradictoire par Impact)** : toute modif touchant une vis/écrou/tenon/trappe/connecteur repasse **obligatoirement** par `cad-expert-dfa-assembly-bom` (et met à jour `<projet>/dfa_joints_manifest.json`) ; toute modif de peau/conduit par Zébrure/DFM ; toute modif câble/durite par `cad-builder-harness-plumbing`.
+4. **Verrou 4 (Coupes Inter-Modules `read_file`)** : collisions `0,000000 mm³` avec les voisins + inspection `read_file` de la coupe réelle assemblée (vis + écrou + tenon + parois voisines) avant livraison.
+
 ## Exécution étape par étape
 
 ### Étape 0 — Pré-vol & Hygiène

@@ -2,6 +2,11 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.4.0] — 2026-12-23
+### Ajouté — Protocole Universel « Zéro Raccourci » (Création ET Correctif Incrémental) + Runner Unifié `scripts/run_cad_gates.py`
+- **Nouveau runner unique non-contournable `scripts/run_cad_gates.py`** : une seule commande (`--project <projet> [--parts ...] --require-dfa`) enchaînant automatiquement **Gate 1 `DFM v1.7.0 --plan`** + **Gate 2 `dfa_fastener_access_auditor.py` (écrou présent + insertion balayée + couloir doigt/outil + anti-arrachement `d_insert ⟂ d_pull`)** + **Gate 3 `cots_passport_auditor.py`**, renvoyant `EXIT 0` uniquement si `100 %` des verrous passent (impossible d'oublier un auditeur sur une retouche rapide !).
+- **Loi « Zéro Raccourci sur Modification / Correctif Incrémental »** gravée dans `agents/cad-master-orchestrator.md`, `skills/cad-engineering-pipeline/SKILL.md`, `agents/cad-builder-mechanical.md` et `agents/cad-builder-classA-surface.md` : même rigueur en 4 verrous bloquants (Triage Amont + `run_cad_gates.py EXIT 0` + Revue Contradictoire VETO ciblée par impact + Coupes inter-modules `read_file`) qu'on conçoive une pièce de zéro OU qu'on fasse une correction incrémentale.
+
 ## [2.3.0] — 2026-12-23
 ### Ajouté — Auditeur Exécutable DFA `scripts/dfa_fastener_access_auditor.py v1.0.0` (Zéro « Bateau dans la Bouteille », Loi Anti-Arrachement `d_insert ⟂ d_pull` & Zéro Écrou Oublié)
 - **Nouvel auditeur exécutable générique `scripts/dfa_fastener_access_auditor.py` (`EXIT 0 = PASS` / `EXIT 2 = VETO BLOQUANT`)** câblé en verrou obligatoire dans `rules/AGENTS.md`, `cad-expert-dfa-assembly-bom`, `cad-architecture-change-gate` (Porte B — **y compris sur toute modif incrémentale !**) et `cad-redteam-auditor` :
