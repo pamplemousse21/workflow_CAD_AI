@@ -1,8 +1,8 @@
 {
   "name": "cad-engineering-studio",
   "displayName": "CAD Engineering Studio (SolidCraft MCP + 16 Agents)",
-  "version": "2.5.1",
-  "description": "Équipe complète de 16 agents spécialisés CAO/Aéro/Méca/COTS-AntiHallucination/DFA-Assemblage-BOM/Tôlerie-CNC/Visserie-CergyVis/Câblage-Durites/FEM/CFD/SLA pour Antigravity (optimisé Gemini 4 Neon) avec orchestrateur maître, Protocole Universel Zéro-Raccourci (création ET correctif incrémental), gardien amont anti-patch (cad-architecture-change-gate), registre amont print_manufacturing_plan.json (Trade-Off Orientation Macro R1), Porte 0 bloquante Manuels & TDA, runner unifié run_cad_gates.py enchaînant DFM v1.7.0 + DFA v1.2.0 (insertion balayée multi-pièces already_installed_steps, subassembly_sweeps, collisions internes de mécanismes pair-à-pair mechanism_chains & anti-arrachement 6-DDL) + COTS Passport strict (incluant tringleries/palonniers/chapes à rotule réels EN STOCK), playbook cad-mechanical-patterns et serveur MCP SolidCraft.",
+  "version": "2.6.0",
+  "description": "Équipe complète de 16 agents spécialisés CAO/Méca/Surfacique/COTS-AntiHallucination/DFA-Assemblage-BOM/Tôlerie-CNC/Visserie/Câblage-Durites/FEM/CFD/SLA pour Antigravity avec orchestrateur maître, Protocole Universel Zéro-Raccourci 100 % générique, runner unifié non-contournable run_cad_gates.py v2.0.0 à 4 portes (DFM v1.7.0 + DFA v1.4.0 avec couloir tournevis air-libre et couverture obligatoire + COTS Passport + Gate 4 cad_review_ledger.json lié au SHA-256 exact de chaque STEP exigeant change_gate + visual_surface + independent_dfa distinct du bâtisseur), Loi #0 ter (Zéro Cache-Misère, Alignement Cinématique 0° Biais, Accès Outil en Cavité), playbook cad-mechanical-patterns et serveur MCP SolidCraft.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "pamplemousse21",

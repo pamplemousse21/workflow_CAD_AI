@@ -23,8 +23,11 @@ Dès qu'un correctif, une évolution ou un retour VETO arrive sur une pièce ou 
    - Lire la demande de modif / le rapport VETO ;
    - Lire les paramètres maîtres, l'esquisse de référence ou le script actuel du sous-système concerné (compter les couches de patchs / générations héritées `V1 → V2 → ...` !) ;
    - Identifier les **métiers voisins impactés** (ex. une modif de paroi ou trappe touche-t-elle les durites, le câblage, les vis, les interfaces adjacentes, le sens d'impression SLA/FDM ou la séquence d'assemblage humain ?).
-2. **Poser la Question Racine (Test de la Feuille Blanche)** :
-   - *« Si on concevait ce sous-système aujourd'hui à partir de zéro avec cette exigence, quelle serait son esquisse de référence, son implantation composants/fluides et son orientation d'impression de base ? »*
+2. **Poser les 4 Questions Racines Universelles (Test de la Feuille Blanche — 100 % Générique tous domaines)** :
+   - *Feuille blanche* : « Si on concevait ce sous-système aujourd'hui à partir de zéro avec cette exigence, quelle serait son esquisse de référence, son implantation et son orientation de fabrication de base ? »
+   - *Zéro Cache-Misère* : « Si un élément dépasse ou coince (écrou, composant, biellette), pourquoi ajoute-t-on un cache/une bosse au lieu de corriger la cause racine (taraudage direct dans métal, déplacement/orientation organe, cadre amovible) ? »
+   - *Alignement Cinématique (`0°` Biais)* : « Si un mécanisme/actionneur est présent, son axe est-il **strictement parallèle** à l'axe entraîné (plan coplanaire = `0°` tirage en biais) ? » *(Tout biais `> 3°` sans justification physique écrite = **VETO STOP-REMONTER-ARCHI** !)*
+   - *Accès Outil en Cavité* : « Chaque vis dans une cavité a-t-elle un couloir tournevis/clé Allen rectiligne jusqu'à l'air libre dans l'axe d'ouverture (ou un cadre amovible vissé hors cavité) ? »
 3. **Émettre UN ET UN SEUL Verdict Contraignant (`Ticket de Triage`)** :
    - **`VERDICT GATE-A : GO-RACINE`** *(modif simple & saine)*
      - L'architecture de base est saine et sans dette de patch ;
@@ -49,7 +52,8 @@ Quand le bâtisseur déclare sa modification terminée :
    - **VETO ANTI-PATCH IMMÉDIAT** s'il a discrètement rajouté un `.fuse()`/`.cut()` de rattrapage en fin de script, laissé un vieux bout mort (patte vestigiale, boîte carrée dans un cercle, cloison croisée), ou contourné un `EXIT 2` de `dfm_geometry_auditor.py v1.7.0` ou `dfa_fastener_access_auditor.py` sous prétexte de « P1 hérité » !
 2. **Contrôle des preuves obligatoires avant passage aval** :
    - `dfm_geometry_auditor.py v1.7.0 --plan print_manufacturing_plan.json` = **`EXIT 0 (PASS)`** (zéro tolérance « P1 hérité ») ;
-   - Si la modification touche une vis, un écrou prisonnier, un tenon ou une liaison mécanique : **`dfa_fastener_access_auditor.py` = `EXIT 0 (PASS)` OBLIGATOIRE** (insertion balayée sans mur + couloir doigt/outil + rétention anti-arrachement `d_insert ⟂ d_pull` + écrou réellement modélisé — jamais de raccourci sur les modifs incrémentales !) ;
+   - Si la modification touche une vis, un écrou prisonnier, un tenon ou une liaison mécanique : **`dfa_fastener_access_auditor.py v1.4.0` = `EXIT 0 (PASS)` OBLIGATOIRE** (insertion balayée sans mur + couloir doigt/outil + couloir tournevis rectiligne jusqu'à l'air libre + rétention anti-arrachement `d_insert ⟂ d_pull` + pièce couverte dans `dfa_joints_manifest.json`) ;
+   - Signature du reçu `change_gate` dans **`<projet>/cad_review_ledger.json`** lié au **`step_sha256` exact** du `.step` courant (requis par `run_cad_gates.py v2.0.0 --require-reviews`) ;
    - Sur toute pièce creuse / conduit / tronçon : présence des **vues axiales `+X` et `-X` + coupe longitudinale centrale + macros jonctions** inspectées via `read_file` ;
    - Cohérence multi-métiers préservée (pas de régression sur durites, câblage, visserie, assemblage ou impression 3D).
 

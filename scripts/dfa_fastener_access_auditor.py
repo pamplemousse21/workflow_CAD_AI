@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DFA Fastener Insertion, Finger/Tool Corridor & 6-DOF Pull-Out Retention Auditor v1.0.0
+DFA Fastener Insertion, Finger/Tool Corridor & 6-DOF Pull-Out Retention Auditor v1.4.0
 ======================================================================================
 Generic executable OCCT B-Rep auditor (FreeCAD 1.1.4 Python) for CAD Engineering Studio.
 Closes the 3 real-world mechanical assembly failure modes that static 0.000 mm3 checks miss:
@@ -263,8 +263,15 @@ def audit_joint(joint, base_dir, shape_cache):
                     f"BLOCKED_FINGER_TOOL_CORRIDOR: Ø{c_dia}x{c_len} mm corridor outside pocket mouth hits context by {c_hit:.2f} mm3 (wall/neighbor blocking entry)!"
                 )
 
-    # 4. Screw solid & Driver Access Corridor (optional)
+    # 4. Screw solid & Real Open-Air Driver Access Corridor (required unless screw_free_pin=true)
     screw_solid = None
+    if screw_cfg is None and not joint.get("screw_free_pin", False):
+        # Backward-compat warning vs strict check: if nut exists without screw, flag if require_screw is not false
+        if joint.get("require_screw", True):
+            errors.append(
+                "MISSING_SCREW_SPEC: Joint must declare `screw` (head_pos, axis, shank_dia_mm, length_mm) "
+                "so screwdriver/Allen key open-air corridor is audited (or set `screw_free_pin: true` for pins/rivets)."
+            )
     if screw_cfg is not None:
         s_head = screw_cfg["head_pos"]
         s_axis = screw_cfg["axis"]
@@ -275,16 +282,23 @@ def audit_joint(joint, base_dir, shape_cache):
         if screw_cfg.get("check_driver_corridor", True):
             drv_dir = unit_vec(s_axis) * (-1.0)
             drv_dia = float(screw_cfg.get("driver_dia_mm", 6.0))
-            drv_len = float(screw_cfg.get("driver_len_mm", 35.0))
+            min_drv_len = float(screw_cfg.get("driver_len_mm", 80.0))
+            # Auto-extend corridor to real open air (+25 mm beyond context BBox) so a driver never stops inside a blind cavity!
+            auto_escape = bbox_escape_distance(context_shape, s_head, drv_dir, margin=25.0)
+            drv_len = max(min_drv_len, auto_escape) if screw_cfg.get("extend_driver_to_open_air", True) else min_drv_len
             drv_cyl = Part.makeCylinder(drv_dia / 2.0, drv_len, App.Vector(*s_head) + drv_dir * 0.5, drv_dir)
             drv_hit = sum(
                 drv_cyl.common(sol).Volume
                 for sol in (context_shape.Solids if len(context_shape.Solids) > 1 else [context_shape])
                 if drv_cyl.BoundBox.intersect(sol.BoundBox)
             )
+            details["checks"]["driver_corridor_len_mm"] = round(drv_len, 1)
             details["checks"]["driver_corridor_hit_mm3"] = round(drv_hit, 4)
             if drv_hit > 0.15:
-                errors.append(f"BLOCKED_SCREWDRIVER_ACCESS: Ø{drv_dia}x{drv_len} mm driver corridor hits context by {drv_hit:.2f} mm3!")
+                errors.append(
+                    f"BLOCKED_SCREWDRIVER_ACCESS: Ø{drv_dia}x{drv_len:.1f} mm open-air driver corridor "
+                    f"hits context by {drv_hit:.2f} mm3 (screw buried/walled inside cavity)!"
+                )
 
     # 5. 6-DOF Pull-Out / Load-Path Retention Test (Anti Open-End Slip-Off!)
     # Translates the locked hardware unit (nut + optional shear-engaged screw shank) along each declared

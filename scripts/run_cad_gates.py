@@ -1,32 +1,46 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Unified Non-Bypassable Gate Runner v1.0.0
+CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.0.0
 ==================================================================
-Runs ALL executable project quality gates in ONE single command so NO step is ever
-skipped during either a full clean-sheet design OR an incremental modification/fix:
+100 % domain-agnostic executable quality gate runner for ANY mechanical/hardware CAD
+project (robotics, enclosures, mechanisms, aerospace, CNC, FDM/SLA). Ensures NO gate is
+ever silently skipped during clean-sheet creation OR incremental modifications:
 
-  [GATE 1] DFM Geometry & Printability (dfm_geometry_auditor.py v1.7.0 --plan)
-           -> Thin walls, micro-slits, acute knives, half-moon bores, abrupt planar
-              overhangs (>=65°/52°), flat70 <= 25 mm², registered build_axis.
-  [GATE 2] DFA Fastener Insertion, Access Corridor & 6-DOF Pull-Out Retention
-           (dfa_fastener_access_auditor.py v1.0.0 --manifest)
-           -> Modeled nut presence (0 forgotten nuts), swept 3D insertion to open air
-              (0 ship-in-a-bottle), finger/tool corridor (>=25 mm clear, 0 wall at 1 mm),
-              6-DOF pull-out retention (d_insert perp d_pull, 0 open-end slip-off).
-  [GATE 3] COTS Anti-Hallucination Passport (cots_passport_auditor.py --check-bbox)
-           -> Verified URLs, real product photos, distinct side-by-side, exact B-Rep bbox.
+  [GATE 1/4] DFM Geometry & Printability (dfm_geometry_auditor.py v1.7.0 --plan)
+             -> Thin walls, micro-slits, acute knives, half-moon bores, abrupt planar
+                overhangs (>=65°/52°), flat70 <= 25 mm², registered build_axis.
+  [GATE 2/4] DFA Fastener Insertion, Open-Air Driver Corridor & 6-DOF Retention
+             (dfa_fastener_access_auditor.py v1.4.0 --manifest)
+             -> Modeled nut presence, swept 3D insertion to open air, open-air screwdriver
+                / Allen key corridor (0 wall blocking tool), 6-DOF pull-out retention,
+                AND strict non-empty coverage check for every audited part unless
+                explicitly flagged `"fastener_free": true` in print_manufacturing_plan.json.
+  [GATE 3/4] COTS Anti-Hallucination Passport (cots_passport_auditor.py --check-bbox)
+             -> Verified URLs, real product photos, distinct side-by-side, exact B-Rep bbox.
+  [GATE 4/4] Independent Review & Anti-Patch Ledger (--require-reviews)
+             -> Verifies `<project>/cad_review_ledger.json` bound to the EXACT SHA-256 hash
+                of every audited `.step` file (impossible to reuse stale receipts!):
+                  1. `change_gate`     (cad-architecture-change-gate Porte A + B: root-cause
+                                        not patch, kinematic axis alignment, rebuilt from base)
+                  2. `visual_surface`  (cad-expert-zebra-surface 6-view glossy + Zebra/macro;
+                                        skipped ONLY if `"internal_hidden": true` in plan)
+                  3. `independent_dfa` (cad-expert-dfa-assembly-bom independent VETO #8,
+                                        reviewer != builder; skipped ONLY if `"fastener_free": true`)
 
 Exit codes:
   0 = ALL GATES PASS
-  2 = VETO BLOQUANT (at least 1 gate failed or required manifest missing)
+  2 = VETO BLOQUANT (at least 1 gate failed, uncovered DFA part, or missing/stale review receipt)
   1 = CLI error
 
 Usage:
   python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py \\
-    --project <project_dir> [--parts part_id1,part_id2] [--require-dfa] [--skip-cots]
+    --project <project_dir> [--parts part_id1,part_id2] --require-dfa --require-reviews [--skip-cots]
+  python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py \\
+    --project <project_dir> [--parts ...] --print-hashes
 """
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -47,23 +61,34 @@ def fc_env():
     return env
 
 
-def run_dfm_gate(project_dir, part_filter=None):
-    plan_path = os.path.join(project_dir, "print_manufacturing_plan.json")
-    print("\n=== [GATE 1/3] DFM v1.7.0 --plan (Géométrie & Imprimabilité) ===")
-    if not os.path.exists(plan_path):
-        print(f"  [VETO] Registre manquant : {plan_path}")
-        return False, {"status": "VETO", "reason": "missing print_manufacturing_plan.json"}
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
+
+def load_plan_parts(project_dir, part_filter=None):
+    plan_path = os.path.join(project_dir, "print_manufacturing_plan.json")
+    if not os.path.exists(plan_path):
+        return None, None, f"missing print_manufacturing_plan.json at {plan_path}"
     with open(plan_path, "r", encoding="utf-8") as f:
         plan = json.load(f)
-
     parts = plan.get("parts", [])
     if part_filter:
         wanted = set(part_filter)
         parts = [p for p in parts if p["part_id"] in wanted or os.path.basename(p["step_file"]) in wanted]
         if not parts:
-            print(f"  [VETO] Aucune pièce trouvée dans le plan pour --parts {part_filter}")
-            return False, {"status": "VETO", "reason": "part_filter matched 0 parts in plan"}
+            return plan_path, [], f"part_filter matched 0 parts in plan: {part_filter}"
+    return plan_path, parts, None
+
+
+def run_dfm_gate(project_dir, plan_path, parts, err):
+    print("\n=== [GATE 1/4] DFM v1.7.0 --plan (Géométrie & Imprimabilité) ===")
+    if err:
+        print(f"  [VETO] {err}")
+        return False, {"status": "VETO", "reason": err}
 
     passed, failed = 0, []
     for part in parts:
@@ -87,9 +112,42 @@ def run_dfm_gate(project_dir, part_filter=None):
     return ok, {"status": "PASS" if ok else "VETO", "passed": passed, "total": len(parts), "failed": failed}
 
 
-def run_dfa_gate(project_dir, require_dfa=False, joint_filter=None):
+def _part_matches_dfa(part, data):
+    pid = part["part_id"]
+    base = os.path.basename(part["step_file"])
+    tokens = {pid, base, os.path.splitext(base)[0]}
+    for j in data.get("joints", []):
+        if any(t in j.get("id", "") or any(t in s for s in j.get("host_steps", [])) for t in tokens):
+            return True
+    for sw in data.get("subassembly_sweeps", []):
+        if any(
+            t in sw.get("id", "")
+            or any(t in s for s in sw.get("moving_steps", []))
+            or any(t in s for s in sw.get("already_installed_steps", []))
+            for t in tokens
+        ):
+            return True
+    for mc in data.get("mechanism_chains", []):
+        if any(
+            t in mc.get("id", "")
+            or any(t in s for p in mc.get("check_pairs", []) for s in (p.get("a_steps", []) + p.get("b_steps", [])))
+            for t in tokens
+        ):
+            return True
+    for a in data.get("assembly_all_pairs", []):
+        if any(
+            t in a.get("id", "")
+            or t in a.get("step", "")
+            or any(t in c.get("step", "") for c in a.get("components", []))
+            for t in tokens
+        ):
+            return True
+    return False
+
+
+def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=None):
     manifest_path = os.path.join(project_dir, "dfa_joints_manifest.json")
-    print("\n=== [GATE 2/3] DFA Fastener Insertion, Access Corridor & 6-DOF Retention ===")
+    print("\n=== [GATE 2/4] DFA Fastener Insertion, Open-Air Driver Corridor & 6-DOF Retention ===")
     if not os.path.exists(manifest_path):
         if require_dfa:
             print(f"  [VETO] Manifeste DFA obligatoire manquant : {manifest_path}")
@@ -97,11 +155,27 @@ def run_dfa_gate(project_dir, require_dfa=False, joint_filter=None):
         print(f"  [WARN] Aucun {os.path.basename(manifest_path)} trouvé (utilisez --require-dfa pour rendre bloquant).")
         return True, {"status": "SKIPPED", "reason": "no dfa_joints_manifest.json"}
 
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    # Anti-loophole coverage check: when --require-dfa is active, EVERY audited part (not marked fastener_free)
+    # MUST have at least 1 entry in dfa_joints_manifest.json (prevents silently passing newly-modified parts!).
+    uncovered = []
+    if require_dfa and audited_parts:
+        for part in audited_parts:
+            if part.get("fastener_free", False):
+                continue
+            if not _part_matches_dfa(part, data):
+                uncovered.append(part["part_id"])
+    if uncovered:
+        print(f"  [VETO] UNCOVERED_DFA_PART: {len(uncovered)} pièce(s) absente(s) de dfa_joints_manifest.json :")
+        for pid in uncovered:
+            print(f"         - {pid} (ajoutez ses vis/écrous dans dfa_joints_manifest.json, ou `\"fastener_free\": true` dans le plan si sans vis)")
+        return False, {"status": "VETO", "reason": "uncovered_dfa_parts", "uncovered": uncovered}
+
     run_manifest = manifest_path
     tmp_manifest = None
     if joint_filter:
-        with open(manifest_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
         sub_joints = [
             j for j in data.get("joints", [])
             if any(
@@ -136,7 +210,10 @@ def run_dfa_gate(project_dir, require_dfa=False, joint_filter=None):
             )
         ]
         if not sub_joints and not sub_sweeps and not sub_mechs and not sub_asms:
-            print(f"  [INFO] Aucun joint/sweep/mécanisme/assemblage DFA correspondant à {joint_filter} (0 filtré, manifeste global inchangé).")
+            if require_dfa:
+                print(f"  [VETO] Aucun joint/sweep/mécanisme DFA ne correspond au filtre {joint_filter} avec --require-dfa !")
+                return False, {"status": "VETO", "reason": "0 matching DFA entries for --parts filter"}
+            print(f"  [INFO] Aucun joint/sweep/mécanisme/assemblage DFA correspondant à {joint_filter} (mode non-bloquant).")
             return True, {"status": "PASS", "note": "no matching entries for filter"}
         tmp_manifest = os.path.join(project_dir, ".tmp_dfa_filtered_manifest.json")
         with open(tmp_manifest, "w", encoding="utf-8") as f:
@@ -158,7 +235,7 @@ def run_dfa_gate(project_dir, require_dfa=False, joint_filter=None):
 
 
 def run_cots_gate(project_dir):
-    print("\n=== [GATE 3/3] COTS Anti-Hallucination Passport ===")
+    print("\n=== [GATE 3/4] COTS Anti-Hallucination Passport ===")
     cots_manifest = None
     cots_dir = None
     for cand in (
@@ -183,36 +260,122 @@ def run_cots_gate(project_dir):
     return ok, {"status": "PASS" if ok else "VETO", "rc": p.returncode}
 
 
+def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False):
+    ledger_path = os.path.join(project_dir, "cad_review_ledger.json")
+    print("\n=== [GATE 4/4] Independent Review & Anti-Patch Ledger (SHA-256 Bound) ===")
+    if not require_reviews:
+        print("  [SKIP] Mode rapide sans --require-reviews (OBLIGATOIRE avant toute livraison / ouverture utilisateur !).")
+        return True, {"status": "SKIPPED"}
+    if not os.path.exists(ledger_path):
+        print(f"  [VETO] Registre de revues obligatoire manquant : {ledger_path}")
+        return False, {"status": "VETO", "reason": "missing cad_review_ledger.json"}
+
+    with open(ledger_path, "r", encoding="utf-8") as f:
+        ledger = json.load(f)
+    entries = ledger.get("parts", {})
+
+    passed, failed = 0, []
+    for part in (audited_parts or []):
+        pid = part["part_id"]
+        sp = os.path.join(project_dir, part["step_file"])
+        errs = []
+        if not os.path.exists(sp):
+            errs.append("STEP_MISSING")
+        else:
+            cur_sha = sha256_file(sp)
+            rec = entries.get(pid)
+            if not rec:
+                errs.append("NO_LEDGER_ENTRY")
+            else:
+                if rec.get("step_sha256") != cur_sha:
+                    errs.append(f"STALE_RECEIPT (ledger={str(rec.get('step_sha256'))[:12]} != current={cur_sha[:12]})")
+
+                # 1. Change Gate (Porte A + B — 100 % generic for EVERY part)
+                cg = rec.get("change_gate", {})
+                if cg.get("verdict") != "PASS":
+                    errs.append("CHANGE_GATE_NOT_PASS")
+                if not cg.get("root_cause_not_patch", False):
+                    errs.append("CHANGE_GATE_MISSING_ROOT_CAUSE_CHECK")
+                if not cg.get("rebuilt_from_base", False):
+                    errs.append("CHANGE_GATE_NOT_REBUILT_FROM_BASE")
+                if cg.get("kinematic_axis_aligned") is False and not cg.get("skew_justification"):
+                    errs.append("UNJUSTIFIED_KINEMATIC_SKEW")
+
+                # 2. Visual / Surface Audit (generic for ALL visible parts; skipped ONLY if internal_hidden=true)
+                if not part.get("internal_hidden", False):
+                    vs = rec.get("visual_surface", {})
+                    if vs.get("verdict") != "PASS":
+                        errs.append("VISUAL_SURFACE_NOT_PASS")
+                    if not vs.get("renders_inspected", []):
+                        errs.append("VISUAL_SURFACE_NO_RENDERS_CITED")
+
+                # 3. Independent DFA Review (generic for ALL fastened parts; reviewer != builder)
+                if not part.get("fastener_free", False):
+                    idfa = rec.get("independent_dfa", {})
+                    if idfa.get("verdict") != "PASS":
+                        errs.append("INDEPENDENT_DFA_NOT_PASS")
+                    builder = rec.get("builder_agent", "").strip()
+                    reviewer = idfa.get("reviewer_agent", "").strip()
+                    if not reviewer or (builder and reviewer == builder):
+                        errs.append("INDEPENDENT_DFA_SELF_APPROVED_OR_MISSING_REVIEWER")
+
+        if errs:
+            failed.append({"part_id": pid, "errors": errs})
+            print(f"  [VETO] {pid:42s} | {', '.join(errs)}")
+        else:
+            passed += 1
+            print(f"  [PASS] {pid:42s} | change_gate + visual + independent_dfa (SHA-256 verified)")
+
+    ok = len(failed) == 0
+    print(f"  -> GATE 4 VERDICT: {'PASS' if ok else 'VETO'} ({passed}/{len(audited_parts or [])} PASS, {len(failed)} VETO)")
+    return ok, {"status": "PASS" if ok else "VETO", "passed": passed, "total": len(audited_parts or []), "failed": failed}
+
+
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner (DFM + DFA + COTS)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.0.0 (DFM + DFA + COTS + Reviews)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
-    parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gate 1 (DFM) & Gate 2 (DFA)")
-    parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent")
+    parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
+    parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
+    parser.add_argument("--require-reviews", action="store_true", help="VETO if cad_review_ledger.json is missing, stale (SHA-256 mismatch), or lacks independent receipts")
     parser.add_argument("--skip-cots", action="store_true", help="Skip Gate 3 (COTS passport) during rapid non-COTS iterations")
+    parser.add_argument("--print-hashes", action="store_true", help="Print current STEP SHA-256 hashes for audited parts and exit 0")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON summary output path")
     args = parser.parse_args()
 
     project_dir = os.path.abspath(args.project)
     part_filter = [x.strip() for x in args.parts.split(",") if x.strip()] if args.parts else None
+    plan_path, parts, plan_err = load_plan_parts(project_dir, part_filter)
 
-    ok1, r1 = run_dfm_gate(project_dir, part_filter)
-    ok2, r2 = run_dfa_gate(project_dir, require_dfa=args.require_dfa, joint_filter=part_filter)
+    if args.print_hashes:
+        if plan_err:
+            print(f"ERROR: {plan_err}", file=sys.stderr)
+            sys.exit(1)
+        out = {}
+        for part in parts:
+            sp = os.path.join(project_dir, part["step_file"])
+            out[part["part_id"]] = sha256_file(sp) if os.path.exists(sp) else "MISSING"
+        print(json.dumps(out, indent=2))
+        sys.exit(0)
+
+    ok1, r1 = run_dfm_gate(project_dir, plan_path, parts, plan_err)
+    ok2, r2 = run_dfa_gate(project_dir, parts, require_dfa=args.require_dfa, joint_filter=part_filter)
     ok3, r3 = (True, {"status": "SKIPPED"}) if args.skip_cots else run_cots_gate(project_dir)
+    ok4, r4 = run_review_ledger_gate(project_dir, parts, require_reviews=args.require_reviews)
 
-    all_ok = ok1 and ok2 and ok3
+    all_ok = ok1 and ok2 and ok3 and ok4
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
-        "gates": {"dfm_v17": r1, "dfa_access_6dof": r2, "cots_passport": r3},
+        "gates": {"dfm_v17": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4},
     }
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2)
 
     print("\n============================================================")
-    print(f"UNIFIED CAD GATES VERDICT: {summary['verdict']} (DFM={r1['status']} | DFA={r2['status']} | COTS={r3['status']})")
+    print(f"UNIFIED CAD GATES VERDICT: {summary['verdict']} (DFM={r1['status']} | DFA={r2['status']} | COTS={r3['status']} | REVIEWS={r4['status']})")
     print("============================================================")
     sys.exit(0 if all_ok else 2)
 

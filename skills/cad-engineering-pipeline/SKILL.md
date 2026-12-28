@@ -17,7 +17,9 @@ flowchart TD
     R1 -->|VETO| P1
     R1 -->|GO| P1B["Phase 1 bis: cad-builder-cots<br/>Enquête Internet + Photos réelles + cots_passport_auditor (EXIT 0)"]
     P1B --> P0W["Porte 0 Câblage/Fluides (BLOQUANTE)<br/>Manuels PDF + Schéma TDA (1 fil = 1 signal) → GO Utilisateur"]
-    P0W --> GATEA{"Porte A Amont<br/>cad-architecture-change-gate<br/>GO-RACINE / GO-REFONTE / STOP"}
+    P0W --> SHAPE{"Porte Concept Visuel Amont (3-5 min)<br/>2-3 Shapes 3D rapides multi-angles → GO Utilisateur"}
+    SHAPE -->|Ajuster direction| SHAPE
+    SHAPE -->|Shape validée| GATEA{"Porte A Amont<br/>cad-architecture-change-gate<br/>GO-RACINE / GO-REFONTE / STOP"}
     GATEA -->|STOP-REMONTER-ARCHI| P1
     GATEA -->|GO| P2A["Étape 2A: Co-Conception Amont<br/>Méca ↔ Plomberie/Câblage (Fluides/Keep-Outs d'abord)"]
     P2A --> P2["Étape 2B: Construction 3D Propre<br/>mechanical + classA-surface + harness-plumbing"]
@@ -64,6 +66,9 @@ Pour éviter de perdre du temps en allers-retours lorsqu'on corrige une pièce e
 ### Étape 1 bis — Bibliothèque COTS Certifiée Internet (`cad-builder-cots` → `cots_passport_auditor.py`)
 - Avant toute intégration mécanique, surfacique ou câblage/plomberie, confier **100 % des composants du commerce manquants** à **`cad-builder-cots`** (enquête Internet obligatoire, sauvegarde + `read_file` d'une vraie photo produit, reconstruction 3D HQ fidèle, planche Side-by-Side Photo↔3D, enregistrement dans `cots_manifest.json`).
 - Valider obligatoirement par `cots_passport_auditor.py --check-bbox` (`EXIT 0 = PASS`) — **aucun autre bâtisseur n'est autorisé à improviser un COTS de mémoire**.
+
+### Étape 1 ter — Porte Concept Visuel Amont (Validation Rapide de 2–3 Shapes 3D avant CAO HD & CFD)
+- **OBLIGATOIRE sur toute nouvelle pièce extérieure, carénage, nez, lame ou modification de silhouette** : avant de lancer des heures de CAO HD SolidCraft, de DFM complet ou de CFD OpenFOAM, générer en **`3–5 minutes`** **2 à 3 shapes 3D conceptuelles distinctes** montées sur le produit de référence, produire une planche multi-angles claire (3/4, face, profil, coupe) et obtenir le **GO visuel de l'utilisateur sur la direction** avant de passer en Étape 2 + Screening CFD rapide (`3–5 min`) !
 
 ### Étape 2 — Construction 3D Propre (`cad-builder-mechanical` + `cad-builder-classA-surface` + `cad-builder-harness-plumbing` → R2)
 - Construire la 3D proprement dans **SolidCraft MCP** (timeline éditable, `batch` atomiques, nommage topologique persistant, matériaux `physical_card`, `body.print_face`).

@@ -2,6 +2,19 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.6.0] — 2026-12-28
+### Ajouté — Verrouillage Générique Non-Contournable (`run_cad_gates.py v2.0.0` + `dfa_fastener_access_auditor.py v1.4.0` + Loi #0 ter Universelle)
+- **`scripts/run_cad_gates.py` → `v2.0.0` (100 % générique, zéro flag spécifique domaine)** :
+  1. **Fermeture de la faille `PASS` silencieux en Gate 2 (DFA)** : avec `--require-dfa`, toute pièce auditée (hors `"fastener_free": true` explicite dans le plan) qui possède `0` entrée dans `dfa_joints_manifest.json` déclenche immédiatement `EXIT 2 (UNCOVERED_DFA_PART)`.
+  2. **Nouvelle Porte `[GATE 4/4] Independent Review & Anti-Patch Ledger (--require-reviews)`** : vérifie `<projet>/cad_review_ledger.json` lié au **hash `SHA-256` exact** de chaque `.step` courant (impossible de réutiliser un reçu périmé !) :
+     - `change_gate` (`cad-architecture-change-gate` Porte A + B : cause racine non-patch, reconstruction depuis la base, alignement cinématique `0°` biais ou justification explicite) ;
+     - `visual_surface` (`cad-expert-zebra-surface` 6 vues brillant/Zébrure + rendus cités ; ignoré uniquement si `"internal_hidden": true`) ;
+     - `independent_dfa` (`cad-expert-dfa-assembly-bom`, **agent distinct du bâtisseur** — interdit l'auto-validation ; ignoré uniquement si `"fastener_free": true`).
+- **`scripts/dfa_fastener_access_auditor.py` → `v1.4.0`** :
+  - **Couloir tournevis/clé Allen étendu jusqu'à l'air libre extérieur** (`max(80 mm, bbox_escape_distance + 25 mm)`) pour bloquer définitivement toute vis enterrée dans une cavité borgne ;
+  - Spécification `screw` exigée par défaut sur chaque joint (sauf `"screw_free_pin": true` explicite).
+- **Loi #0 ter (3 Réflexes Universels Génériques)** gravée dans `rules/AGENTS.md`, `agents/cad-architecture-change-gate.md` et `agents/cad-master-orchestrator.md` : **Zéro Cache-Misère (cause racine avant toute bosse/cache)**, **Alignement Cinématique Universel (`0°` biais par défaut)** et **Accès Outil en Cavité (vis dans l'axe d'ouverture ou cadre amovible)**.
+
 ## [2.5.1] — 2026-12-23
 ### Ajouté — Loi Universelle Anti-Collision `ALL-PAIRS` (`N×(N-1)/2`) sur TOUT Assemblage Statique & Mouvant (`dfa_fastener_access_auditor.py v1.3.0`)
 - Ajout du contrôle exhaustif **`assembly_all_pairs`** dans `scripts/dfa_fastener_access_auditor.py v1.3.0` + `scripts/run_cad_gates.py` + `rules/AGENTS.md` : vérifie automatiquement **TOUTES les `N×(N-1)/2` paires de solides distincts** dans n'importe quel assemblage statique ou pose cinématique mouvante (`EXIT 2 VETO` dès `> 0,05 mm³` sur 2 pièces distinctes hors filetage nominal explicitement déclaré — zéro angle mort, interdiction de fusionner avant contrôle !).
