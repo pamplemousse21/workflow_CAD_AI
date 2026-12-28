@@ -1,7 +1,7 @@
 {
   "name": "cad-engineering-studio",
   "displayName": "CAD Engineering Studio (SolidCraft MCP + 16 Agents)",
-  "version": "2.6.1",
+  "version": "2.6.2",
   "description": "Équipe complète de 16 agents spécialisés CAO/Méca/Surfacique/COTS-AntiHallucination/DFA-Assemblage-BOM/Tôlerie-CNC/Visserie/Câblage-Durites/FEM/CFD/SLA pour Antigravity avec orchestrateur maître, Protocole Universel Zéro-Raccourci 100 % générique, runner unifié non-contournable run_cad_gates.py v2.0.0 à 4 portes (DFM v1.7.0 + DFA v1.4.0 avec couloir tournevis air-libre et couverture obligatoire + COTS Passport + Gate 4 cad_review_ledger.json lié au SHA-256 exact de chaque STEP exigeant change_gate + visual_surface + independent_dfa distinct du bâtisseur), Loi #0 ter (Zéro Cache-Misère, Alignement Cinématique 0° Biais, Accès Outil en Cavité), playbook cad-mechanical-patterns et serveur MCP SolidCraft.",
   "logo": "assets/logo.svg",
   "author": {

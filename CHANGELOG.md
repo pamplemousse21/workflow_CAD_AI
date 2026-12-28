@@ -2,6 +2,13 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.6.2] — 2026-12-28
+### Ajouté — Checkpoints Visuels Progressifs Utilisateur Obligatoires (Human-in-the-Loop, Zéro Tunnel Long)
+- Gravure dans `rules/AGENTS.md` et `agents/cad-master-orchestrator.md` de **3 points d'arrêt visuels obligatoires** sur toute nouvelle pièce ou refonte (100 % générique) :
+  1. **Checkpoint 1 (Esquisses Maîtresses SolidCraft)** : captures des esquisses maîtresses + implantation composants montrées à l'utilisateur pour `GO / Recadrage` avant la 3D lourde ;
+  2. **Checkpoint 2 (Volume Brut / Peau Principale)** : vues brillant/profil/3/4 de la forme extérieure nue avant de creuser les poches, vis et finitions ;
+  3. **Checkpoint 3 (Livraison Certifiée)** : après `run_cad_gates.py v2.0.0 --require-dfa --require-reviews` = `EXIT 0`.
+
 ## [2.6.1] — 2026-12-28
 ### Modifié — 100 % SolidCraft MCP Natif (Suppression Totale de FreeCAD en Modélisation CAO)
 - **Suppression complète du fallback FreeCAD** dans `rules/AGENTS.md`, `agents/cad-builder-classA-surface.md`, `agents/cad-builder-mechanical.md`, `agents/cad-builder-cots.md`, `agents/cad-architect-sketch.md`, `agents/cad-master-orchestrator.md`, `agents/cad-redteam-auditor.md`, `agents/cad-expert-zebra-surface.md`, `agents/cad-expert-aero-cfd.md`, `skills/cad-engineering-pipeline/SKILL.md` et `skills/cad-cots-reconstruction/SKILL.md`.
