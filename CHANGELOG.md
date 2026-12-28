@@ -2,6 +2,10 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.6.3] — 2026-12-28
+### Ajouté — Squelette Maître 3 Vues d'Intégration Complète (*Top-Down Packaging Master Sketches*)
+- Mise à jour de `rules/AGENTS.md` et `agents/cad-architect-sketch.md` : avant toute opération 3D, les 3 esquisses maîtresses orthogonales (`Dessus`, `Côté/Coupe`, `Face`) doivent intégrer en géométrie de construction **toutes les contraintes réelles dès le départ** (enveloppes composants internes, courses balayées mécaniques, décalage `t_min` peau mini, zones précises de gonflement/dégagement, axes de vis + couloirs tournevis `Ø 6` jusqu'à l'air libre, et pentes `45°` d'imprimabilité), validées visuellement au **Checkpoint 1** pour éliminer les retouches intermédiaires en 3D.
+
 ## [2.6.2] — 2026-12-28
 ### Ajouté — Checkpoints Visuels Progressifs Utilisateur Obligatoires (Human-in-the-Loop, Zéro Tunnel Long)
 - Gravure dans `rules/AGENTS.md` et `agents/cad-master-orchestrator.md` de **3 points d'arrêt visuels obligatoires** sur toute nouvelle pièce ou refonte (100 % générique) :
