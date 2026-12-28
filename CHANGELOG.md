@@ -2,6 +2,11 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.6.1] — 2026-12-28
+### Modifié — 100 % SolidCraft MCP Natif (Suppression Totale de FreeCAD en Modélisation CAO)
+- **Suppression complète du fallback FreeCAD** dans `rules/AGENTS.md`, `agents/cad-builder-classA-surface.md`, `agents/cad-builder-mechanical.md`, `agents/cad-builder-cots.md`, `agents/cad-architect-sketch.md`, `agents/cad-master-orchestrator.md`, `agents/cad-redteam-auditor.md`, `agents/cad-expert-zebra-surface.md`, `agents/cad-expert-aero-cfd.md`, `skills/cad-engineering-pipeline/SKILL.md` et `skills/cad-cots-reconstruction/SKILL.md`.
+- **Modélisation 100 % SolidCraft Native obligatoire** : toutes les pièces, esquisses maîtresses (`0 Fix / 0 DOF`), assemblages et surfaces Class-A continues `G1/G2/G3` (`sketch.spline` + `surface.loft` / `solid.loft` avec `rails` et `continuity: ["g2", "g2"]`, `surface.sweep`) doivent être construits nativement dans SolidCraft (timeline paramétrique `.sc` complète) — **VETO Red-Team immédiat** sur toute pièce modélisée dans FreeCAD. *(Les scripts lecture seule `dfm_geometry_auditor.py` / `dfa_fastener_access_auditor.py` et les solveurs `gmsh`/`ccx` restent uniquement des outils externes d'audit sur les `.step` exportés par SolidCraft.)*
+
 ## [2.6.0] — 2026-12-28
 ### Ajouté — Verrouillage Générique Non-Contournable (`run_cad_gates.py v2.0.0` + `dfa_fastener_access_auditor.py v1.4.0` + Loi #0 ter Universelle)
 - **`scripts/run_cad_gates.py` → `v2.0.0` (100 % générique, zéro flag spécifique domaine)** :

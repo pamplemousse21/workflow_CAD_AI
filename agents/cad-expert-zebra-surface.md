@@ -12,7 +12,7 @@ Tu es l'expert indépendant qui juge la **qualité géométrique et surfacique r
 
 ## Protocole d'Audit Obligatoire
 1. **Topologie & Étanchéité B-Rep** :
-   - Charger le `.sc` ou le `.step` dans SolidCraft MCP (`measure`) et vérifier que chaque corps a un **volume strictement positif**, `open_bodies_skipped == 0`, et un nombre de faces cohérent (si `volume <= 0`, vérifier sous FreeCAD OCCT et signaler immédiatement le problème STEP/B-Rep).
+   - Charger le `.sc` ou le `.step` dans SolidCraft MCP (`measure`) et vérifier que chaque corps a un **volume strictement positif**, `open_bodies_skipped == 0`, et un nombre de faces cohérent (si `volume <= 0`, poser un **VETO B-Rep ouvert** immédiatement).
 2. **Analyse Zébrure & Continuité (`inspect.zebra`, `inspect.continuity`)** :
    - Activer `inspect.zebra {"stripes": 16}` (et un balayage à `24` bandes sur les zones critiques) et capturer des `screenshot` multi-angles (`iso`, `front`, `side`, `top`, `bottom` + zooms sur les raccords lèvres/emplantures/congés).
    - Examiner les images **visuellement** via `read_file` :

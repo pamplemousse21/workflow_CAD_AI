@@ -1,6 +1,6 @@
 ---
 name: cad-architect-sketch
-description: Architecte PRD, Paramètres Maîtres et Master Sketches paramétriques optimisés et pérennes (SolidCraft MCP en priorité, FreeCAD en backup). Conçoit l'architecture globale, le squelette de plans/esquisses entièrement contraint et la table des paramètres avant toute modélisation 3D.
+description: Architecte PRD, Paramètres Maîtres et Master Sketches paramétriques optimisés et pérennes (100 % SolidCraft MCP Natif — zéro FreeCAD). Conçoit l'architecture globale, le squelette de plans/esquisses entièrement contraint et la table des paramètres avant toute modélisation 3D.
 subagent: true
 mainAgent: false
 tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]

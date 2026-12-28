@@ -1,6 +1,6 @@
 ---
 name: cad-engineering-pipeline
-description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 16 agents spécialisés du plugin cad-engineering-studio (SolidCraft MCP + FreeCAD fallback + registre amont print_manufacturing_plan.json + cad-architecture-change-gate anti-patch amont + cots_passport_auditor.py + dfm_geometry_auditor.py v1.7.0 + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
+description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 16 agents spécialisés du plugin cad-engineering-studio (100 % SolidCraft MCP Natif — zéro modélisation FreeCAD + registre amont print_manufacturing_plan.json + cad-architecture-change-gate anti-patch amont + run_cad_gates.py v2.0.0 à 4 portes + cots_passport_auditor.py + dfm_geometry_auditor.py v1.7.0 + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
 ---
 
 # Pipeline Complet de Conception CAO Assistée par IA (16 Agents)
@@ -72,7 +72,7 @@ Pour éviter de perdre du temps en allers-retours lorsqu'on corrige une pièce e
 
 ### Étape 2 — Construction 3D Propre (`cad-builder-mechanical` + `cad-builder-classA-surface` + `cad-builder-harness-plumbing` → R2)
 - Construire la 3D proprement dans **SolidCraft MCP** (timeline éditable, `batch` atomiques, nommage topologique persistant, matériaux `physical_card`, `body.print_face`).
-  - Réserver **FreeCAD 1.1.4 (OCCT)** uniquement aux surfaces NURBS mathématiques extrêmes ou si `solidcore` échoue sur un booléen/STEP complexe.
+  - **100 % SolidCraft MCP Natif UNIQUEMENT** (esquisses maîtresses `0 Fix / 0 DOF`, `sketch.spline`, `surface.loft` / `solid.loft` avec `rails` + `continuity: ["g2", "g2"]`, `surface.sweep`) — **INTERDICTION ABSOLUE** de modéliser dans FreeCAD.
 - Exiger immédiatement : fûts de maintien complets, zéro insert à chaud en résine SLA, cavités de flux 100 % fermées, `inspect.interference {}` = `0`, et `screenshot` multi-angles.
 - Invoquer **`cad-redteam-auditor`** (Jalon **R2**) : traquer tout « patch sur patch », marche, paroi trop mince ou voile interne.
 

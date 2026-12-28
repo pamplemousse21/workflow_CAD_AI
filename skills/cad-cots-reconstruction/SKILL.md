@@ -33,7 +33,7 @@ Ce skill s'active dès qu'un assemblage nécessite un **composant du commerce (C
 
 ---
 
-## Phase 3 — Modélisation Haute Fidélité (SolidCraft prioritaire / FreeCAD OCCT)
+## Phase 3 — Modélisation Haute Fidélité (100 % SolidCraft MCP Natif)
 1. **Corps multi-pièces fidèles** :
    - Séparer les sous-corps réels (boîtier central, capots haut/bas, dissipateurs/ailettes CNC, brides/oreilles, visserie apparente, rotor/pales/arbres cannelés, palonnier/accessoire livré) plutôt qu'un bloc monolithique ;
    - Modéliser les **détails fonctionnels et esthétiques majeurs** : ailettes de refroidissement, gorges de maintien/colliers, chanfreins/congés d'arêtes, bossages de roulements, vis d'assemblage constructeur.
