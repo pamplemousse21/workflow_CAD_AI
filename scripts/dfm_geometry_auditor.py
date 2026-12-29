@@ -1268,6 +1268,57 @@ def audit_cnc_sheetmetal_2d(solid, max_bends=0, max_thickness_mm=3.5):
                             "severity": "VETO",
                             "reason": f"Multiple non-coaxial bend axes detected (axis offset = {max_offset:.2f} mm > 1.0 mm) — exceeds {max_bends} straight bend limit!",
                         })
+                    # Verify bend cylinder is genuinely tangent to BOTH Flange 1 and Flange 2 (catches detached arches / lateral Z-jogs!)
+                    for b_idx, c_perp, b_rad in bend_cyls:
+                        # Distance from bend axis to nearest face of Flange 1 and Flange 2 must equal b_rad (within 0.6 mm)
+                        d1 = min(abs(float(np.dot(c_perp, u1)) - flange_pairs[0]["d_top"]),
+                                 abs(float(np.dot(c_perp, u1)) - flange_pairs[0]["d_bot"]))
+                        d2 = min(abs(float(np.dot(c_perp, u2)) - flange_pairs[1]["d_top"]),
+                                 abs(float(np.dot(c_perp, u2)) - flange_pairs[1]["d_bot"]))
+                        if abs(d1 - b_rad) > 0.65 or abs(d2 - b_rad) > 0.65:
+                            defects.append({
+                                "kind": "DETACHED_BEND_OR_3D_JOG",
+                                "severity": "VETO",
+                                "reason": f"Bend cylinder F{b_idx} (R={b_rad:.2f} mm) is NOT tangent to both flanges (dist1={d1:.2f}, dist2={d2:.2f}) — 3D bridge/Z-jog detected!",
+                            })
+                            break
+            # Check EVERY large face (Plane >= 8 mm² or BSpline >= 8 mm²) belongs to Flange 1, Flange 2, their cut-edges, or the bend zone!
+            orphan_3d = []
+            for idx, f in enumerate(solid.Faces):
+                area = float(f.Area)
+                if area < 8.0:
+                    continue
+                fverts = np.array([[v.Point.x, v.Point.y, v.Point.z] for v in f.Vertexes], dtype=float)
+                if isinstance(f.Surface, Part.Plane):
+                    n = f.Surface.Axis
+                    nn = np.array([n.x, n.y, n.z], dtype=float)
+                    nn /= max(np.linalg.norm(nn), 1e-9)
+                    covered = False
+                    for fp in flange_pairs[:2]:
+                        u = fp["u"]
+                        projs = fverts @ u
+                        p_min, p_max = float(np.min(projs)), float(np.max(projs))
+                        dot = abs(float(np.dot(nn, u)))
+                        # Either lies on top/bot of flange OR is a perpendicular cut-edge inside [d_bot, d_top]
+                        if dot >= 0.985 and (abs(p_min - fp["d_top"]) <= 0.35 or abs(p_min - fp["d_bot"]) <= 0.35):
+                            covered = True
+                            break
+                        if dot <= 0.12 and p_min >= fp["d_bot"] - 0.35 and p_max <= fp["d_top"] + 0.35:
+                            covered = True
+                            break
+                    # Also allow end-cap side faces of the bend zone (normal // bend axis b_ax)
+                    if not covered and bn > 1e-4 and abs(float(np.dot(nn, b_ax))) >= 0.985:
+                        covered = True
+                    if not covered:
+                        orphan_3d.append(f"Plane#{idx}(A={area:.1f})")
+                elif not isinstance(f.Surface, (Part.Cylinder, Part.Cone)):
+                    orphan_3d.append(f"{type(f.Surface).__name__}#{idx}(A={area:.1f})")
+            if orphan_3d:
+                defects.append({
+                    "kind": "NON_DEVELOPABLE_3D_FACES",
+                    "severity": "VETO",
+                    "reason": f"{len(orphan_3d)} 3D face(s) outside simple 1-bend flanges/edges: {', '.join(orphan_3d[:5])}",
+                })
 
     return {
         "max_bends": max_bends,
