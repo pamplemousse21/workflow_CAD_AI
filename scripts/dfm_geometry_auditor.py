@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v1.8.1)
+CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v1.8.2)
 =================================================================
 100% generic, part-agnostic B-Rep + mesh geometric auditor runnable directly via
 FreeCAD Python (`AppRun python dfm_geometry_auditor.py <part.step> ...`).
@@ -25,10 +25,15 @@ Automatically detects WITHOUT any prior knowledge of the part:
   6. ABRUPT PLANAR OVERHANG LEDGE / BOSS-START DETECTOR (Exact OCCT Plane scan):
        - Catches ANY sudden horizontal/steep planar ledge starting in mid-air
          (>= 65° & area >= 6.0 mm² OR >= 52° & area >= 25.0 mm²) — ZERO abrupt boss starts!
-  7. SINGLE SOURCE OF TRUTH (--plan print_manufacturing_plan.json):
+  7. CNC 2D PLATE / SIMPLE SHEET-METAL AUDITOR (v1.8.2 — ZERO 5-Axis Sculptures!):
+       - For `process == "cnc"` (unless `cnc_3d_allowed: true`), verifies exact 2D flat
+         plate (`max_bends=0`) or single simple straight bend (`max_bends=1`) of uniform
+         thickness `<= max_plate_thickness_mm` (default 3.5 mm), rejecting 3D steps,
+         lateral Z-jogs, multi-bends and non-developable 3D faces!
+  8. SINGLE SOURCE OF TRUTH (--plan print_manufacturing_plan.json):
        - Automatically resolves official process, build_axis & supports_policy per part
          and VETOes unregistered parts!
-  8. DIAGNOSTIC REPORT (JSON + Exit Code 0=PASS / 2=VETO + 4-Panel Hotspot PNG).
+  9. DIAGNOSTIC REPORT (JSON + Exit Code 0=PASS / 2=VETO + 4-Panel Hotspot PNG).
 
 Usage:
   PYTHONPATH=/home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/usr/lib \\
@@ -1023,6 +1028,237 @@ def audit_abrupt_planar_overhangs(
     return findings
 
 
+def audit_cnc_sheetmetal_2d(solid, max_bends=0, max_thickness_mm=3.5):
+    """
+    Generic B-Rep manufacturability auditor for 2D flat-cut plates (`max_bends=0`)
+    and single-straight-bend sheet metal (`max_bends=1`) of uniform thickness
+    `<= max_thickness_mm`. Rejects 3D milled steps, lateral Z-jogs, twisted arches
+    and 5-axis sculptures that cannot be made from simple 2-3 mm flat sheet stock!
+    """
+    defects = []
+    # 1. Collect planar faces with outward normals
+    plane_entries = []
+    for idx, f in enumerate(solid.Faces):
+        if isinstance(f.Surface, Part.Plane):
+            n = f.Surface.Axis
+            if f.Orientation == "Reversed":
+                n = n * (-1.0)
+            nn = np.array([n.x, n.y, n.z], dtype=float)
+            norm = np.linalg.norm(nn)
+            if norm < 1e-9:
+                continue
+            nn /= norm
+            c = f.CenterOfMass
+            p = np.array([c.x, c.y, c.z], dtype=float)
+            plane_entries.append({
+                "idx": idx,
+                "n": nn,
+                "p": p,
+                "area": float(f.Area),
+                "face": f,
+            })
+
+    # 2. Cluster planar faces by unsigned normal direction (within 3 deg)
+    dir_clusters = []
+    for pe in sorted(plane_entries, key=lambda x: -x["area"]):
+        placed = False
+        for cl in dir_clusters:
+            if abs(float(np.dot(pe["n"], cl["u"]))) >= 0.9986:
+                cl["faces"].append(pe)
+                placed = True
+                break
+        if not placed:
+            dir_clusters.append({"u": pe["n"].copy(), "faces": [pe]})
+
+    # 3. For each direction cluster, group faces by signed offset along u into parallel layers
+    flange_pairs = []
+    for cl in dir_clusters:
+        u = cl["u"]
+        layers = []
+        for pe in cl["faces"]:
+            d = float(np.dot(pe["p"], u))
+            sgn = 1 if float(np.dot(pe["n"], u)) > 0 else -1
+            merged = False
+            for ly in layers:
+                if ly["sgn"] == sgn and abs(ly["d"] - d) <= 0.18:
+                    ly["area"] += pe["area"]
+                    ly["faces"].append(pe)
+                    merged = True
+                    break
+            if not merged:
+                layers.append({"d": d, "sgn": sgn, "area": pe["area"], "faces": [pe]})
+        cl["layers"] = layers
+        pos_big = [ly for ly in layers if ly["sgn"] > 0 and ly["area"] >= 12.0]
+        neg_big = [ly for ly in layers if ly["sgn"] < 0 and ly["area"] >= 12.0]
+        # Find opposite parallel pair separated by constant sheet thickness <= max_thickness_mm
+        best_pair = None
+        for lp in pos_big:
+            for ln in neg_big:
+                t = lp["d"] - ln["d"]
+                if 0.6 <= t <= max_thickness_mm + 0.15:
+                    score = min(lp["area"], ln["area"])
+                    if best_pair is None or score > best_pair["score"]:
+                        best_pair = {
+                            "u": u,
+                            "d_top": lp["d"],
+                            "d_bot": ln["d"],
+                            "t": round(t, 3),
+                            "area_top": round(lp["area"], 1),
+                            "area_bot": round(ln["area"], 1),
+                            "score": score,
+                            "cluster": cl,
+                        }
+        if best_pair is not None:
+            flange_pairs.append(best_pair)
+
+    flange_pairs.sort(key=lambda x: -x["score"])
+    if not flange_pairs:
+        defects.append({
+            "kind": "NO_UNIFORM_PLATE_DETECTED",
+            "severity": "VETO",
+            "reason": f"No opposing parallel plate faces separated by <= {max_thickness_mm:.1f} mm found — not a 2D cut plate / simple sheet-metal part!",
+        })
+        return {"max_bends": max_bends, "max_thickness_mm": max_thickness_mm, "flange_pairs": 0, "defects": defects}
+
+    # Check thickness uniformity across flange pairs
+    t_ref = flange_pairs[0]["t"]
+    for fp in flange_pairs[1:]:
+        if abs(fp["t"] - t_ref) > 0.30:
+            defects.append({
+                "kind": "NON_UNIFORM_THICKNESS",
+                "severity": "VETO",
+                "reason": f"Non-uniform sheet thicknesses detected ({t_ref:.2f} mm vs {fp['t']:.2f} mm) — requires 3D milling, not flat sheet stock!",
+            })
+
+    # Collect all solid vertices for exact span checks
+    verts = np.array([[v.Point.x, v.Point.y, v.Point.z] for v in solid.Vertexes], dtype=float)
+
+    if max_bends == 0:
+        fp0 = flange_pairs[0]
+        u0 = fp0["u"]
+        projs = verts @ u0
+        span = float(np.max(projs) - np.min(projs))
+        if span > fp0["t"] + 0.30 or span > max_thickness_mm + 0.25:
+            defects.append({
+                "kind": "OUT_OF_PLANE_3D_GEOMETRY",
+                "severity": "VETO",
+                "reason": f"Part extends {span:.2f} mm along plate normal (plate thickness = {fp0['t']:.2f} mm, max = {max_thickness_mm:.1f} mm) — bends / 3D steps forbidden for flat 2D CNC plate!",
+            })
+        # Check every non-top/bottom face is perpendicular to u0 (pure 2D cut edge/hole)
+        bad_faces = []
+        for idx, f in enumerate(solid.Faces):
+            if float(f.Area) < 4.0:
+                continue
+            if isinstance(f.Surface, Part.Plane):
+                n = f.Surface.Axis
+                nn = np.array([n.x, n.y, n.z], dtype=float)
+                nn /= max(np.linalg.norm(nn), 1e-9)
+                dot = abs(float(np.dot(nn, u0)))
+                if 0.08 < dot < 0.995:
+                    bad_faces.append(f"Plane#{idx}(tilt={math.degrees(math.acos(min(1.0,dot))):.0f}°,A={f.Area:.1f})")
+                elif dot >= 0.995:
+                    d = float(np.dot(np.array([f.CenterOfMass.x, f.CenterOfMass.y, f.CenterOfMass.z]), u0))
+                    if abs(d - fp0["d_top"]) > 0.25 and abs(d - fp0["d_bot"]) > 0.25:
+                        bad_faces.append(f"StepPlane#{idx}(d={d:.2f} not on [{fp0['d_bot']:.2f},{fp0['d_top']:.2f}],A={f.Area:.1f})")
+            elif isinstance(f.Surface, Part.Cylinder):
+                ax = f.Surface.Axis
+                aa = np.array([ax.x, ax.y, ax.z], dtype=float)
+                aa /= max(np.linalg.norm(aa), 1e-9)
+                if abs(float(np.dot(aa, u0))) < 0.99:
+                    bad_faces.append(f"NonPerpCyl#{idx}(R={f.Surface.Radius:.2f},A={f.Area:.1f})")
+            elif isinstance(f.Surface, Part.Cone):
+                ax = f.Surface.Axis
+                aa = np.array([ax.x, ax.y, ax.z], dtype=float)
+                aa /= max(np.linalg.norm(aa), 1e-9)
+                if abs(float(np.dot(aa, u0))) < 0.99:
+                    bad_faces.append(f"NonPerpCone#{idx}(A={f.Area:.1f})")
+            else:
+                # BSpline/Torus: check normal perpendicularity at center
+                try:
+                    u_m, v_m = 0.5 * (f.ParameterRange[0] + f.ParameterRange[1]), 0.5 * (f.ParameterRange[2] + f.ParameterRange[3])
+                    n = f.normalAt(u_m, v_m)
+                    nn = np.array([n.x, n.y, n.z], dtype=float)
+                    nn /= max(np.linalg.norm(nn), 1e-9)
+                    if abs(float(np.dot(nn, u0))) > 0.10:
+                        bad_faces.append(f"3DSurf#{idx}({type(f.Surface).__name__},A={f.Area:.1f})")
+                except Exception:
+                    pass
+        if bad_faces:
+            defects.append({
+                "kind": "NON_2D_CUT_FACES",
+                "severity": "VETO",
+                "reason": f"{len(bad_faces)} non-2D face(s) detected on flat CNC plate: {', '.join(bad_faces[:5])}",
+            })
+    else:
+        # max_bends >= 1 (simple single-axis straight bend sheet metal!)
+        if len(flange_pairs) > max_bends + 1:
+            defects.append({
+                "kind": "TOO_MANY_FLANGE_PLANES",
+                "severity": "VETO",
+                "reason": f"{len(flange_pairs)} distinct flange normal planes detected (max allowed for {max_bends} bend(s) = {max_bends+1}) — multi-bend / 3D jog forbidden!",
+            })
+        # Check for stepped / offset parallel Z-jogs along ANY flange normal (>= 3 significant parallel layers!)
+        for k, fp in enumerate(flange_pairs[: max_bends + 1]):
+            extra_layers = [
+                ly for ly in fp["cluster"]["layers"]
+                if ly["area"] >= 8.0
+                and abs(ly["d"] - fp["d_top"]) > 0.30
+                and abs(ly["d"] - fp["d_bot"]) > 0.30
+            ]
+            if extra_layers:
+                defects.append({
+                    "kind": "SHEET_3D_STEP_OR_JOG",
+                    "severity": "VETO",
+                    "reason": f"Flange #{k+1} has {len(extra_layers)} offset parallel step/Z-jog face layer(s) (area={sum(x['area'] for x in extra_layers):.1f} mm²) — impossible with simple flat cut + {max_bends} straight bend!",
+                })
+        # If 2 flanges (1 bend), verify EVERY bend/side cylinder not normal to Flange 1 or 2 shares ONE coaxial bend axis!
+        if len(flange_pairs) == 2:
+            u1, u2 = flange_pairs[0]["u"], flange_pairs[1]["u"]
+            b_ax = np.cross(u1, u2)
+            bn = np.linalg.norm(b_ax)
+            if bn > 1e-4:
+                b_ax /= bn
+                bend_cyls = []
+                bad_cyls = []
+                for idx, f in enumerate(solid.Faces):
+                    if float(f.Area) < 4.0 or not isinstance(f.Surface, Part.Cylinder):
+                        continue
+                    ax = f.Surface.Axis
+                    aa = np.array([ax.x, ax.y, ax.z], dtype=float)
+                    aa /= max(np.linalg.norm(aa), 1e-9)
+                    if abs(float(np.dot(aa, u1))) >= 0.985 or abs(float(np.dot(aa, u2))) >= 0.985:
+                        continue  # normal cut hole or corner fillet on Flange 1 or 2
+                    if abs(float(np.dot(aa, b_ax))) >= 0.985:
+                        c = np.array([f.Surface.Center.x, f.Surface.Center.y, f.Surface.Center.z], dtype=float)
+                        c_perp = c - np.dot(c, b_ax) * b_ax
+                        bend_cyls.append((idx, c_perp, f.Surface.Radius))
+                    else:
+                        bad_cyls.append(f"Cyl#{idx}(R={f.Surface.Radius:.2f},A={f.Area:.1f})")
+                if bad_cyls:
+                    defects.append({
+                        "kind": "NON_COPLANAR_3D_CYLINDERS",
+                        "severity": "VETO",
+                        "reason": f"3D cylindrical face(s) misaligned with flanges & bend axis: {', '.join(bad_cyls[:5])}",
+                    })
+                if len(bend_cyls) >= 2:
+                    c0 = bend_cyls[0][1]
+                    max_offset = max(float(np.linalg.norm(bc[1] - c0)) for bc in bend_cyls)
+                    if max_offset > 1.0:
+                        defects.append({
+                            "kind": "MULTIPLE_BEND_AXES",
+                            "severity": "VETO",
+                            "reason": f"Multiple non-coaxial bend axes detected (axis offset = {max_offset:.2f} mm > 1.0 mm) — exceeds {max_bends} straight bend limit!",
+                        })
+
+    return {
+        "max_bends": max_bends,
+        "max_thickness_mm": max_thickness_mm,
+        "flange_pairs": len(flange_pairs),
+        "detected_thickness_mm": t_ref,
+        "defects": defects,
+    }
+
+
 def lookup_manufacturing_plan(plan_path, step_file):
     """Resolve part entry from print_manufacturing_plan.json by filename, stem, or part_id."""
     with open(plan_path, "r", encoding="utf-8") as fp:
@@ -1266,13 +1502,27 @@ def main(argv=None):
     all_hm = []
     all_ob = []
     sealed_voids = []
+    cnc_sheet_reports = []
     oh_report = None
     total_vol = 0.0
     total_faces = 0
 
+    cnc_3d_allowed = bool(plan_entry.get("cnc_3d_allowed", False)) if plan_entry else False
+    cnc_max_bends = int(plan_entry.get("max_bends", 0)) if (plan_entry and plan_entry.get("max_bends") is not None) else 0
+    # Also auto-detect `1 bend` only if explicitly declared in material/notes when max_bends absent
+    if plan_entry and plan_entry.get("max_bends") is None:
+        notes_l = (str(plan_entry.get("material", "")) + " " + str(plan_entry.get("notes", ""))).lower()
+        if "1 bend" in notes_l or "1 pli" in notes_l:
+            cnc_max_bends = 1
+    cnc_max_thk = float(plan_entry.get("max_plate_thickness_mm", 3.5)) if plan_entry else 3.5
+
     for s_idx, solid in enumerate(solids):
         total_vol += solid.Volume
         total_faces += len(solid.Faces)
+        if args.process == "cnc" and not cnc_3d_allowed:
+            csr = audit_cnc_sheetmetal_2d(solid, max_bends=cnc_max_bends, max_thickness_mm=cnc_max_thk)
+            csr["solid_idx"] = s_idx
+            cnc_sheet_reports.append(csr)
         if len(solid.Shells) > 1:
             sealed_voids.append({
                 "solid_idx": s_idx,
@@ -1338,7 +1588,7 @@ def main(argv=None):
         veto_reasons.append(f"{len(veto_ob)} severe oblique tangential bore crater(s)")
     if oh_report:
         if 'sla_supports_mode' in locals() and sla_supports_mode:
-            flat_clusters = [c["area_mm2"] for c in oh_report.get("clusters", []) if c.get("has_flat_ceiling")]
+            flat_clusters = [c["area_mm2"] for c in oh_report.get("clusters", []) if c.get("is_flat_ceiling")]
             max_flat_cl = max(flat_clusters) if flat_clusters else 0.0
             if max_flat_cl > args.strict_overhang_area:
                 veto_reasons.append(
@@ -1346,6 +1596,10 @@ def main(argv=None):
                 )
         elif oh_report["flat_ceiling_area_mm2"] > args.strict_overhang_area:
             veto_reasons.append(f"Flat internal/external ceiling overhang = {oh_report['flat_ceiling_area_mm2']} mm² (> {args.strict_overhang_area} mm²)")
+    for csr in cnc_sheet_reports:
+        for d in csr.get("defects", []):
+            if d.get("severity") == "VETO":
+                veto_reasons.append(f"CNC 2D/Sheet-Metal VETO [{d['kind']}]: {d['reason']}")
     veto_abrupt = [x for x in abrupt_overhangs if x["severity"] == "VETO"]
     if veto_abrupt:
         veto_reasons.append(
@@ -1359,7 +1613,7 @@ def main(argv=None):
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.8.1",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.8.2",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
         "build_axis": args.build_axis,
@@ -1373,6 +1627,7 @@ def main(argv=None):
         "verdict": verdict,
         "veto_reasons": veto_reasons,
         "sealed_internal_voids": sealed_voids,
+        "cnc_sheetmetal_2d": cnc_sheet_reports,
         "thin_walls": all_thin,
         "micro_air_slits": all_slits,
         "knife_slivers": all_knives,
@@ -1382,7 +1637,7 @@ def main(argv=None):
         "abrupt_planar_overhangs": abrupt_overhangs,
     }
 
-    print(f"=== DFM GEOMETRY AUDITOR v1.8.1 — {os.path.basename(args.step_file)} ===")
+    print(f"=== DFM GEOMETRY AUDITOR v1.8.2 — {os.path.basename(args.step_file)} ===")
     print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
     if veto_reasons:
