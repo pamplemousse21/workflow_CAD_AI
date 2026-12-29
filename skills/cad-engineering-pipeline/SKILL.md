@@ -1,9 +1,9 @@
 ---
 name: cad-engineering-pipeline
-description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 16 agents spécialisés du plugin cad-engineering-studio (100 % SolidCraft MCP Natif — zéro modélisation FreeCAD + registre amont print_manufacturing_plan.json + cad-architecture-change-gate anti-patch amont + run_cad_gates.py v2.0.0 à 4 portes + cots_passport_auditor.py + dfm_geometry_auditor.py v1.7.0 + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
+description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 17 agents spécialisés du plugin cad-engineering-studio (100 % SolidCraft MCP Natif — zéro modélisation FreeCAD + verrou runtime hooks.json anti-court-circuit + registre amont print_manufacturing_plan.json + cad-architecture-change-gate anti-patch amont + run_cad_gates.py v2.1.0 à 4 portes et mode --fast-track + cots_passport_auditor.py + dfm_geometry_auditor.py v1.8.1 + dfa_fastener_access_auditor.py v1.5.0 + Agent #17 cad-workflow-retrospective + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
 ---
 
-# Pipeline Complet de Conception CAO Assistée par IA (16 Agents)
+# Pipeline Complet de Conception CAO Assistée par IA (17 Agents + Verrou `hooks.json`)
 
 Ce runbook définit le **GOAL standard réutilisable** pour concevoir, simuler, auditer et livrer n'importe quelle pièce ou sous-ensemble mécanique/aéronautique imprimable en résine SLA (ou usinable) avec une qualité industrielle et **zéro patch**.
 
@@ -23,7 +23,7 @@ flowchart TD
     GATEA -->|STOP-REMONTER-ARCHI| P1
     GATEA -->|GO| P2A["Étape 2A: Co-Conception Amont<br/>Méca ↔ Plomberie/Câblage (Fluides/Keep-Outs d'abord)"]
     P2A --> P2["Étape 2B: Construction 3D Propre<br/>mechanical + classA-surface + harness-plumbing"]
-    P2 --> GATEB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>(Diff + DFM v1.7 --plan EXIT 0 + Coupes)"}
+    P2 --> GATEB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>(Diff + DFM v1.8.1 --plan EXIT 0 + Coupes)"}
     GATEB -->|VETO ANTI-PATCH| GATEA
     GATEB -->|PASS| R2{"Jalon R2<br/>cad-redteam-auditor (COTS + DFM + 6-DDL + Vues Axiales)"}
     R2 -->|VETO| GATEA
@@ -39,9 +39,10 @@ flowchart TD
 ## Protocole Universel « Zéro Raccourci » (Création ET Modification / Correctif Incrémental)
 Pour éviter de perdre du temps en allers-retours lorsqu'on corrige une pièce existante, **AUCUNE création ni correction** ne peut sauter les **4 verrous bloquants** ci-dessous :
 1. **Verrou 1 (Amont)** : `Porte A` (`cad-architecture-change-gate` → `GO-RACINE` / `GO-REFONTE` / `STOP-REMONTER-ARCHI`) + cohérence `print_manufacturing_plan.json` + inventaire des pièces voisines impactées.
-2. **Verrou 2 (Exécutable Unifié `EXIT 0` — impossible d'oublier un auditeur !)** : exécuter **en une seule commande** le runner unifié :
-   `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py --project <projet> --require-dfa`
-   qui enchaîne automatiquement **`DFM v1.7.0 --plan`** (`0` marche en surplomb, `0` cloison fine, `0` fente) + **`dfa_fastener_access_auditor.py`** (`0` écrou oublié, `0` mur à `1 mm` bloquant l'insertion, couloir doigt/outil `≥ 25 mm`, **anti-arrachement `d_insert ⟂ d_pull`**) + **`cots_passport_auditor.py`**.
+2. **Verrou 2 (Exécutable Unifié `EXIT 0` + Verrou Runtime `hooks.json` — impossible à contourner !)** : `hooks/cad_workflow_guard.py` bloque physiquement toute ouverture SolidCraft GUI, tout packaging PDF/ZIP et toute fin de tour (`Stop`) tant que chaque `.step` modifié n'a pas passé :
+   - **Livraison complète** : `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py --project <projet> --require-dfa --require-reviews` (`EXIT 0`), ou
+   - **Retouche rapide locale (~60 s)** : `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py --project <projet> --parts <ids> --fast-track` (`EXIT 0`),
+   enchaînant automatiquement **`DFM v1.8.1 --plan`** (SLA vs FDM intelligent) + **`dfa_fastener_access_auditor.py v1.5.0`** (`0` écrou oublié, couloir outil air-libre, coaxialité, 6-DDL) + **`cots_passport_auditor.py`** + **`cad_review_ledger.json`** signé **`SHA-256`** (incluant `cad-expert-zebra-surface` profil pur/Zébrure et **Agent #17 `cad-workflow-retrospective`** réellement invoqués après la dernière modification).
 3. **Verrou 3 (VETO Contradictoire par Impact)** : toute modif touchant une vis/écrou/tenon/trappe/connecteur repasse **obligatoirement** par `cad-expert-dfa-assembly-bom` (et met à jour `<projet>/dfa_joints_manifest.json`) ; toute modif de peau/conduit par Zébrure/DFM ; toute modif câble/durite par `cad-builder-harness-plumbing`.
 4. **Verrou 4 (Coupes Inter-Modules `read_file`)** : collisions `0,000000 mm³` avec les voisins + inspection `read_file` de la coupe réelle assemblée (vis + écrou + tenon + parois voisines) avant livraison.
 

@@ -26,5 +26,5 @@ Tu juges de façon **indépendante et impitoyable** la qualité surfacique, la c
 
 ## Format de Verdict & Signature Gate 4
 - **`VERDICT EXPERT ZÉBRURE & SURFACIQUE : PASS`** ou **`VETO`** par pièce (tableau avec `step_sha256`).
-- Liste exacte des rendus inspectés via `read_file` (requise par `run_cad_gates.py v2.0.0 --require-reviews`).
+- Liste exacte des rendus inspectés via `read_file` (requise par `run_cad_gates.py v2.1.0 --require-reviews` / `--fast-track` et vérifiée au runtime par `hooks.json`).
 - En cas de **VETO** : coordonnées exactes `(X, Y, Z)` + cause racine + prescription directe au bâtisseur.

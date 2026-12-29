@@ -94,7 +94,7 @@ def load_plan_parts(project_dir, part_filter=None):
 
 
 def run_dfm_gate(project_dir, plan_path, parts, err):
-    print("\n=== [GATE 1/4] DFM v1.7.0 --plan (Géométrie & Imprimabilité) ===")
+    print("\n=== [GATE 1/4] DFM v1.8.1 --plan (Géométrie & Imprimabilité SLA/FDM) ===")
     if err:
         print(f"  [VETO] {err}")
         return False, {"status": "VETO", "reason": err}

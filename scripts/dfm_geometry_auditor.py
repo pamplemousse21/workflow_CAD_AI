@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v1.7.0)
+CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v1.8.1)
 =================================================================
 100% generic, part-agnostic B-Rep + mesh geometric auditor runnable directly via
 FreeCAD Python (`AppRun python dfm_geometry_auditor.py <part.step> ...`).
@@ -955,7 +955,7 @@ def audit_abrupt_planar_overhangs(
     plate_tol=0.8,
 ):
     """
-    Exact B-Rep planar overhang scanner along `build_axis` (v1.7.0).
+    Exact B-Rep planar overhang scanner along `build_axis` (v1.8.1 SLA/FDM).
     Catches ANY abrupt flat/steep planar ledge, internal boss start, or shelf
     starting suddenly in mid-air away from the build plate (proj > z_min + plate_tol):
       - Rule 6A (Sudden Flat Ledge):  overhang >= flat_deg  (65°) AND area >= flat_min_area  (6.0 mm²)
@@ -1066,7 +1066,7 @@ def render_diagnostic_png(solid, report, png_path):
     verdict = report["verdict"]
     vcol = "#2ecc71" if verdict == "PASS" else "#ff4d4f"
     fig.suptitle(
-        f"DFM GEOMETRY AUDITOR v1.7.0 — {os.path.basename(report['file'])} | "
+        f"DFM GEOMETRY AUDITOR v1.8.1 — {os.path.basename(report['file'])} | "
         f"Process={report['process'].upper()} (t_min={report['t_min_mm']} mm) | VERDICT: {verdict}",
         color=vcol, fontsize=13, fontweight="bold", y=0.98
     )
@@ -1186,7 +1186,7 @@ def render_diagnostic_png(solid, report, png_path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v1.7.0 (Thin Walls, Slits, Knives, Half-Moon Bores, Overhangs & Abrupt Ledges)")
+    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v1.8.1 (Thin Walls, Slits, Knives, Half-Moon Bores, Overhangs & Abrupt Ledges SLA/FDM)")
     parser.add_argument("step_file", help="Path to .step / .stp / .brep file")
     parser.add_argument("--plan", type=str, default=None, help="Path to print_manufacturing_plan.json (Single Source of Truth for process, build_axis & supports_policy)")
     parser.add_argument("--process", choices=["fdm", "sla", "cnc"], default=None, help="Manufacturing process (sets default t_min; auto-resolved if --plan is given)")

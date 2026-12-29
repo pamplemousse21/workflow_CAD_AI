@@ -21,11 +21,11 @@ Tu es le contradicteur indépendant qui contrôle la cohérence globale aux 4 ja
   - **VETO SIMPLICITÉ / ANTI-PATCH** si timeline obèse (`> 70–80` features sans justification) ou découpes « gruyère » issues de *metric-hacking* ;
   - **VETO RACCORD** si deux peaux jointives (`Aile/Élevon/Trappe`) ne sont pas alignées à `0,000 mm` (exiger `1` Corps Maître splitté) ;
   - **VETO RÉGRESSION** si un acquis validé de `Vn` a disparu en `Vn+1` ;
-  - `run_cad_gates.py v2.0.0 --require-dfa` (DFM v1.8.0 + DFA v1.5.0 coaxialité/air-libre + COTS `0` orphelin) = **`EXIT 0`**.
+  - `run_cad_gates.py v2.1.0 --require-dfa` (DFM v1.8.1 + DFA v1.5.0 coaxialité/air-libre + COTS `0` orphelin) = **`EXIT 0`**.
 - **Jalon R3 (Audit Croisé Experts VETO)**
   - Toutes les simulations (CFD, FEM, Zébrure, DFA) ont tourné sur le **hash `SHA-256` exact** de la dernière géométrie (zéro proxy, zéro `unchecked` non vide, zéro régression inter-domaines).
 - **Jalon R4 (Sign-Off Final)**
-  - **`run_cad_gates.py v2.0.0 --require-dfa --require-reviews` = `EXIT 0`** (4/4 portes signées `SHA-256`) + feu vert de **`cad-workflow-retrospective` (Agent #17)** ;
+  - **`run_cad_gates.py v2.1.0 --require-dfa --require-reviews` = `EXIT 0`** (4/4 portes signées `SHA-256` + reçu `.cad_gates_certified.json`) + feu vert de **`cad-workflow-retrospective` (Agent #17)** ;
   - Zéro insert à chaud en SLA, zéro évent sur réservoir, zéro touche aux `.bak*`, **RAM libre `≥ 15 %`**, `0` processus zombie.
 
 ## Format de Verdict

@@ -1,6 +1,6 @@
-# CAD Engineering Studio — Plugin Antigravity (SolidCraft MCP + 16 Agents)
+# CAD Engineering Studio — Plugin Antigravity (`v3.1` · SolidCraft MCP + 17 Agents + Runtime Hooks)
 
-> **Équipe industrielle autonome de 16 agents CAO / Gardien Anti-Patch Amont / Aéro / Mécanique / COTS Anti-Hallucination / DFA Assemblage Humain & Optimiseur BOM / Câblage-Plomberie / Tôlerie-CNC / Visserie EN STOCK / FEM / CFD / Impression 3D**, conçue pour **[Antigravity](https://antigravity.google/)** (optimisée pour **Gemini 4 Neon**) et pilotant **SolidCraft** via **MCP** (mode pont temps réel ou headless), avec filet de sécurité **FreeCAD OCCT**, **auditeurs exécutables COTS & DFM `v1.7.0`**, **Gmsh + CalculiX (FEM)**, **OpenFOAM (CFD)** et **Lychee Slicer (SLA)**.
+> **Équipe industrielle autonome de 17 agents CAO / Gardien Anti-Patch Amont / Aéro / Mécanique / COTS Anti-Hallucination / DFA Assemblage Humain & Optimiseur BOM / Câblage-Plomberie / Tôlerie-CNC / Visserie EN STOCK / FEM / CFD / Impression 3D / Rétrospective Qualité #17**, conçue pour **[Antigravity](https://antigravity.google/)** (optimisée pour **Gemini 4 Neon**) et pilotant **SolidCraft** en **100 % Natif via MCP** (zéro modélisation FreeCAD), avec **verrouillage runtime non-contournable (`hooks.json` + `hooks/cad_workflow_guard.py`)**, **runner unifié `run_cad_gates.py v2.1.0`** (mode complet + `--fast-track` retouche locale), **auditeurs lecture seule COTS, DFM `v1.8.1` & DFA `v1.5.0`**, **Gmsh + CalculiX (FEM)**, **OpenFOAM (CFD)** et **Lychee Slicer (SLA)**.
 
 ---
 
@@ -18,7 +18,7 @@ Concevoir une pièce mécanique ou aéronautique exploitable avec une IA échoue
 
 ---
 
-## Architecture du pipeline (16 Agents)
+## Architecture du pipeline (17 Agents + Verrou Runtime `hooks.json`)
 
 ```mermaid
 flowchart TD
@@ -32,17 +32,19 @@ flowchart TD
     GA -->|STOP-REMONTER-ARCHI| P1
     GA -->|GO| P2A["Étape 2A : Co-Conception Amont<br/>Méca ↔ Plomberie/Câblage (Fluides & Keep-Outs d'abord)"]
     P2A --> P2["Étape 2B : Construction 3D SolidCraft MCP<br/>mechanical + classA-surface + harness-plumbing"]
-    P2 --> GB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>Diff + DFM v1.7.0 --plan + DFA Access/6-DDL EXIT 0"}
+    P2 --> GB{"Porte B Anti-Patch<br/>cad-architecture-change-gate<br/>Diff + DFM v1.8.1 --plan + DFA v1.5.0 EXIT 0"}
     GB -->|VETO ANTI-PATCH| GA
     GB -->|PASS| R2{"Jalon R2<br/>cad-redteam-auditor (COTS + DFM + 6-DDL + Cinématique)"}
     R2 -->|VETO| GA
     R2 -->|GO| P3["Phase 3 : 8 Experts VETO Contradictoires<br/>Zébrure | CFD | FEM | DFM/Imprimabilité | Tôlerie | Routage | Visserie | DFA Assemblage & BOM"]
-    P3 --> R3{"Jalon R3<br/>0 VETO & anti-régression ?"}
+    P3 --> R3{"Jalon R3<br/>run_cad_gates.py v2.1.0 EXIT 0 (4/4 SHA-256)"}
     R3 -->|VETO| GA
-    R3 -->|GO 8/8 PASS| P5["Phase 5 : Fabrication / Slicing<br/>cad-expert-sla-slicing"]
+    R3 -->|GO| P4["Phase 4 : Agent #17 cad-workflow-retrospective<br/>Regard neuf pré-livraison + Déblocage hooks.json"]
+    P4 -->|ALERTE QUALITÉ| GA
+    P4 -->|PROPRE & PRÊT| P5["Phase 5 : Fabrication / Slicing (sur demande)<br/>cad-expert-sla-slicing"]
     P5 --> VAL["Validation visuelle par l'Utilisateur"]
     VAL --> R4{"Jalon Final R4<br/>cad-redteam-auditor"}
-    R4 -->|GO| LIV["Livraison : PDF complet + ZIP STEP + fichiers machine"]
+    R4 -->|GO| LIV["Livraison certifiée (débloquée par hooks.json)"]
 ```
 
 ---
@@ -51,37 +53,41 @@ flowchart TD
 
 | Composant | Fichier / Dossier | Rôle |
 | :--- | :--- | :--- |
-| **Manifeste plugin** | `plugin.json` | Déclaration Antigravity, nom, version, logo et prompts suggérés |
+| **Manifeste plugin** | `plugin.json` | Déclaration Antigravity (`v3.1.0`), nom, version, logo et prompts suggérés |
+| **Verrou Runtime (Hooks)** | `hooks.json` + `hooks/cad_workflow_guard.py` | Verrou non-contournable (`PreToolUse`/`PostToolUse`/`Stop`/`PreInvocation`) : suit tout `.step` modifié (`SHA-256`), bloque SolidCraft GUI, PDF/ZIP et `Stop` tant que `run_cad_gates.py v2.1.0` + `cad-expert-zebra-surface` + Agent #17 n'ont pas validé (anti-falsification & anti-auto-approbation, testé `12/12` via `hooks/test_cad_workflow_guard.py`) |
 | **Serveur MCP** | `mcp_config.json` | Connexion `cad-studio-solidcraft` (`solidcraft-cli mcp`) |
-| **Règles actives** | `rules/AGENTS.md` | Lois d'ingénierie globales injectées dès que le plugin est actif |
+| **Règles actives** | `rules/AGENTS.md` | Constitution allégée (`< 4 Ko`) injectée dès que le plugin est actif |
 | **Skill #1** | `skills/cad-engineering-pipeline/SKILL.md` | Runbook / GOAL complet de conception de A à Z |
 | **Skill #2** | `skills/solidcraft-fem-cfd-loop/SKILL.md` | Boucle fermée SolidCraft ↔ Gmsh/CalculiX & OpenFOAM via STEP AP242 / 3MF-tagged |
 | **Skill #3** | `skills/cad-seal-gasket-design/SKILL.md` | Étanchéité, joints continus en rigole et fermetures directes compactes |
 | **Skill #4** | `skills/cad-cots-reconstruction/SKILL.md` | Reconstruction CAO 3D haute fidélité de composants du commerce (enquête Internet + photo réelle + Side-by-Side + passeport) |
 | **Skill #5** | `skills/cad-mechanical-patterns/SKILL.md` | Playbook générique Atelier-First & Loi Fondamentale #0 de Refonte Globale de la Forme (Zéro Patch) |
-| **Auditeur #1** | `scripts/dfm_geometry_auditor.py` | Détecteur B-Rep + Ray-Cast `v1.6.0` : parois/ailettes `< t_min`, micro-fentes d'air `< 0,80 mm`, coins-rasoirs `< 22°`, cavités scellées, demi-lunes et surplombs (`EXIT 0 / 2`) |
-| **Auditeur #2** | `scripts/cots_passport_auditor.py` | Porte exécutable Anti-Hallucination COTS : 0 STEP orphelin, URLs Internet, vraies photos, Side-by-Side distinct, BBox OCCT (`EXIT 0 / 2`) |
+| **Runner unifié** | `scripts/run_cad_gates.py` | Porte unifiée `v2.1.0` (4 portes liées au `SHA-256` + mode `--fast-track` retouche locale + reçu `.cad_gates_certified.json`) |
+| **Auditeur #1** | `scripts/dfm_geometry_auditor.py` | Détecteur B-Rep + Ray-Cast `v1.8.1` (SLA vs FDM intelligent) : parois `< t_min`, micro-fentes, coins-rasoirs, demi-lunes, surplombs (`EXIT 0 / 2`) |
+| **Auditeur #2** | `scripts/dfa_fastener_access_auditor.py` | Auditeur DFA `v1.5.0` : écrous modélisés, insertion balayée, couloir outil à l'air libre, coaxialité, rétention 6-DDL (`EXIT 0 / 2`) |
+| **Auditeur #3** | `scripts/cots_passport_auditor.py` | Porte exécutable Anti-Hallucination COTS : 0 STEP orphelin, URLs Internet, vraies photos, Side-by-Side distinct, BBox OCCT (`EXIT 0 / 2`) |
 
-### Les 16 Agents spécialisés (`agents/`)
+### Les 17 Agents spécialisés (`agents/`)
 
 | # | Agent | Pouvoir | Mission principale |
 | :-: | :--- | :--- | :--- |
-| 0 | `cad-master-orchestrator` | Chef d'orchestre | Pilote les phases 0 à 6, impose Porte A/B anti-patch, arbitre les experts VETO, veille à la RAM (`≥ 15 %` libre) |
-| 1 | `cad-architecture-change-gate` | **VETO Amont Anti-Patch** | Portes A/B pré- et post-modif multi-métiers : impose `GO-RACINE / GO-REFONTE / STOP-REMONTER-ARCHI` avant tout design et contrôle le diff |
-| 2 | `cad-redteam-auditor` | **VETO global** | Contrôle R1–R4, exécute `cots_passport_auditor.py` & `dfm_geometry_auditor.py v1.6.0` (zéro excuse P1), anti-régression, vues axiales, 6-DDL, cinématique, zéro `Fix` |
-| 3 | `cad-architect-sketch` | Architecte | PRD chiffré, table de paramètres maîtres, Master Sketches (`0 DOF`, `0 Fix`), Loi Shape-First |
+| 0 | `cad-master-orchestrator` | Chef d'orchestre | Pilote les phases 0 à 6, impose Porte A/B anti-patch, lots courts, checkpoints & RAM (`≥ 15 %` libre) |
+| 1 | `cad-architecture-change-gate` | **VETO Amont Anti-Patch** | Portes A/B pré- et post-modif multi-métiers : impose `GO-RACINE / GO-REFONTE / STOP-REMONTER-ARCHI` avant tout design et signe `change_gate` |
+| 2 | `cad-redteam-auditor` | **VETO global** | Contrôle R1–R4, vérifie `run_cad_gates.py v2.1.0` (`EXIT 0`), zéro FreeCAD CAO, anti-régression, anti-*metric-hacking* |
+| 3 | `cad-architect-sketch` | Architecte | PRD chiffré, `part_checks.json` (Test-Driven CAD), `print_manufacturing_plan.json`, Master Sketches multi-vues/coupes (`0 DOF`, `0 Fix`) |
 | 4 | `cad-builder-cots` | **Spécialiste COTS** | Enquête Internet obligatoire, téléchargement & `read_file` de vraies photos, 3D HQ fidèle, Side-by-Side, passeport `cots_manifest.json` |
-| 5 | `cad-builder-mechanical` | Bâtisseur 3D | Châssis, baies FDM `0` support (Loi Anti-Origami), brides, mécanismes réels (`R-S-S-R`), assemblages SolidCraft (zéro COTS de mémoire) |
-| 6 | `cad-builder-classA-surface` | Bâtisseur Surfacique | Peaux G1/G2, Loi #8 zéro-bosse/zéro-Runge, conduits étanches, entrées d'air *Surface-First*, Karman, *Skin-Normal Fasteners* |
-| 7 | `cad-builder-harness-plumbing` | **Bâtisseur & VETO #6** | **Porte 0 Manuels + TDA validé** + Co-Conception 2A amont + faisceaux, durites creuses coaxiales évasées, raccords creux certifiés COTS (OEM retirés), `R_min`, enfilage connecteurs |
-| 8 | `cad-expert-zebra-surface` | **VETO #1** | Analyse Zébrure (`inspect.zebra`), continuité G1/G2, monotonie courbure, coupes internes anti-voile |
-| 9 | `cad-expert-aero-cfd` | **VETO #2** | CFD 3D OpenFOAM sur solide réel (`Cd`, pertes de charge, débit, chasse active aux défauts locaux) |
+| 5 | `cad-builder-mechanical` | Bâtisseur 3D | Châssis, baies FDM `0` support (Loi Anti-Origami), profils à paliers sans Runge, assemblages SolidCraft Natif (zéro COTS de mémoire) |
+| 6 | `cad-builder-classA-surface` | Bâtisseur Surfacique | **1 Corps Maître → `solid.split`** (raccord `0,000 mm`), peaux G1/G2, conduits étanches, entrées d'air *Surface-First*, Karman |
+| 7 | `cad-builder-harness-plumbing` | **Bâtisseur & VETO #6** | **Porte 0 Manuels + TDA validé** + faisceaux/durites 3D (anti-câble moignon + volume soudures réel + coupe axiale), `R_min`, enfilage connecteurs |
+| 8 | `cad-expert-zebra-surface` | **VETO #1** | 6 vues isolées brillant + Zébrure 24b + **profil orthogonal fond clair obligatoire** (même sur retouche), raccords peaux, signe `visual_surface` |
+| 9 | `cad-expert-aero-cfd` | **VETO #2** | CFD 3D OpenFOAM parallèle sur solide réel (`Cd`, pertes de charge, screening → HD) |
 | 10 | `cad-expert-fem-thermal` | **VETO #3** | FEM 3D CalculiX + Gmsh (`SF ≥ 1,30` / marge ≥ 30 %) & tenue thermique vs `HDT` |
-| 11 | `cad-expert-materials-dfm` | **VETO #4** | Résines/matériaux, bilan masse, `dfm_geometry_auditor.py v1.6.0`, imprimabilité globale (trappes `≥ 45°`, anti-aplats), 6-DDL, `0,000 mm³` |
-| 12 | `cad-expert-sheetmetal-cnc` | **VETO #5** | Découpe CNC/Laser 2D, pliage atelier simple (`≤ 1` pli/bout), flambement `b/t`, isostatisme, DXF |
+| 11 | `cad-expert-materials-dfm` | **VETO #4** | Matériaux, bilan masse, `dfm_geometry_auditor.py v1.8.1` (SLA vs FDM), 6-DDL, `0` insert chauffé SLA, `0,000 mm³` |
+| 12 | `cad-expert-sheetmetal-cnc` | **VETO #5** | Découpe CNC/Laser 2D, pliage atelier simple (`≤ 1` pli/bout), flambement `b/t`, isostatisme, visserie HT `DIN 980`, DXF |
 | 13 | `cad-expert-fasteners-hardware` | **VETO #7** | Sourcing EN STOCK visserie ISO/DIN + joncs/profilés, BOM incrémentale vivante & 3D ISO/DIN haute fidélité |
-| 14 | `cad-expert-dfa-assembly-bom` | **VETO #8** | Assemblage humain pas-à-pas DFA, accès outils/doigts, écrous captifs anti-éjection, maintenabilité & passe optimisation globale/BOM |
-| 15 | `cad-expert-sla-slicing` | **VETO Slicing** | Slicing SLA Zero-Overhang (`0` îlot à `0,10 mm`, supports `≥ 45°`, `0` évent réservoir) & livrables |
+| 14 | `cad-expert-dfa-assembly-bom` | **VETO #8** | Assemblage humain pas-à-pas DFA (`dfa_fastener_access_auditor.py v1.5.0`), accès outils air-libre, écrous captifs/Nylstop, signe `independent_dfa` |
+| 15 | `cad-expert-sla-slicing` | **VETO Slicing** | Slicing SLA Zero-Overhang (`0` îlot à `0,10 mm`, supports `≥ 45°`, `0` évent réservoir) & livrables (sur demande uniquement) |
+| 16 | `cad-workflow-retrospective` | **Agent #17 Pré-Livraison** | Regard neuf impitoyable sur les rendus finaux, simplicité/nb features & déroulement workflow ; signe `retrospective` pour débloquer `hooks.json` |
 
 ---
 
@@ -93,7 +99,7 @@ flowchart TD
 - **Git**
 
 ### Optionnels (selon les audits activés)
-- **FreeCAD (OCCT)** : filet de sécurité NURBS / réparation STEP
+- **FreeCAD (OCCT, lecture seule uniquement)** : moteur géométrique utilisé exclusivement par les scripts d'audit lecture seule (`dfm_geometry_auditor.py`, `dfa_fastener_access_auditor.py`) — **zéro modélisation CAO FreeCAD**
 - **Gmsh** + **CalculiX (`ccx`)** : calculs FEM 3D & thermique réels
 - **OpenFOAM (`simpleFoam` / `rhoSimpleFoam`)** : CFD 3D réelle
 - **Lychee Slicer** : export natif `.ctb` / `.lys` pour impression résine SLA
