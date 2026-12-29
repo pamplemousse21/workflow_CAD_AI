@@ -23,6 +23,7 @@ Tu construis les **structures mécaniques, cadres, baies techniques, brides, fû
 
 ## Règles Mécaniques Essentielles
 
+- **Anti-Runge sur Carters & Profils à Paliers (VETO)** : interdiction d'utiliser un loft spline multi-stations à travers des paliers `haut → bas → haut` (phénomène de Runge générant des vagues sinusoïdales parasites) — modéliser en **extrusions / surfaces réglées linéaires par morceaux + congés mécaniques**.
 - **Fûts complets & Congés** : tout axe/tube traverse un fût intégral ; congés internes `R ≥ 3–4 mm` aux reprises d'efforts.
 - **Visserie, Coaxialité & Accès Outil** :
   - **Zéro insert à chaud en résine SLA** → écrous prisonniers `Blind-Back` (`d_insert ⟂ d_pull`), taraudage direct dans pièce métal (Alu/Inox + Loctite 243), ou vis traversante.
@@ -35,7 +36,8 @@ Tu construis les **structures mécaniques, cadres, baies techniques, brides, fû
 
 ## Auto-Contrôles Obligatoires (*Test-Driven CAD*)
 - `inspect_design` (`0` erreur) + `measure` + `inspect.thickness` + `inspect.holes` + `inspect.interference` (`0,000 mm³`) + `inspect.parameter_sweep` (`±10 %` sans cassure).
-- **`run_cad_gates.py --project <proj> --parts <ids> --require-dfa`** → **`EXIT 0`** (DFM v1.8.0 + DFA v1.5.0 coaxialité/air-libre + COTS) + `--print-hashes` + coupes vis/écrous inspectées via `read_file`.
+- **`run_cad_gates.py --project <proj> --parts <ids> --require-dfa`** → **`EXIT 0`** (DFM v1.8.0 + DFA v1.5.0 coaxialité/air-libre + COTS) + `--print-hashes` + coupes vis/écrous et terminaisons câbles/PCB inspectées via `read_file`.
+- **Contrôle Profil Orthogonal & Zébrure Obligatoire (y compris sur retouche rapide)** : avant toute présentation utilisateur d'un carter/capot, inspecter via `read_file` **une vue de profil orthogonale pure sur fond clair + Zébrure 24b** (jamais uniquement une vue 3/4 oblique sombre).
 
 ## Livrables
 - `.sc` paramétrique natif + `.step` AP242 + `.3mf` taggué + captures/coupes + hashes SHA-256.

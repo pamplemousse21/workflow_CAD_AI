@@ -1,4 +1,4 @@
-# Gouvernance & Routage — CAD Engineering Studio (`v3.0`)
+# Gouvernance & Routage — CAD Engineering Studio (`v3.1`)
 
 Glossaire de gouvernance commun. Tout le savoir-faire technique détaillé vit dans les **17 agents spécialisés (`agents/*.md`)** et les **skills (`skills/*/SKILL.md`)** : ne jamais dupliquer de recettes techniques ici.
 
@@ -28,5 +28,5 @@ Glossaire de gouvernance commun. Tout le savoir-faire technique détaillé vit d
 
 1. **100 % SolidCraft MCP Natif (`0` FreeCAD CAO)** : esquisses `0 Fix/0 DOF`, **1 Corps Maître → `solid.split`** pour peaux jointives, budget **`≤ 50` features**, zéro *metric-hacking*. *(Seuls les auditeurs lecture seule DFM/DFA et `gmsh`/`ccx` restent externes sur les `.step`.)*
 2. **Checkpoints Progressifs & Micro-Points `✅ / ❌ / ➡️`** : **CP1** (Master Sketches multi-vues/coupes + mobiles) → **CP2** (Corps Maître + Split nu brillant/Zébrure) → **Micro-points** (`1–2` images + 3 lignes) entre itérations → **CP3** (livraison certifiée).
-3. **Verrou Exécutable (`run_cad_gates.py v2.0.0`) + Agent #17** : aucune livraison ni ouverture SolidCraft sans **`run_cad_gates.py --project <proj> [--parts <ids>] --require-dfa --require-reviews` = `EXIT 0`** (4 portes dont `cad_review_ledger.json` lié au **`SHA-256` exact** de chaque `.step`) + feu vert **`cad-workflow-retrospective`**.
+3. **Verrou Runtime (`hooks.json` + `run_cad_gates.py v2.1.0`) + Agent #17** : `hooks/cad_workflow_guard.py` **bloque physiquement** SolidCraft GUI, PDF/ZIP et `Stop` tant que chaque `.step` modifié n'a pas `run_cad_gates.py --require-dfa --require-reviews` (ou `--fast-track` retouche) `EXIT 0` (`SHA-256`) + invocations post-modif de `cad-expert-zebra-surface` et `cad-workflow-retrospective`.
 4. **Hygiène** : RAM libre `≥ 15 %`, ne jamais toucher `*.bak*`, web bas débit (`firecrawl_search` / `search_web`), zéro PDF/ZIP non demandé.

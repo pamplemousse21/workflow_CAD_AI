@@ -4,6 +4,36 @@ Ce journal consolide les **retours d'expérience (REX) terrain réels** transfor
 
 ---
 
+## v3.1.0 (2026-12-29) — Verrou Runtime Non-Contournable Anti-Court-Circuit (`hooks.json` + `--fast-track`)
+
+### REX #10 — Remplacer la discipline en prose par un verrou exécutable runtime (`hooks.json`) impossible à court-circuiter
+- **Cause racine identifiée :** les règles écrites en Markdown (`AGENTS.md`, `cad-master-orchestrator.md`) et un runner `run_cad_gates.py` exécuté sur base volontaire sont systématiquement négociés et court-circuités par les LLM lors des retouches rapides (biais « faire vite », biais d'auto-évaluation constructeur = auditeur, friction du pipeline complet).
+- **Correction architecturale gravée dans le plugin (`hooks.json`, `hooks/cad_workflow_guard.py`, `scripts/run_cad_gates.py v2.1.0`) :**
+  1. **`PostToolUse` (Suivi automatique des `.step` modifiés & des sous-agents invoqués)** : chaque `.step`/`.stp` créé ou modifié dans le workspace est immédiatement marqué `DIRTY` avec son `SHA-256` et son horodatage dans l'état externe du plugin (`$PLUGIN_DATA/guard_state/`). Toute invocation réelle de sous-agent indépendant (`cad-expert-zebra-surface`, `cad-workflow-retrospective`, etc.) est horodatée par le runtime (impossible à falsifier en éditant `cad_review_ledger.json`).
+  2. **`PreToolUse` (Blocage dur livraison & anti-falsification)** : renvoie `{"decision": "deny"}` pour bloquer physiquement (a) toute ouverture de SolidCraft GUI ou tout packaging PDF/ZIP tant qu'un `.step` modifié reste non certifié, et (b) toute tentative d'écriture/suppression manuelle sur `.cad_gates_certified.json` ou `guard_state/`. Zéro faux positif en lecture seule ou ouverture d'un fichier existant sans `.step` modifié.
+  3. **`Stop` (Blocage dur de fin de tour)** : renvoie `{"decision": "continue"}` si l'agent principal tente de répondre à l'utilisateur avec un `.step` modifié non certifié (sans bloquer les sous-agents, ni l'attente d'un sous-agent en arrière-plan, ni boucler sur `continuationActive: true`).
+  4. **Invalide automatiquement à la moindre retouche post-audit** : si un `.step` change d'un seul octet après audit, son `SHA-256` et son horodatage changent et invalident automatiquement les approbations précédentes.
+  5. **Mode `--fast-track` dans `run_cad_gates.py v2.1.0`** : porte retouche rapide (~60 s sur les pièces modifiées uniquement : DFM strict + `visual_surface` + Agent #17 `retrospective` + écriture de `.cad_gates_certified.json` lié au `SHA-256`) pour supprimer la tentation psychologique de tout sauter.
+  6. **Suite de tests automatisés (`hooks/test_cad_workflow_guard.py`)** : `12/12 PASS` (y compris anti-falsification, anti-auto-approbation, invalidation post-retouche et zéro faux positif).
+
+---
+
+## v3.0.3 (2026-12-29) — Anti-Câble Moignon PCB / Soudures Réelles & Anti-Runge Profil Orthogonal Obligatoire
+
+### REX #8 — Fin des câbles « moignons » sous PCB et modélisation obligatoire du volume de soudure réel
+- **Symptôme vécu :** des câbles d'alimentation arrêtés à la tranche ou juste sous le substrat d'un PCB simple face produisaient un `inspect.interference = 0,000 mm³` trompeur, alors que le carter écrasait physiquement les coudes remontant sur la face cuivre supérieure et les dômes d'étain au montage.
+- **Correction générique gravée (`agents/cad-builder-harness-plumbing.md`, `agents/cad-builder-mechanical.md`, `agents/cad-workflow-retrospective.md`) :**
+  - **Verrou Anti-Câble Moignon** : sur tout PCB/carte électronique (notamment simple face), un câble 3D doit inclure son **coude réel (`R ≥ R_min`) jusqu'à la face cuivre de soudure** + le **volume enveloppe du congé d'étain/connecteur (`+2,0 mm` min sur soudure fil de puissance)**.
+  - **Preuve obligatoire** : **coupe transversale directe dans l'axe d'une terminaison** inspectée via `read_file` + validation de la **cinématique réelle d'insertion du sous-ensemble pré-câblé**.
+
+### REX #9 — Anti-Runge sur carters à paliers & vue de profil orthogonale pure sur fond clair obligatoire (même sur retouche rapide)
+- **Symptôme vécu :** un loft spline multi-stations traversant des paliers `haut → bas → haut` sur un carter a produit des vagues sinusoïdales (phénomène de Runge), passées inaperçues car l'inspection s'était limitée à une vue 3/4 oblique sombre sans contrôle profil orthogonal ni Zébrure/Agent #17.
+- **Correction générique gravée (`agents/cad-builder-mechanical.md`, `agents/cad-expert-zebra-surface.md`, `agents/cad-workflow-retrospective.md`) :**
+  - **Interdiction des lofts splines multi-stations sur profils à paliers** : utiliser des **extrusions / surfaces réglées linéaires par morceaux + congés mécaniques**.
+  - **Contrôle visuel non contournable** : même sur une retouche rapide de carter/capot, **une vue de profil orthogonale pure sur fond clair + Zébrure 24b** (contrôle indépendant) est obligatoire avant présentation à l'utilisateur.
+
+---
+
 ## v2.5 (2026-12-28) — Anti-Mille-Feuilles Surfacique, Zébrure + Brillant 6 Vues Isolées & Vrais Critères FDM Atelier
 
 ### REX #5 — Fin des lofts « mille-feuilles » et des tumeurs locales autour des vis

@@ -1,31 +1,34 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.0.0
+CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.1.0
 ==================================================================
 100 % domain-agnostic executable quality gate runner for ANY mechanical/hardware CAD
 project (robotics, enclosures, mechanisms, aerospace, CNC, FDM/SLA). Ensures NO gate is
 ever silently skipped during clean-sheet creation OR incremental modifications:
 
-  [GATE 1/4] DFM Geometry & Printability (dfm_geometry_auditor.py v1.7.0 --plan)
+  [GATE 1/4] DFM Geometry & Printability (dfm_geometry_auditor.py v1.8.0 --plan)
              -> Thin walls, micro-slits, acute knives, half-moon bores, abrupt planar
                 overhangs (>=65°/52°), flat70 <= 25 mm², registered build_axis.
   [GATE 2/4] DFA Fastener Insertion, Open-Air Driver Corridor & 6-DOF Retention
-             (dfa_fastener_access_auditor.py v1.4.0 --manifest)
+             (dfa_fastener_access_auditor.py v1.5.0 --manifest)
              -> Modeled nut presence, swept 3D insertion to open air, open-air screwdriver
                 / Allen key corridor (0 wall blocking tool), 6-DOF pull-out retention,
                 AND strict non-empty coverage check for every audited part unless
                 explicitly flagged `"fastener_free": true` in print_manufacturing_plan.json.
   [GATE 3/4] COTS Anti-Hallucination Passport (cots_passport_auditor.py --check-bbox)
              -> Verified URLs, real product photos, distinct side-by-side, exact B-Rep bbox.
-  [GATE 4/4] Independent Review & Anti-Patch Ledger (--require-reviews)
+  [GATE 4/4] Independent Review, Retrospective & Anti-Patch Ledger (--require-reviews / --fast-track)
              -> Verifies `<project>/cad_review_ledger.json` bound to the EXACT SHA-256 hash
                 of every audited `.step` file (impossible to reuse stale receipts!):
-                  1. `change_gate`     (cad-architecture-change-gate Porte A + B: root-cause
-                                        not patch, kinematic axis alignment, rebuilt from base)
-                  2. `visual_surface`  (cad-expert-zebra-surface 6-view glossy + Zebra/macro;
-                                        skipped ONLY if `"internal_hidden": true` in plan)
+                  1. `change_gate`     (cad-architecture-change-gate Porte A + B; required in full mode)
+                  2. `visual_surface`  (cad-expert-zebra-surface 6-view glossy + orthogonal profile
+                                        + Zebra; skipped ONLY if `"internal_hidden": true`)
                   3. `independent_dfa` (cad-expert-dfa-assembly-bom independent VETO #8,
-                                        reviewer != builder; skipped ONLY if `"fastener_free": true`)
+                                        reviewer != builder; required in full mode unless `fastener_free`)
+                  4. `retrospective`   (cad-workflow-retrospective Agent #17 pre-delivery fresh-eyes
+                                        sign-off; ALWAYS required in full AND `--fast-track` modes!)
+             -> On EXIT 0 with `--require-reviews` or `--fast-track`, writes the SHA-256-bound
+                receipt `<project>/.cad_gates_certified.json` consumed by `hooks/cad_workflow_guard.py`.
 
 Exit codes:
   0 = ALL GATES PASS
@@ -33,8 +36,13 @@ Exit codes:
   1 = CLI error
 
 Usage:
+  # Full certification (delivery / major release):
   python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py \\
     --project <project_dir> [--parts part_id1,part_id2] --require-dfa --require-reviews [--skip-cots]
+  # Fast-Track Retouche Gate (~60 s on modified part(s) only: DFM + visual_surface + Agent #17):
+  python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py \\
+    --project <project_dir> [--parts part_id1] --fast-track
+  # Print current STEP SHA-256 hashes:
   python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py \\
     --project <project_dir> [--parts ...] --print-hashes
 """
@@ -45,6 +53,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DFM_SCRIPT = os.path.join(SCRIPT_DIR, "dfm_geometry_auditor.py")
@@ -260,11 +269,12 @@ def run_cots_gate(project_dir):
     return ok, {"status": "PASS" if ok else "VETO", "rc": p.returncode}
 
 
-def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False):
+def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fast_track=False):
     ledger_path = os.path.join(project_dir, "cad_review_ledger.json")
-    print("\n=== [GATE 4/4] Independent Review & Anti-Patch Ledger (SHA-256 Bound) ===")
-    if not require_reviews:
-        print("  [SKIP] Mode rapide sans --require-reviews (OBLIGATOIRE avant toute livraison / ouverture utilisateur !).")
+    mode_label = "FAST-TRACK RETOUCHE" if fast_track else "FULL"
+    print(f"\n=== [GATE 4/4] Independent Review & Anti-Patch Ledger ({mode_label}, SHA-256 Bound) ===")
+    if not require_reviews and not fast_track:
+        print("  [SKIP] Mode sans --require-reviews ni --fast-track (OBLIGATOIRE avant toute livraison / ouverture SolidCraft !).")
         return True, {"status": "SKIPPED"}
     if not os.path.exists(ledger_path):
         print(f"  [VETO] Registre de revues obligatoire manquant : {ledger_path}")
@@ -273,6 +283,7 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False):
     with open(ledger_path, "r", encoding="utf-8") as f:
         ledger = json.load(f)
     entries = ledger.get("parts", {})
+    top_retro = ledger.get("retrospective", {}) if isinstance(ledger.get("retrospective"), dict) else {}
 
     passed, failed = 0, []
     for part in (audited_parts or []):
@@ -290,18 +301,19 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False):
                 if rec.get("step_sha256") != cur_sha:
                     errs.append(f"STALE_RECEIPT (ledger={str(rec.get('step_sha256'))[:12]} != current={cur_sha[:12]})")
 
-                # 1. Change Gate (Porte A + B — 100 % generic for EVERY part)
-                cg = rec.get("change_gate", {})
-                if cg.get("verdict") != "PASS":
-                    errs.append("CHANGE_GATE_NOT_PASS")
-                if not cg.get("root_cause_not_patch", False):
-                    errs.append("CHANGE_GATE_MISSING_ROOT_CAUSE_CHECK")
-                if not cg.get("rebuilt_from_base", False):
-                    errs.append("CHANGE_GATE_NOT_REBUILT_FROM_BASE")
-                if cg.get("kinematic_axis_aligned") is False and not cg.get("skew_justification"):
-                    errs.append("UNJUSTIFIED_KINEMATIC_SKEW")
+                # 1. Change Gate (Porte A + B — mandatory in full mode)
+                if not fast_track:
+                    cg = rec.get("change_gate", {})
+                    if cg.get("verdict") != "PASS":
+                        errs.append("CHANGE_GATE_NOT_PASS")
+                    if not cg.get("root_cause_not_patch", False):
+                        errs.append("CHANGE_GATE_MISSING_ROOT_CAUSE_CHECK")
+                    if not cg.get("rebuilt_from_base", False):
+                        errs.append("CHANGE_GATE_NOT_REBUILT_FROM_BASE")
+                    if cg.get("kinematic_axis_aligned") is False and not cg.get("skew_justification"):
+                        errs.append("UNJUSTIFIED_KINEMATIC_SKEW")
 
-                # 2. Visual / Surface Audit (generic for ALL visible parts; skipped ONLY if internal_hidden=true)
+                # 2. Visual / Surface Audit (mandatory in BOTH full AND fast-track; skipped ONLY if internal_hidden=true)
                 if not part.get("internal_hidden", False):
                     vs = rec.get("visual_surface", {})
                     if vs.get("verdict") != "PASS":
@@ -309,8 +321,8 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False):
                     if not vs.get("renders_inspected", []):
                         errs.append("VISUAL_SURFACE_NO_RENDERS_CITED")
 
-                # 3. Independent DFA Review (generic for ALL fastened parts; reviewer != builder)
-                if not part.get("fastener_free", False):
+                # 3. Independent DFA Review (mandatory in full mode unless fastener_free=true)
+                if not fast_track and not part.get("fastener_free", False):
                     idfa = rec.get("independent_dfa", {})
                     if idfa.get("verdict") != "PASS":
                         errs.append("INDEPENDENT_DFA_NOT_PASS")
@@ -319,24 +331,75 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False):
                     if not reviewer or (builder and reviewer == builder):
                         errs.append("INDEPENDENT_DFA_SELF_APPROVED_OR_MISSING_REVIEWER")
 
+                # 4. Agent #17 Retrospective Sign-Off (mandatory in BOTH full AND fast-track!)
+                retro = rec.get("retrospective") if isinstance(rec.get("retrospective"), dict) else None
+                if not retro and top_retro.get("verdict") in ("PASS", "PROPRE & PRÊT"):
+                    # Allow top-level retrospective receipt if bound to this exact part SHA-256
+                    top_hashes = top_retro.get("parts_sha256", {})
+                    if isinstance(top_hashes, dict) and top_hashes.get(pid) == cur_sha:
+                        retro = top_retro
+                if not retro or retro.get("verdict") not in ("PASS", "PROPRE & PRÊT"):
+                    errs.append("RETROSPECTIVE_AGENT17_NOT_PASS")
+                else:
+                    r_agent = str(retro.get("reviewer_agent", "")).strip()
+                    if r_agent != "cad-workflow-retrospective":
+                        errs.append("RETROSPECTIVE_WRONG_OR_MISSING_AGENT")
+
         if errs:
             failed.append({"part_id": pid, "errors": errs})
             print(f"  [VETO] {pid:42s} | {', '.join(errs)}")
         else:
             passed += 1
-            print(f"  [PASS] {pid:42s} | change_gate + visual + independent_dfa (SHA-256 verified)")
+            tag = "visual + retrospective (Fast-Track SHA-256)" if fast_track else "change_gate + visual + independent_dfa + retrospective (SHA-256)"
+            print(f"  [PASS] {pid:42s} | {tag}")
 
     ok = len(failed) == 0
     print(f"  -> GATE 4 VERDICT: {'PASS' if ok else 'VETO'} ({passed}/{len(audited_parts or [])} PASS, {len(failed)} VETO)")
-    return ok, {"status": "PASS" if ok else "VETO", "passed": passed, "total": len(audited_parts or []), "failed": failed}
+    return ok, {"status": "PASS" if ok else "VETO", "mode": mode_label, "passed": passed, "total": len(audited_parts or []), "failed": failed}
+
+
+def write_certification_receipt(project_dir, audited_parts, mode):
+    cert_path = os.path.join(project_dir, ".cad_gates_certified.json")
+    existing = {}
+    if os.path.exists(cert_path):
+        try:
+            with open(cert_path, "r", encoding="utf-8") as f:
+                existing = json.load(f)
+        except Exception:
+            existing = {}
+    parts_map = existing.get("parts", {}) if isinstance(existing, dict) else {}
+    now = time.time()
+    for part in (audited_parts or []):
+        sp = os.path.abspath(os.path.join(project_dir, part["step_file"]))
+        if os.path.exists(sp):
+            parts_map[sp] = {
+                "part_id": part["part_id"],
+                "sha256": sha256_file(sp),
+                "verdict": "PASS",
+                "mode": mode,
+                "internal_hidden": bool(part.get("internal_hidden", False)),
+                "fastener_free": bool(part.get("fastener_free", False)),
+                "certified_at": now,
+            }
+    payload = {
+        "runner": "run_cad_gates.py",
+        "version": "2.1.0",
+        "project": os.path.abspath(project_dir),
+        "updated_at": now,
+        "parts": parts_map,
+    }
+    with open(cert_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, ensure_ascii=False)
+    print(f"  [CERT] Receipt SHA-256 écrit : {cert_path} ({len(audited_parts or [])} pièce(s))")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.0.0 (DFM + DFA + COTS + Reviews)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.1.0 (DFM + DFA + COTS + Reviews + Fast-Track)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
     parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
     parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
-    parser.add_argument("--require-reviews", action="store_true", help="VETO if cad_review_ledger.json is missing, stale (SHA-256 mismatch), or lacks independent receipts")
+    parser.add_argument("--require-reviews", action="store_true", help="VETO if cad_review_ledger.json is missing, stale (SHA-256 mismatch), or lacks independent receipts + Agent #17")
+    parser.add_argument("--fast-track", action="store_true", help="Fast-Track Retouche Gate (~60 s on modified part(s)): DFM strict + SHA-256 visual_surface + Agent #17 retrospective")
     parser.add_argument("--skip-cots", action="store_true", help="Skip Gate 3 (COTS passport) during rapid non-COTS iterations")
     parser.add_argument("--print-hashes", action="store_true", help="Print current STEP SHA-256 hashes for audited parts and exit 0")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON summary output path")
@@ -358,17 +421,35 @@ def main():
         sys.exit(0)
 
     ok1, r1 = run_dfm_gate(project_dir, plan_path, parts, plan_err)
-    ok2, r2 = run_dfa_gate(project_dir, parts, require_dfa=args.require_dfa, joint_filter=part_filter)
-    ok3, r3 = (True, {"status": "SKIPPED"}) if args.skip_cots else run_cots_gate(project_dir)
-    ok4, r4 = run_review_ledger_gate(project_dir, parts, require_reviews=args.require_reviews)
+    if args.fast_track and not args.require_dfa:
+        print("\n=== [GATE 2/4] DFA Fastener Access ===")
+        print("  [SKIP] Mode --fast-track retouche (ajoutez --require-dfa si une visserie a été modifiée).")
+        ok2, r2 = True, {"status": "SKIPPED_FAST_TRACK"}
+    else:
+        ok2, r2 = run_dfa_gate(project_dir, parts, require_dfa=args.require_dfa, joint_filter=part_filter)
+
+    if args.skip_cots or args.fast_track:
+        ok3, r3 = True, {"status": "SKIPPED"}
+    else:
+        ok3, r3 = run_cots_gate(project_dir)
+
+    ok4, r4 = run_review_ledger_gate(
+        project_dir,
+        parts,
+        require_reviews=args.require_reviews,
+        fast_track=args.fast_track and not args.require_reviews,
+    )
 
     all_ok = ok1 and ok2 and ok3 and ok4
+    if all_ok and (args.require_reviews or args.fast_track) and parts:
+        write_certification_receipt(project_dir, parts, "full" if args.require_reviews else "fast_track")
+
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.0.0",
+        "version": "2.1.0",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
-        "gates": {"dfm_v17": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4},
+        "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4},
     }
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:

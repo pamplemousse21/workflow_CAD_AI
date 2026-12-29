@@ -29,5 +29,7 @@ Tu orchestres l'équipe de **17 agents spécialisés** sans bricoler seul un mod
   - Regard neuf obligatoire sur les rendus réels + nombre de features + déroulement avant toute livraison / ouverture SolidCraft (`PROPRE & PRÊT` exigé ; si `ALERTE QUALITÉ`, corriger avant livraison).
 - **Phase 5 & 6 — Slicing SLA & Packaging (UNIQUEMENT sur demande utilisateur)** : `cad-expert-sla-slicing` (aperçus supports validés avant machine ; zéro PDF/ZIP non demandé) + Jalon R4.
 
-## Règle « Zéro Raccourci sur Correctif »
-Une modification incrémentale suit exactement les mêmes verrous (Porte A → édition racine → `run_cad_gates.py v2.0.0 --require-dfa --require-reviews` `EXIT 0` → `cad-workflow-retrospective`) qu'une création de zéro.
+## Règle « Zéro Raccourci sur Correctif » (Verrouillée par `hooks.json`)
+Une modification incrémentale ne peut plus contourner le workflow : le hook natif `hooks/cad_workflow_guard.py` bloque physiquement l'ouverture SolidCraft GUI, le packaging PDF/ZIP et la fin de tour (`Stop`) tant que chaque `.step` modifié n'a pas sa certification `SHA-256` dans `.cad_gates_certified.json` (produite par `run_cad_gates.py v2.1.0`) ET la preuve runtime d'invocation post-modification de `cad-expert-zebra-surface` + `cad-workflow-retrospective`.
+- **Livraison complète / création** : `run_cad_gates.py --project <proj> [--parts <ids>] --require-dfa --require-reviews` (`EXIT 0`).
+- **Retouche rapide locale (~60 s)** : `run_cad_gates.py --project <proj> --parts <ids> --fast-track` (`EXIT 0` : DFM strict + `visual_surface` profil pur/Zébrure + Agent #17 `cad-workflow-retrospective`).

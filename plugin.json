@@ -1,8 +1,8 @@
 {
   "name": "cad-engineering-studio",
-  "displayName": "CAD Engineering Studio v3.0 (100 % SolidCraft Native + 17 Agents)",
-  "version": "3.0.0",
-  "description": "Suite CAO/Méca/Surfacique/DFM/DFA/COTS/FEM/CFD/SLA 100 % SolidCraft MCP Natif (zéro FreeCAD CAO) à 17 agents spécialisés : constitution AGENTS.md allégée (<4 Ko, jamais tronquée), Master-Body Split multi-corps (0,000 mm de raccord), Squelette Maître 3 Vues + Test-Driven CAD (solidcraft-checking), budget simplicité anti-metric-hacking, Checkpoints visuels progressifs + micro-points ✅/❌/➡️, runner non-contournable run_cad_gates.py v2.0.0 (DFM v1.8.0 intelligent SLA/FDM + DFA v1.5.0 air-libre/coaxialité/Nylstop + COTS + Gate 4 SHA-256), et Agent #17 cad-workflow-retrospective d'amélioration continue pré-livraison.",
+  "displayName": "CAD Engineering Studio v3.1 (100 % SolidCraft Native + 17 Agents + Runtime Hooks)",
+  "version": "3.1.0",
+  "description": "Suite CAO/Méca/Surfacique/DFM/DFA/COTS/FEM/CFD/SLA 100 % SolidCraft MCP Natif (zéro FreeCAD CAO) à 17 agents spécialisés avec verrouillage runtime non-contournable par hooks natifs (`hooks.json` + `cad_workflow_guard.py` : PreToolUse/PostToolUse/Stop anti-court-circuit, anti-falsification et preuve d'invocation des agents indépendants), constitution AGENTS.md allégée (<4 Ko), Master-Body Split multi-corps, Squelette Maître 3 Vues + Test-Driven CAD, runner `run_cad_gates.py v2.1.0` (mode complet + `--fast-track` retouche locale lié au SHA-256), et Agent #17 `cad-workflow-retrospective`.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "pamplemousse21",
