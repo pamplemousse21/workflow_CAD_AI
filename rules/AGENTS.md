@@ -8,7 +8,7 @@ Glossaire de gouvernance commun. Tout le savoir-faire technique détaillé vit d
 | :--- | :--- | :--- |
 | Orchestration 0→6 | `cad-master-orchestrator` | Pilote phases, RAM (`≥ 15 %` libre) et checkpoints |
 | Triage amont & diff | `cad-architecture-change-gate` | **Porte A** (`GO-RACINE/REFONTE/STOP`) + **Porte B** (signe `change_gate`) |
-| PRD, Tests & Squelette | `cad-architect-sketch` | Paramètres, `part_checks.json`, plan fab, Master Sketches 3 vues (`0 Fix/0 DOF`) |
+| PRD, Tests & Squelette | `cad-architect-sketch` | Paramètres, `part_checks.json`, plan fab, Master Sketches multi-vues/coupes (`0 Fix/0 DOF`) |
 | Composants commerce | `cad-builder-cots` | Enquête web + vraie photo (`read_file`) + 3D HQ + Side-by-Side + passeport |
 | Surfaces Class-A / Aéro | `cad-builder-classA-surface` | **1 Corps Maître → `solid.split`**, lofts `G2`, budget `≤ 50` features, SolidCraft Natif |
 | Méca & Assemblages | `cad-builder-mechanical` | Structures simples (*Anti-Origami*), keep-outs, budget simplicité, SolidCraft Natif |
@@ -27,6 +27,6 @@ Glossaire de gouvernance commun. Tout le savoir-faire technique détaillé vit d
 ## 2. Les 4 Invariants Non-Négociables
 
 1. **100 % SolidCraft MCP Natif (`0` FreeCAD CAO)** : esquisses `0 Fix/0 DOF`, **1 Corps Maître → `solid.split`** pour peaux jointives, budget **`≤ 50` features**, zéro *metric-hacking*. *(Seuls les auditeurs lecture seule DFM/DFA et `gmsh`/`ccx` restent externes sur les `.step`.)*
-2. **Checkpoints Progressifs & Micro-Points `✅ / ❌ / ➡️`** : **CP1** (Master Sketches 3 vues) → **CP2** (Corps Maître + Split nu brillant/Zébrure) → **Micro-points** (`1–2` images + 3 lignes) entre itérations → **CP3** (livraison certifiée).
+2. **Checkpoints Progressifs & Micro-Points `✅ / ❌ / ➡️`** : **CP1** (Master Sketches multi-vues/coupes + mobiles) → **CP2** (Corps Maître + Split nu brillant/Zébrure) → **Micro-points** (`1–2` images + 3 lignes) entre itérations → **CP3** (livraison certifiée).
 3. **Verrou Exécutable (`run_cad_gates.py v2.0.0`) + Agent #17** : aucune livraison ni ouverture SolidCraft sans **`run_cad_gates.py --project <proj> [--parts <ids>] --require-dfa --require-reviews` = `EXIT 0`** (4 portes dont `cad_review_ledger.json` lié au **`SHA-256` exact** de chaque `.step`) + feu vert **`cad-workflow-retrospective`**.
 4. **Hygiène** : RAM libre `≥ 15 %`, ne jamais toucher `*.bak*`, web bas débit (`firecrawl_search` / `search_web`), zéro PDF/ZIP non demandé.
