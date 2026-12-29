@@ -1233,8 +1233,13 @@ def main(argv=None):
                 ba = str(plan_entry["build_axis"]).strip()
                 if ba.upper() not in ("NONE", "N/A", "CNC"):
                     args.build_axis = ba
-            if str(plan_entry.get("supports_policy", "")).upper() == "SUPPORTS_ALLOWED":
+            sp_pol = str(plan_entry.get("supports_policy", "")).upper()
+            if sp_pol in ("SUPPORTS_ALLOWED", "MINIMAL_INTERNAL_SUPPORTS", "SUPPORTS_FOR_INTERNAL_POCKET"):
                 args.allow_abrupt_overhangs = True
+                if args.process == "sla" and args.strict_overhang_area == 25.0:
+                    # SLA resin supports clean internal pockets without mutilating outer skin with 45 deg scars;
+                    # still VETO huge suction pancakes (> 350 mm²) and keep ALL wall/slit/knife/bore/void checks strict!
+                    args.strict_overhang_area = 350.0
             if plan_entry.get("allow_knife_slivers"):
                 args.allow_knife_slivers = True
 
@@ -1343,7 +1348,7 @@ def main(argv=None):
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.7.0",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.8.0",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
         "build_axis": args.build_axis,
@@ -1366,7 +1371,7 @@ def main(argv=None):
         "abrupt_planar_overhangs": abrupt_overhangs,
     }
 
-    print(f"=== DFM GEOMETRY AUDITOR v1.7.0 — {os.path.basename(args.step_file)} ===")
+    print(f"=== DFM GEOMETRY AUDITOR v1.8.0 — {os.path.basename(args.step_file)} ===")
     print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
     if veto_reasons:

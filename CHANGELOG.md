@@ -2,6 +2,16 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [3.0.0] — 2026-12-29
+### Refonte Majeure — Workflow Lean 17 Agents, 100 % SolidCraft Natif, Master-Body Split, Test-Driven CAD & Anti-Metric-Hacking
+- **`rules/AGENTS.md` réécrit en pure constitution / glossaire de gouvernance (`< 4 Ko`, `0` octet tronqué !)** : passage de `22 Ko` (dont `13,6 Ko` tronqués par l'IDE !) à une table de délégation claire + 4 invariants non-négociables. Tout le savoir-faire technique vit désormais exclusivement dans ses agents spécialisés sans doublons ni contradictions.
+- **Audit & raffinement des 16 agents existants** : suppression des reliquats FreeCAD/`.FCStd`, des versions obsolètes (`v1.0/v1.6`) et des PDF non sollicités ; intégration de :
+  1. **Architecture « 1 Corps Maître → `solid.split` Multi-Corps »** (`cad-builder-classA-surface`, `cad-builder-mechanical`, `cad-architecture-change-gate`) : peaux jointives (`Aile/Élevon/Trappe`, `Boîtier/Capot`) découpées d'un seul volume maître = `0,0000 mm` d'écart garanti ;
+  2. **Budget de Simplicité Constructive (`~20–55` features propres) & Construction par 3 Blocs Visuels** (éradique les scripts aveugles de `274` features / `152` esquisses) ;
+  3. **Test-Driven CAD natif SolidCraft (`solidcraft-checking` / PR #30076 & `cad-agent`)** : `part_checks.json` écrit AVANT la 3D + `inspect.thickness`, `inspect.holes`, `inspect.interference`, `motion.interference`, `inspect.parameter_sweep`.
+- **Nouvel Agent #17 — `agents/cad-workflow-retrospective.md`** : auditeur pré-livraison regard neuf qui inspecte la pièce finale, la timeline et le déroulement juste avant livraison pour bloquer tout bricolage/sur-complexité et identifier la cause racine exacte dans le workflow.
+- **`scripts/dfm_geometry_auditor.py` → `v1.8.0` (Intelligent SLA vs FDM)** : en **SLA résine** avec `supports_policy: SUPPORTS_ALLOWED`, les marches internes et plafonds modérés (`≤ 350 mm²`) passent en `WARN` informatif (met fin au *metric-hacking* qui forçait les agents à massacrer des poches rectangulaires propres avec des rampes `45°` crevant la peau !), tout en maintenant `VETO` strict en **FDM (`0` support)** et sur toutes les parois fines / fentes / couteaux / demi-lunes / cavités fermées.
+
 ## [2.6.5] — 2026-12-29
 ### Ajouté — `dfa_fastener_access_auditor.py v1.5.0` : Coaxialité Vis↔Écrou (`≤ 0,5°`, `≤ 0,15 mm`) & Engagement Complet Bague Nylstop
 - Ajout automatique dans `scripts/dfa_fastener_access_auditor.py v1.5.0` du contrôle exécutable de coaxialité (`SCREW_NUT_MISALIGNED_ANGLE`, `SCREW_NUT_OFF_AXIS`) et de longueur minimale d'engagement dans l'écrou / bague Nylstop (`SCREW_TOO_SHORT_FOR_NUT`) : impossible désormais qu'une vis penchée (ex. normale peau) rate un écrou vertical ou soit trop courte pour mordre la bague Nylstop !

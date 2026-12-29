@@ -1,8 +1,8 @@
 {
   "name": "cad-engineering-studio",
-  "displayName": "CAD Engineering Studio (SolidCraft MCP + 16 Agents)",
-  "version": "2.6.5",
-  "description": "Équipe complète de 16 agents spécialisés CAO/Méca/Surfacique/COTS-AntiHallucination/DFA-Assemblage-BOM/Tôlerie-CNC/Visserie/Câblage-Durites/FEM/CFD/SLA pour Antigravity avec orchestrateur maître, Protocole Universel Zéro-Raccourci 100 % générique, runner unifié non-contournable run_cad_gates.py v2.0.0 à 4 portes (DFM v1.7.0 + DFA v1.4.0 avec couloir tournevis air-libre et couverture obligatoire + COTS Passport + Gate 4 cad_review_ledger.json lié au SHA-256 exact de chaque STEP exigeant change_gate + visual_surface + independent_dfa distinct du bâtisseur), Loi #0 ter (Zéro Cache-Misère, Alignement Cinématique 0° Biais, Accès Outil en Cavité), playbook cad-mechanical-patterns et serveur MCP SolidCraft.",
+  "displayName": "CAD Engineering Studio v3.0 (100 % SolidCraft Native + 17 Agents)",
+  "version": "3.0.0",
+  "description": "Suite CAO/Méca/Surfacique/DFM/DFA/COTS/FEM/CFD/SLA 100 % SolidCraft MCP Natif (zéro FreeCAD CAO) à 17 agents spécialisés : constitution AGENTS.md allégée (<4 Ko, jamais tronquée), Master-Body Split multi-corps (0,000 mm de raccord), Squelette Maître 3 Vues + Test-Driven CAD (solidcraft-checking), budget simplicité anti-metric-hacking, Checkpoints visuels progressifs + micro-points ✅/❌/➡️, runner non-contournable run_cad_gates.py v2.0.0 (DFM v1.8.0 intelligent SLA/FDM + DFA v1.5.0 air-libre/coaxialité/Nylstop + COTS + Gate 4 SHA-256), et Agent #17 cad-workflow-retrospective d'amélioration continue pré-livraison.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "pamplemousse21",
