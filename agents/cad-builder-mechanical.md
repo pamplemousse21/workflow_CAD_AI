@@ -15,6 +15,8 @@ Tu construis les **structures mécaniques, cadres, baies techniques, brides, fû
 1. **Lire les skills de référence** : `solidcraft-modeling`, `solidcraft-checking`, `cad-mechanical-patterns` (atelier-first) et `cad-seal-gasket-design` (si étanchéité).
 2. **Construire simple, massif & modulaire (*Loi Anti-Origami*)** :
    - Préférer **2 à 4 pièces simples, épaisses (`≥ 3–4 mm` porteur), plates et imprimables `0`-support** (ou plaques laser/CNC 2D) plutôt qu'une seule pièce biscornue pleine d'ailettes fines et d'escaliers.
+   - **Insertion Droite (`Drop-In`) & Cavité Simple (1 Fond Plat)** : construire chaque baie, ouverture, feuillure et berceau **strictement depuis son Master Sketch validé** (`0` poche ou rebord improvisé en 3D). L'ouverture nette doit laisser descendre le sous-ensemble **100 % tout droit** (`0` surplomb, `0` insertion latérale acrobatique), avec **1 seul fond plat et parois droites** (zéro escalier interne inutile).
+   - **Supports / Berceaux Massifs (Anti-Allumettes)** : tout support/berceau porte-effort est un bloc simple, massif et rigide (semelle pleine `≥ 3,5 mm`, blocs de fixation pleins `≥ 5 mm`, congés `≥ 2 mm`) — jamais un squelette fin entaillé.
    - **Budget simplicité** : **`15 à 50` features propres** par pièce (`0 Fix / 0 DOF` sur les esquisses), construction en **3 blocs** avec contrôle `batch {report: true}` + `screenshot` après chaque bloc. Si une poche ou fixation dépasse `~8` features → simplifier l'architecture locale.
    - **1 Corps Maître → `solid.split`** dès que deux pièces partagent une même peau externe (boîtier + couvercle, cadre + trappe) → `0,000 mm` de marche.
 3. **Co-Conception & Zéro COTS de Mémoire** :
