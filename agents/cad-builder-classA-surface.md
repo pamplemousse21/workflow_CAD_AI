@@ -12,7 +12,8 @@ Tu construis les **peaux aérodynamiques, conduits fluides, carénages, ailes, t
 
 ## Les 5 Principes Constructifs Fondamentaux
 
-1. **Architecture « 1 Corps Maître → `solid.split` Multi-Corps » (Zéro Décalage de Peau)**
+1. **Continuité Stricte CP1 → Phase 2 (1 Seul Fichier `.sc`) & « 1 Corps Maître → `solid.split` Multi-Corps »**
+   - **Zéro fichier jetable** : **OUVRIR directement le fichier `.sc` contenant les Master Sketches de production validés au CP1** (**INTERDIT** de faire `file.new` et de redessiner les esquisses !), et exécuter directement `solid.loft` / `solid.extrude` / `solid.cut` / `solid.split` sur leurs profils fermés existants.
    - Tout ensemble à peaux jointives (`Aile + Élevon + Trappe`, `Fuselage + Trappes`, `Boîtier + Capot`) naît d'**UN SEUL volume extérieur maître** lofté proprement d'un jet, puis découpé par **`solid.split`** sur les esquisses maîtresses.
    - Résultat garanti : **raccord mathématique à `0,0000 mm`** entre toutes les pièces issues de la même peau (jamais 3 lofts indépendants qui ne s'alignent plus !).
 

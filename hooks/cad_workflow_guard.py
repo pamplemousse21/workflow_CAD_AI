@@ -61,7 +61,7 @@ SKIP_DIR_EXACT = {
     "03_CFD_OpenFOAM", "04_FEM_CalculiX", "scratch", "tmp", ".cache",
 }
 
-SKIP_DIR_SUBSTR = (".bak", "archive_", "backup_", "openfoam", "calculix", "cots")
+SKIP_DIR_SUBSTR = (".bak", "archive_", "backup_", "openfoam", "calculix", "cots", "poses", "kinematic", "sweeps")
 
 USER_OVERRIDE_PHRASES = (
     "sans audit", "skip audit", "skip gate", "skip gates",
@@ -94,7 +94,7 @@ TAMPER_CMD_RE = re.compile(
     re.IGNORECASE,
 )
 WRITE_OP_RE = re.compile(
-    r"(?:>|>>|\brm\b|\bmv\b|\bcp\b|\btee\b|\btouch\b|\bsed\s+-i|\btruncate\b|open\s*\([^)]*['\"][wa]|write_text|write_bytes|json\.dump|os\.remove|unlink|shutil\.)",
+    r"(?:(?<![=!<>2-])>(?!=)(?!\s*/dev/null)|>>|\brm\b|\bmv\b|\bcp\b|\btee\b|\btouch\b|\bsed\s+-i|\btruncate\b|open\s*\([^)]*['\"][wa]|write_text|write_bytes|json\.dump|os\.remove|unlink|shutil\.)",
     re.IGNORECASE,
 )
 
@@ -337,7 +337,13 @@ def reconcile_dirty_steps(state, roots, now):
 
         mod_ts = float(info.get("modified_at", 0.0))
         proj_dir = find_project_dir_for_step(ap, roots)
+        plan_exists = os.path.exists(os.path.join(proj_dir, PLAN_FILENAME))
         internal_hidden, _fastener_free, part_id = lookup_plan_flags(proj_dir, ap)
+        # If the project has a print_manufacturing_plan.json, only enforce on registered manufactured parts
+        # (ignores auxiliary pose/fastener/assembly helper STEP exports while still catching unregistered projects).
+        if plan_exists and part_id is None:
+            to_delete.append(ap)
+            continue
 
         missing = []
 
@@ -412,6 +418,27 @@ def format_block_reason(context_label, uncertified):
     return "\n".join(lines)
 
 
+def ingest_recent_steps(state, roots, now, since_ts):
+    modified = scan_modified_steps(roots, since_ts)
+    dirty = state.setdefault("dirty_steps", {})
+    for ap, _mtime in modified:
+        if is_ignored_step_path(ap, roots):
+            continue
+        try:
+            cur_sha = sha256_file(ap)
+        except OSError:
+            continue
+        prev = dirty.get(ap)
+        if not prev or prev.get("sha256") != cur_sha:
+            dirty[ap] = {
+                "sha256": cur_sha,
+                "modified_at": now,
+                "first_seen_at": prev.get("first_seen_at", now) if prev else now,
+                "edit_count": (int(prev.get("edit_count", 1)) + 1) if prev else 1,
+            }
+    state["last_scan_ts"] = now
+
+
 def handle_pre_invocation(payload, state, state_path, roots, now):
     inv_num = int(payload.get("invocationNum", 0))
     if inv_num != 0:
@@ -422,9 +449,30 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
         state["waiting_for_subagent"] = False
         changed = True
 
+    # Catch any .step files written by subagents or background tasks while parent was idle!
+    last_scan = float(state.get("last_scan_ts") or 0.0)
+    if last_scan > 0:
+        ingest_recent_steps(state, roots, now, last_scan - 2.0)
+        changed = True
+
     uncertified = reconcile_dirty_steps(state, roots, now)
     if changed or state.get("dirty_steps"):
         save_state(state_path, state)
+
+    # Anti-tunnel circuit-breaker: fires in BOTH parent and subagent if any .step is re-exported >= 4 times!
+    dirty = state.get("dirty_steps", {})
+    thrashing = [
+        f"{os.path.basename(p)} ({int(info.get('edit_count', 1))} éditions)"
+        for p, info in dirty.items()
+        if int(info.get("edit_count", 1)) >= 4
+    ]
+    if thrashing:
+        msg = (
+            f"[CIRCUIT-BREAKER ANTI-TUNNEL] Pièce(s) ré-exportée(s) ≥ 4 fois sans converger : {', '.join(thrashing[:4])}. "
+            "STOP aux micro-ajustements essais/erreurs (±1–2 mm) en 3D ! "
+            "Calculez la chaîne de cotes exacte dans `00_Master_Parameters.json` / Master Sketch ou escaladez à `cad-architecture-change-gate`."
+        )
+        return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
 
     if uncertified and not is_subagent_session(payload):
         names = ", ".join(u["name"] for u in uncertified[:4])
@@ -535,26 +583,14 @@ def handle_post_tool_use(payload, state, state_path, roots, now):
         return {}
 
     pre_ts = float(state.get("pre_cmd_ts") or 0.0)
-    since_ts = (pre_ts - 1.0) if (pre_ts > 0 and (now - pre_ts) < 600.0) else (now - 10.0)
-    modified = scan_modified_steps(roots, since_ts)
-
-    dirty = state.setdefault("dirty_steps", {})
-    for ap, _mtime in modified:
-        if is_ignored_step_path(ap, roots):
-            continue
-        try:
-            cur_sha = sha256_file(ap)
-        except OSError:
-            continue
-        prev = dirty.get(ap)
-        if not prev or prev.get("sha256") != cur_sha:
-            dirty[ap] = {
-                "sha256": cur_sha,
-                "modified_at": now,
-                "first_seen_at": prev.get("first_seen_at", now) if prev else now,
-            }
-
-    state["last_scan_ts"] = now
+    last_scan = float(state.get("last_scan_ts") or 0.0)
+    candidates = [now - 10.0]
+    if pre_ts > 0 and (now - pre_ts) < 600.0:
+        candidates.append(pre_ts - 1.0)
+    if last_scan > 0 and (now - last_scan) < 3600.0:
+        candidates.append(last_scan - 2.0)
+    since_ts = min(candidates)
+    ingest_recent_steps(state, roots, now, since_ts)
     # Always reconcile (clears dirty steps right after a successful run_cad_gates.py!)
     reconcile_dirty_steps(state, roots, now)
     save_state(state_path, state)
@@ -574,8 +610,8 @@ def handle_stop(payload, state, state_path, roots, now):
     if payload.get("terminationReason") != "NO_TOOL_CALL":
         return {}
 
-    # Allow clean pause when parent just launched a background subagent and is waiting
-    if state.get("waiting_for_subagent"):
+    # Allow clean pause when background tasks / subagents are still running!
+    if payload.get("fullyIdle") is False or state.get("waiting_for_subagent"):
         return {}
 
     # Respect explicit human user override in lastUserInput

@@ -48,6 +48,7 @@ Usage:
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -93,32 +94,87 @@ def load_plan_parts(project_dir, part_filter=None):
     return plan_path, parts, None
 
 
-def run_dfm_gate(project_dir, plan_path, parts, err):
-    print("\n=== [GATE 1/4] DFM v1.8.1 --plan (Géométrie & Imprimabilité SLA/FDM) ===")
+def _dfm_cache_key(step_path, part_dict, dfm_script_sha):
+    h = hashlib.sha256()
+    h.update(sha256_file(step_path).encode("utf-8"))
+    h.update(json.dumps(part_dict, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    h.update(dfm_script_sha.encode("utf-8"))
+    return h.hexdigest()
+
+
+def run_dfm_gate(project_dir, plan_path, parts, err, jobs=4, use_cache=True):
+    print(f"\n=== [GATE 1/4] DFM v1.8.1 --plan (Parallèle x{jobs} + Cache SHA-256) ===")
     if err:
         print(f"  [VETO] {err}")
         return False, {"status": "VETO", "reason": err}
 
-    passed, failed = 0, []
-    for part in parts:
+    cache_path = os.path.join(project_dir, ".cad_dfm_cache.json")
+    cache = {}
+    if use_cache and os.path.exists(cache_path):
+        try:
+            with open(cache_path, "r", encoding="utf-8") as f:
+                cache = json.load(f)
+            if not isinstance(cache, dict):
+                cache = {}
+        except Exception:
+            cache = {}
+
+    dfm_script_sha = sha256_file(DFM_SCRIPT) if os.path.exists(DFM_SCRIPT) else ""
+
+    def _audit_one(part):
         pid = part["part_id"]
         sp = os.path.join(project_dir, part["step_file"])
         if not os.path.exists(sp):
-            failed.append({"part_id": pid, "reason": f"STEP missing: {sp}"})
-            print(f"  [VETO] {pid:42s} | STEP MISSING")
-            continue
+            return pid, part, False, None, f"STEP missing: {sp}", False
+        ckey = _dfm_cache_key(sp, part, dfm_script_sha)
+        if use_cache and cache.get(pid) == ckey:
+            return pid, part, True, ckey, "CACHE", True
         p = subprocess.run([FC_APPRUN, "python", DFM_SCRIPT, sp, "--plan", plan_path], env=fc_env(), capture_output=True, text=True)
         if p.returncode == 0:
+            return pid, part, True, ckey, "", False
+        tail = " | ".join(ln.strip() for ln in p.stdout.splitlines()[-4:])
+        return pid, part, False, None, tail, False
+
+    passed, cached_hits, failed = 0, 0, []
+    max_w = max(1, min(int(jobs), len(parts) or 1))
+    results = []
+    if max_w == 1:
+        results = [_audit_one(part) for part in parts]
+    else:
+        with ThreadPoolExecutor(max_workers=max_w) as ex:
+            futs = [ex.submit(_audit_one, part) for part in parts]
+            for f in as_completed(futs):
+                results.append(f.result())
+
+    # Print in deterministic plan order
+    order = {p["part_id"]: i for i, p in enumerate(parts)}
+    results.sort(key=lambda r: order.get(r[0], 9999))
+    cache_dirty = False
+    for pid, part, ok_one, ckey, detail, from_cache in results:
+        if ok_one:
             passed += 1
-            print(f"  [PASS] {pid:42s} ({part['process']} {part['build_axis']:>2s})")
+            if from_cache:
+                cached_hits += 1
+                print(f"  [PASS] {pid:42s} ({part['process']} {part['build_axis']:>2s}) [CACHE SHA-256]")
+            else:
+                if ckey:
+                    cache[pid] = ckey
+                    cache_dirty = True
+                print(f"  [PASS] {pid:42s} ({part['process']} {part['build_axis']:>2s})")
         else:
-            tail = " | ".join(ln.strip() for ln in p.stdout.splitlines()[-4:])
-            failed.append({"part_id": pid, "rc": p.returncode, "detail": tail})
-            print(f"  [VETO] {pid:42s} ({part['process']} {part['build_axis']:>2s}) | {tail}")
+            failed.append({"part_id": pid, "detail": detail})
+            print(f"  [VETO] {pid:42s} ({part['process']} {part['build_axis']:>2s}) | {detail}")
+
+    if use_cache and cache_dirty:
+        try:
+            with open(cache_path, "w", encoding="utf-8") as f:
+                json.dump(cache, f, indent=2)
+        except Exception:
+            pass
 
     ok = len(failed) == 0
-    print(f"  -> GATE 1 VERDICT: {'PASS' if ok else 'VETO'} ({passed}/{len(parts)} PASS, {len(failed)} VETO)")
-    return ok, {"status": "PASS" if ok else "VETO", "passed": passed, "total": len(parts), "failed": failed}
+    print(f"  -> GATE 1 VERDICT: {'PASS' if ok else 'VETO'} ({passed}/{len(parts)} PASS, {cached_hits} cache, {len(failed)} VETO)")
+    return ok, {"status": "PASS" if ok else "VETO", "passed": passed, "cached": cached_hits, "total": len(parts), "failed": failed}
 
 
 def _part_matches_dfa(part, data):
@@ -400,6 +456,8 @@ def main():
     parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
     parser.add_argument("--require-reviews", action="store_true", help="VETO if cad_review_ledger.json is missing, stale (SHA-256 mismatch), or lacks independent receipts + Agent #17")
     parser.add_argument("--fast-track", action="store_true", help="Fast-Track Retouche Gate (~60 s on modified part(s)): DFM strict + SHA-256 visual_surface + Agent #17 retrospective")
+    parser.add_argument("--jobs", type=int, default=min(4, max(1, (os.cpu_count() or 2) // 2)), help="Parallel workers for Gate 1 DFM (default: min(4, cpu//2))")
+    parser.add_argument("--no-cache", action="store_true", help="Disable SHA-256 DFM cache and force cold re-audit of all parts")
     parser.add_argument("--skip-cots", action="store_true", help="Skip Gate 3 (COTS passport) during rapid non-COTS iterations")
     parser.add_argument("--print-hashes", action="store_true", help="Print current STEP SHA-256 hashes for audited parts and exit 0")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON summary output path")
@@ -420,18 +478,25 @@ def main():
         print(json.dumps(out, indent=2))
         sys.exit(0)
 
-    ok1, r1 = run_dfm_gate(project_dir, plan_path, parts, plan_err)
-    if args.fast_track and not args.require_dfa:
-        print("\n=== [GATE 2/4] DFA Fastener Access ===")
-        print("  [SKIP] Mode --fast-track retouche (ajoutez --require-dfa si une visserie a été modifiée).")
-        ok2, r2 = True, {"status": "SKIPPED_FAST_TRACK"}
-    else:
-        ok2, r2 = run_dfa_gate(project_dir, parts, require_dfa=args.require_dfa, joint_filter=part_filter)
+    # Run Gates 1 (DFM parallel), 2 (DFA), and 3 (COTS) concurrently for 3x-4x speedup!
+    with ThreadPoolExecutor(max_workers=3) as gate_ex:
+        f1 = gate_ex.submit(run_dfm_gate, project_dir, plan_path, parts, plan_err, args.jobs, not args.no_cache)
+        if args.fast_track and not args.require_dfa:
+            f2 = None
+            ok2, r2 = True, {"status": "SKIPPED_FAST_TRACK"}
+        else:
+            f2 = gate_ex.submit(run_dfa_gate, project_dir, parts, args.require_dfa, part_filter)
+        if args.skip_cots or args.fast_track:
+            f3 = None
+            ok3, r3 = True, {"status": "SKIPPED"}
+        else:
+            f3 = gate_ex.submit(run_cots_gate, project_dir)
 
-    if args.skip_cots or args.fast_track:
-        ok3, r3 = True, {"status": "SKIPPED"}
-    else:
-        ok3, r3 = run_cots_gate(project_dir)
+        ok1, r1 = f1.result()
+        if f2 is not None:
+            ok2, r2 = f2.result()
+        if f3 is not None:
+            ok3, r3 = f3.result()
 
     ok4, r4 = run_review_ledger_gate(
         project_dir,

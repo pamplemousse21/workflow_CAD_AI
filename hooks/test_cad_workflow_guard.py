@@ -272,7 +272,21 @@ def main():
         assert out_sub == {} and out_loop == {} and out_user == {"decision": "allow"}
         print("[PASS] T12 Safety guards OK (subagent Stop, zero infinite loop, explicit human override)")
 
-        print("\n=== ALL 12/12 ADVERSARIAL & LIFECYCLE TESTS PASSED ===")
+        # 13. Anti-tunnel circuit-breaker: 4+ successive edits of the same .step without certification
+        for i in range(3, 6):
+            time.sleep(0.02)
+            with open(step_path, "w", encoding="utf-8") as f:
+                f.write(f"ISO-10303-21; /* V{i} micro-tweak */")
+            run_hook({
+                **base,
+                "hookEventName": "PostToolUse",
+                "toolCall": {"id": f"t13_{i}", "name": "run_command", "args": {"CommandLine": "python3 tweak.py"}},
+            }, pdata)
+        out_cb, _ = run_hook({**base, "transcriptPath": sub_tr, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert "CIRCUIT-BREAKER ANTI-TUNNEL" in json.dumps(out_cb), f"T13 failed: {out_cb}"
+        print("[PASS] T13 Anti-tunnel circuit-breaker fired on >= 4 successive edits of same .step")
+
+        print("\n=== ALL 13/13 ADVERSARIAL & LIFECYCLE TESTS PASSED ===")
 
 
 if __name__ == "__main__":
