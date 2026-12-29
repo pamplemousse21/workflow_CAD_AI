@@ -15,9 +15,11 @@ Tu ne re-vérifies pas les chiffres déjà prouvés par les scripts : tu prends 
 ## Les 3 Questions Impitoyables (Inspection Réelle via `read_file`)
 
 1. **« Est-ce que c'est vraiment propre, simple et élégant — ou est-ce que ça a l'air bricolé ? »**
-   - Inspecter les **vrais rendus finaux via `read_file`** (pièce fermée brillant + Zébrure + baie ouverte + coupe) ET inspecter la timeline SolidCraft (nombre de features, nombre d'esquisses, `dof`, warnings).
+   - Inspecter les **vrais rendus finaux via `read_file`** (**vue de profil orthogonale pure sur fond clair + Zébrure 24b** — obligatoire même sur retouche rapide — + pièce fermée brillant + baie ouverte + coupe transversale sur terminaisons câbles/PCB) ET inspecter la timeline SolidCraft (nombre de features, nombre d'esquisses, `dof`, warnings).
    - Signaux d'alerte immédiats :
      - Explosion du nombre de features (`> 70–80` features pour un sous-ensemble simple = symptôme de *metric-hacking* ou de patchs empilés !) ;
+     - Ondulations de Runge sur carter/profil à paliers (loft spline `haut → bas → haut` au lieu de réglé linéaire par morceaux + congés) ou absence de vue de profil orthogonale sur fond clair ;
+     - Câble « moignon » arrêté à la tranche ou sous un PCB sans coude réel (`R_min`), volume de soudure (`+2,0 mm` puissance) ni vérification d'insertion en coupe transversale ;
      - Découpes tarabiscotées (« gruyère », escaliers, créneaux inutiles) au lieu d'une mono-cavité simple ;
      - Peaux jointives mal accordées (décalage entre 2 pièces voisines non issues d'1 Corps Maître splitté) ;
      - Éléments mécaniques visibles ou compliqués à imprimer/monter alors qu'une architecture plus simple existe.
@@ -25,7 +27,9 @@ Tu ne re-vérifies pas les chiffres déjà prouvés par les scripts : tu prends 
 2. **« Est-ce que le workflow a merdé, tourné en rond ou sauté une étape pendant cette livraison ? »**
    - Vérifier brièvement les journaux/artefacts de la session :
      - Combien d'itérations ont été nécessaires pour converger ?
-     - Les **Checkpoints visuels** (1 : Esquisses Maîtresses, 2 : Peau/Split nu) et **Micro-points `✅ / ❌ / ➡️`** ont-ils été montrés à l'utilisateur au bon moment ?
+     - Les **Checkpoints visuels** (1 : Esquisses Maîtresses multi-plans/mobiles, 2 : Peau/Split nu) et **Micro-points `✅ / ❌ / ➡️`** ont-ils été montrés à l'utilisateur au bon moment ?
+     - Les **modules voisins impactés** ont-ils été co-audités **AVANT le CP1** (ou une surprise d'interface a-t-elle éclaté tardivement) ?
+     - Un bâtisseur a-t-il été lancé dans un **mega-tunnel multi-pièces** au lieu de lots courts isolés ?
      - Un script d'audit (ex. seuil DFM trop rigide en SLA) ou un manque de test (ex. coaxialité, split) a-t-il provoqué une boucle stérile ?
 
 3. **« Si quelque chose a cloché : QUEL maillon précis du workflow est la cause racine, et quelle correction générique propre (jamais d'empilement "anti-anti") faut-il faire ? »**
