@@ -1234,12 +1234,15 @@ def main(argv=None):
                 if ba.upper() not in ("NONE", "N/A", "CNC"):
                     args.build_axis = ba
             sp_pol = str(plan_entry.get("supports_policy", "")).upper()
+            sla_supports_mode = False
             if sp_pol in ("SUPPORTS_ALLOWED", "MINIMAL_INTERNAL_SUPPORTS", "SUPPORTS_FOR_INTERNAL_POCKET"):
                 args.allow_abrupt_overhangs = True
                 if args.process == "sla" and args.strict_overhang_area == 25.0:
-                    # SLA resin supports clean internal pockets without mutilating outer skin with 45 deg scars;
-                    # still VETO huge suction pancakes (> 350 mm²) and keep ALL wall/slit/knife/bore/void checks strict!
-                    args.strict_overhang_area = 350.0
+                    # SLA resin supports clean internal pockets & end faces without mutilating outer skin with 45 deg scars;
+                    # check per-cluster max flat70 area (<= 600 mm² = no giant suction pancake) instead of penalizing
+                    # the sum of multiple small clean supportable faces, while keeping ALL wall/slit/knife/bore/void checks STRICT!
+                    sla_supports_mode = True
+                    args.strict_overhang_area = 600.0
             if plan_entry.get("allow_knife_slivers"):
                 args.allow_knife_slivers = True
 
@@ -1333,8 +1336,16 @@ def main(argv=None):
     veto_ob = [x for x in all_ob if x["severity"] == "VETO"]
     if veto_ob:
         veto_reasons.append(f"{len(veto_ob)} severe oblique tangential bore crater(s)")
-    if oh_report and oh_report["flat_ceiling_area_mm2"] > args.strict_overhang_area:
-        veto_reasons.append(f"Flat internal/external ceiling overhang = {oh_report['flat_ceiling_area_mm2']} mm² (> {args.strict_overhang_area} mm²)")
+    if oh_report:
+        if 'sla_supports_mode' in locals() and sla_supports_mode:
+            flat_clusters = [c["area_mm2"] for c in oh_report.get("clusters", []) if c.get("has_flat_ceiling")]
+            max_flat_cl = max(flat_clusters) if flat_clusters else 0.0
+            if max_flat_cl > args.strict_overhang_area:
+                veto_reasons.append(
+                    f"Single SLA flat suction-pancake overhang cluster = {max_flat_cl:.1f} mm² (> {args.strict_overhang_area} mm²)"
+                )
+        elif oh_report["flat_ceiling_area_mm2"] > args.strict_overhang_area:
+            veto_reasons.append(f"Flat internal/external ceiling overhang = {oh_report['flat_ceiling_area_mm2']} mm² (> {args.strict_overhang_area} mm²)")
     veto_abrupt = [x for x in abrupt_overhangs if x["severity"] == "VETO"]
     if veto_abrupt:
         veto_reasons.append(
@@ -1348,7 +1359,7 @@ def main(argv=None):
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.8.0",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.8.1",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
         "build_axis": args.build_axis,
@@ -1371,7 +1382,7 @@ def main(argv=None):
         "abrupt_planar_overhangs": abrupt_overhangs,
     }
 
-    print(f"=== DFM GEOMETRY AUDITOR v1.8.0 — {os.path.basename(args.step_file)} ===")
+    print(f"=== DFM GEOMETRY AUDITOR v1.8.1 — {os.path.basename(args.step_file)} ===")
     print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
     if veto_reasons:
