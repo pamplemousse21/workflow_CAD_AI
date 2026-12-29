@@ -1197,19 +1197,38 @@ def audit_cnc_sheetmetal_2d(solid, max_bends=0, max_thickness_mm=3.5):
                 "severity": "VETO",
                 "reason": f"{len(flange_pairs)} distinct flange normal planes detected (max allowed for {max_bends} bend(s) = {max_bends+1}) — multi-bend / 3D jog forbidden!",
             })
-        # Check for stepped / offset parallel Z-jogs along ANY flange normal (>= 3 significant parallel layers!)
+        # Check for stepped / offset parallel Z-jogs along ANY flange normal!
+        # Ignore thin sheet cut-edges belonging to ANOTHER flange (their span along that other flange's
+        # normal is <= t_ref + 0.35 mm and their bounding interval lies strictly within that other flange!).
         for k, fp in enumerate(flange_pairs[: max_bends + 1]):
-            extra_layers = [
-                ly for ly in fp["cluster"]["layers"]
-                if ly["area"] >= 8.0
-                and abs(ly["d"] - fp["d_top"]) > 0.30
-                and abs(ly["d"] - fp["d_bot"]) > 0.30
-            ]
-            if extra_layers:
+            other_fps = [ofp for j, ofp in enumerate(flange_pairs[: max_bends + 1]) if j != k]
+            real_step_layers = []
+            for ly in fp["cluster"]["layers"]:
+                if ly["area"] < 8.0:
+                    continue
+                if abs(ly["d"] - fp["d_top"]) <= 0.30 or abs(ly["d"] - fp["d_bot"]) <= 0.30:
+                    continue
+                # Check if ALL faces in this layer are simply cut-edges of another flange
+                non_edge_area = 0.0
+                for pe in ly["faces"]:
+                    fverts = np.array([[v.Point.x, v.Point.y, v.Point.z] for v in pe["face"].Vertexes], dtype=float)
+                    is_other_edge = False
+                    for ofp in other_fps:
+                        oproj = fverts @ ofp["u"]
+                        if (float(np.min(oproj)) >= ofp["d_bot"] - 0.35
+                                and float(np.max(oproj)) <= ofp["d_top"] + 0.35
+                                and float(np.max(oproj) - np.min(oproj)) <= ofp["t"] + 0.35):
+                            is_other_edge = True
+                            break
+                    if not is_other_edge:
+                        non_edge_area += pe["area"]
+                if non_edge_area >= 8.0:
+                    real_step_layers.append({"d": ly["d"], "area": non_edge_area})
+            if real_step_layers:
                 defects.append({
                     "kind": "SHEET_3D_STEP_OR_JOG",
                     "severity": "VETO",
-                    "reason": f"Flange #{k+1} has {len(extra_layers)} offset parallel step/Z-jog face layer(s) (area={sum(x['area'] for x in extra_layers):.1f} mm²) — impossible with simple flat cut + {max_bends} straight bend!",
+                    "reason": f"Flange #{k+1} has {len(real_step_layers)} offset parallel step/Z-jog face layer(s) (area={sum(x['area'] for x in real_step_layers):.1f} mm²) — impossible with simple flat cut + {max_bends} straight bend!",
                 })
         # If 2 flanges (1 bend), verify EVERY bend/side cylinder not normal to Flange 1 or 2 shares ONE coaxial bend axis!
         if len(flange_pairs) == 2:
