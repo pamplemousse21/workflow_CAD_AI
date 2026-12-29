@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DFA Fastener Insertion, Finger/Tool Corridor & 6-DOF Pull-Out Retention Auditor v1.4.0
+DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality & 6-DOF Retention Auditor v1.5.0
 ======================================================================================
 Generic executable OCCT B-Rep auditor (FreeCAD 1.1.4 Python) for CAD Engineering Studio.
 Closes the 3 real-world mechanical assembly failure modes that static 0.000 mm3 checks miss:
@@ -298,6 +298,36 @@ def audit_joint(joint, base_dir, shape_cache):
                 errors.append(
                     f"BLOCKED_SCREWDRIVER_ACCESS: Ø{drv_dia}x{drv_len:.1f} mm open-air driver corridor "
                     f"hits context by {drv_hit:.2f} mm3 (screw buried/walled inside cavity)!"
+                )
+
+        # 4b. Screw <-> Nut Coaxiality & Full Thread / Nylstop Engagement Check (v1.5.0)
+        if nut_cfg is not None:
+            sa = unit_vec(s_axis)
+            na = unit_vec(nut_cfg["screw_axis"])
+            ang_deg = math.degrees(math.acos(max(-1.0, min(1.0, abs(sa.dot(na))))))
+            p_head = App.Vector(*s_head)
+            p_nut = App.Vector(*nut_cfg["center"])
+            v_hn = p_nut - p_head
+            axial_dist = v_hn.dot(sa)
+            radial_err = (v_hn - sa * axial_dist).Length
+            nut_h = float(nut_cfg.get("height_mm", 4.0))
+            need_len = axial_dist + nut_h * 0.5
+            engage_margin = s_len - need_len
+            details["checks"]["screw_nut_angle_deg"] = round(ang_deg, 3)
+            details["checks"]["screw_nut_radial_offset_mm"] = round(radial_err, 3)
+            details["checks"]["screw_engage_past_nut_top_mm"] = round(engage_margin, 3)
+            if ang_deg > float(joint.get("max_coax_angle_deg", 0.5)):
+                errors.append(
+                    f"SCREW_NUT_MISALIGNED_ANGLE: Screw axis tilted {ang_deg:.2f}° vs nut axis (> 0.50°) — impossible to thread!"
+                )
+            if radial_err > float(joint.get("max_coax_radial_mm", 0.15)):
+                errors.append(
+                    f"SCREW_NUT_OFF_AXIS: Screw misses nut center by {radial_err:.2f} mm (> 0.15 mm) — impossible to thread!"
+                )
+            min_margin = float(joint.get("min_thread_past_nut_top_mm", -0.20))
+            if engage_margin < min_margin:
+                errors.append(
+                    f"SCREW_TOO_SHORT_FOR_NUT: Screw L={s_len:.1f} mm stops {-engage_margin:.2f} mm short of nut/Nylstop top ({need_len:.2f} mm needed)!"
                 )
 
     # 5. 6-DOF Pull-Out / Load-Path Retention Test (Anti Open-End Slip-Off!)

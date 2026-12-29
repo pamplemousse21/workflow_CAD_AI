@@ -2,6 +2,10 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [2.6.5] — 2026-12-29
+### Ajouté — `dfa_fastener_access_auditor.py v1.5.0` : Coaxialité Vis↔Écrou (`≤ 0,5°`, `≤ 0,15 mm`) & Engagement Complet Bague Nylstop
+- Ajout automatique dans `scripts/dfa_fastener_access_auditor.py v1.5.0` du contrôle exécutable de coaxialité (`SCREW_NUT_MISALIGNED_ANGLE`, `SCREW_NUT_OFF_AXIS`) et de longueur minimale d'engagement dans l'écrou / bague Nylstop (`SCREW_TOO_SHORT_FOR_NUT`) : impossible désormais qu'une vis penchée (ex. normale peau) rate un écrou vertical ou soit trop courte pour mordre la bague Nylstop !
+
 ## [2.6.4] — 2026-12-29
 ### Ajouté — Micro-Points Visuels d'Itération (`✅ / ❌ / ➡️`)
 - Ajout dans `rules/AGENTS.md` et `agents/cad-master-orchestrator.md` de l'obligation d'afficher entre deux checkpoints des **micro-points visuels simples** (1–2 images réelles + 3 lignes : ce qui va / ce qui bloque encore / ce qui justifie l'itération suivante) afin que l'utilisateur suive chaque itération en direct sans jamais subir de tunnel aveugle.
