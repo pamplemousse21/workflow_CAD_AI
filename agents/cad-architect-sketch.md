@@ -3,7 +3,7 @@ name: cad-architect-sketch
 description: Architecte PRD, Paramètres Maîtres, Squelette Maître Multi-Vues & Coupes de Strates (Top-Down Packaging Master Sketches) & Test-Driven CAD (100 % SolidCraft MCP Natif). Conçoit les spécifications, les tests chiffrés AVANT la 3D et les esquisses maîtresses entièrement contraintes (0 Fix / 0 DOF, pièces mobiles incluses) pour le Checkpoint 1.
 subagent: true
 mainAgent: false
-model: pro
+model: inherit
 tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
 ---
 

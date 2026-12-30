@@ -433,8 +433,16 @@ def main():
             "hookEventName": "PreToolUse",
             "toolCall": {"id": "t18e", "name": "invoke_subagent", "args": {"TypeName": "cad-builder-classA-surface", "Role": "ClassA"}},
         }, pdata)
-        assert out_t18e == {"decision": "allow"}, f"T18e should preserve pro parent: {out_t18e}"
-        print("[PASS] T18 Two-way Automatic Model Tiering OK (flash auditors, pro builders, explicit escalation preserved)")
+        assert out_t18e == {"decision": "allow"}, f"T18e should preserve Extra High parent: {out_t18e}"
+
+        out_t18f, _ = run_hook({
+            **base,
+            "modelName": "gemini-4-neon-low",
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t18f", "name": "invoke_subagent", "args": {"TypeName": "cad-architect-sketch", "Role": "Arch"}},
+        }, pdata)
+        assert out_t18f == {"decision": "allow", "overwrite": {"Model": "pro"}}, f"T18f should upgrade Low parent to pro: {out_t18f}"
+        print("[PASS] T18 Two-way Automatic Model Tiering OK (flash auditors, xhigh preserved, low/flash upgraded to pro)")
 
         # 19. Subagent Step & Context Budget Guard (mid-turn every 10 calls, deduplicated per tier)
         sub_ctx_tr = os.path.join(tmp, "sub_ctx_transcript.jsonl")

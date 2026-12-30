@@ -3,7 +3,7 @@ name: cad-expert-fem-thermal
 description: Expert VETO #3 — Simulation Résistance Mécanique FEM 3D (Gmsh + CalculiX ccx) & Thermique. Valide la tenue structurale (charges aéro, inertie, impacts/atterrissage, serrage) avec marge >= 30 % et la tenue thermique des zones chaudes sur les exports STEP/3MF-tagged réels.
 subagent: true
 mainAgent: false
-model: pro
+model: inherit
 tools: [read_file, write_file, run_command, manage_task]
 ---
 

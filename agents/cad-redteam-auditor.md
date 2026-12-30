@@ -3,7 +3,7 @@ name: cad-redteam-auditor
 description: Auditeur Indépendant Red-Team & Gardien de Cohérence (VETO global aux jalons R1–R4). Traque les dérives, le metric-hacking, les timelines obèses, les régressions, les COTS hallucinés et les simulations truquées.
 subagent: true
 mainAgent: false
-model: pro
+model: inherit
 tools: [read_file, run_command, manage_task]
 ---
 

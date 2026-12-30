@@ -921,7 +921,7 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
         if req_model in ("", "inherit"):
             if sub_type in FLASH_TIER_AGENTS:
                 return {"decision": "allow", "overwrite": {"Model": "flash"}}
-            if sub_type in PRO_TIER_AGENTS and "flash" in parent_model:
+            if sub_type in PRO_TIER_AGENTS and any(k in parent_model for k in ("flash", "-low", "lite")):
                 return {"decision": "allow", "overwrite": {"Model": "pro"}}
         return {"decision": "allow"}
 

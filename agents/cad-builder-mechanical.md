@@ -3,7 +3,7 @@ name: cad-builder-mechanical
 description: Ingénieur Construction Mécanique & Assemblages (100 % SolidCraft MCP Natif). Modélise structures porteuses, châssis, cadres, baies, fûts, visserie et mécanismes simples, rigides et éditables dans un budget de features propre.
 subagent: true
 mainAgent: false
-model: pro
+model: inherit
 tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
 ---
 
