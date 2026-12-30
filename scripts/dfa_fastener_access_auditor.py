@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality & 6-DOF Retention Auditor v1.5.0
+DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality & 6-DOF Retention Auditor v1.5.1
 ======================================================================================
 Generic executable OCCT B-Rep auditor (FreeCAD 1.1.4 Python) for CAD Engineering Studio.
 Closes the 3 real-world mechanical assembly failure modes that static 0.000 mm3 checks miss:
@@ -523,7 +523,7 @@ def audit_assembly_all_pairs(asm, base_dir, shape_cache):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision & 6-DOF Auditor v1.3.0")
+    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision & 6-DOF Auditor v1.5.1")
     parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints, subassembly_sweeps, mechanism_chains, and assembly_all_pairs")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON output report path")
     args = parser.parse_args()
@@ -544,10 +544,13 @@ def main():
     sweeps = manifest.get("subassembly_sweeps", [])
     mechs = manifest.get("mechanism_chains", [])
     asms = manifest.get("assembly_all_pairs", [])
-    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS COLLISION & 6-DOF AUDITOR v1.3.0 ===")
+    print("=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS COLLISION & 6-DOF AUDITOR v1.5.1 ===")
     print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s))")
     for joint in joints:
-        res = audit_joint(joint, base_dir, shape_cache)
+        try:
+            res = audit_joint(joint, base_dir, shape_cache)
+        except FileNotFoundError as exc:
+            res = {"id": joint.get("id", "<unknown>"), "verdict": "VETO", "checks": {}, "errors": [f"MISSING_STEP_FILE: {exc}"]}
         results.append(res)
         tag = "PASS" if res["verdict"] == "PASS" else "VETO"
         if res["verdict"] != "PASS":
@@ -557,7 +560,10 @@ def main():
             print(f"        -> {err}")
 
     for sw in sweeps:
-        sres = audit_subassembly_sweep(sw, base_dir, shape_cache)
+        try:
+            sres = audit_subassembly_sweep(sw, base_dir, shape_cache)
+        except FileNotFoundError as exc:
+            sres = {"id": sw.get("id", "<unknown>"), "verdict": "VETO", "errors": [f"MISSING_STEP_FILE: {exc}"]}
         sweep_results.append(sres)
         tag = "PASS" if sres["verdict"] == "PASS" else "VETO"
         if sres["verdict"] != "PASS":
@@ -567,7 +573,10 @@ def main():
             print(f"        -> {err}")
 
     for mc in mechs:
-        mres = audit_mechanism_chain(mc, base_dir, shape_cache)
+        try:
+            mres = audit_mechanism_chain(mc, base_dir, shape_cache)
+        except FileNotFoundError as exc:
+            mres = {"id": mc.get("id", "<unknown>"), "verdict": "VETO", "pairs": [], "errors": [f"MISSING_STEP_FILE: {exc}"]}
         mech_results.append(mres)
         tag = "PASS" if mres["verdict"] == "PASS" else "VETO"
         if mres["verdict"] != "PASS":
@@ -577,7 +586,10 @@ def main():
             print(f"        -> {err}")
 
     for asm in asms:
-        ares = audit_assembly_all_pairs(asm, base_dir, shape_cache)
+        try:
+            ares = audit_assembly_all_pairs(asm, base_dir, shape_cache)
+        except FileNotFoundError as exc:
+            ares = {"id": asm.get("id", "<unknown>"), "verdict": "VETO", "solids": 0, "bbox_overlapping_pairs_checked": 0, "hits": [], "errors": [f"MISSING_STEP_FILE: {exc}"]}
         asm_results.append(ares)
         tag = "PASS" if ares["verdict"] == "PASS" else "VETO"
         if ares["verdict"] != "PASS":
@@ -589,7 +601,7 @@ def main():
     total_checks = len(results) + len(sweep_results) + len(mech_results) + len(asm_results)
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.3.0",
+        "version": "1.5.1",
         "manifest": manifest_path,
         "total_checks": total_checks,
         "total_joints": len(results),

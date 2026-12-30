@@ -1,6 +1,6 @@
-# Gouvernance & Routage — CAD Engineering Studio (`v3.1`)
+# Gouvernance & Routage — CAD Engineering Studio (`v3.2`)
 
-Glossaire de gouvernance commun. Tout le savoir-faire technique détaillé vit dans les **17 agents spécialisés (`agents/*.md`)** et les **skills (`skills/*/SKILL.md`)** : ne jamais dupliquer de recettes techniques ici.
+Glossaire commun. Tout le savoir-faire détaillé vit dans les **17 agents (`agents/*.md`)** et les **skills (`skills/*/SKILL.md`)** : ne jamais dupliquer de recettes ici.
 
 ## 1. Qui Décide Quoi (Table de Délégation)
 
@@ -28,5 +28,5 @@ Glossaire de gouvernance commun. Tout le savoir-faire technique détaillé vit d
 
 1. **100 % SolidCraft MCP Natif (`0` FreeCAD CAO)** : esquisses `0 Fix/0 DOF`, **1 Corps Maître → `solid.split`** pour peaux jointives, budget **`≤ 50` features**, zéro *metric-hacking*. *(Seuls les auditeurs lecture seule DFM/DFA et `gmsh`/`ccx` restent externes sur les `.step`.)*
 2. **Checkpoints Progressifs & Micro-Points `✅ / ❌ / ➡️`** : **CP1** (Master Sketches multi-vues/coupes + mobiles) → **CP2** (Corps Maître + Split nu brillant/Zébrure) → **Micro-points** (`1–2` images + 3 lignes) entre itérations → **CP3** (livraison certifiée).
-3. **Verrou Runtime (`hooks.json` + `run_cad_gates.py v2.1.0`) + Agent #17** : `hooks/cad_workflow_guard.py` **bloque physiquement** SolidCraft GUI, PDF/ZIP et `Stop` tant que chaque `.step` modifié n'a pas `run_cad_gates.py --require-dfa --require-reviews` (ou `--fast-track` retouche) `EXIT 0` (`SHA-256`) + invocations post-modif de `cad-expert-zebra-surface` et `cad-workflow-retrospective`.
-4. **Hygiène & Vitesse** : RAM libre `≥ 15 %`, ne jamais toucher `*.bak*`, web bas débit (`firecrawl_search` / `search_web`), zéro PDF/ZIP non demandé, **zéro polling `manage_task(status)` ou `schedule` en boucle** (le système réveille automatiquement à la fin d'une tâche/sous-agent).
+3. **Verrou Runtime (`hooks.json` + `run_cad_gates.py v2.1`) + Agent #17** : `cad_workflow_guard.py` bloque SolidCraft GUI, PDF/ZIP et `Stop` tant que chaque `.step` modifié n'a pas `run_cad_gates.py --require-dfa --require-reviews` (ou `--fast-track`) `EXIT 0` (`SHA-256`) + `cad-expert-zebra-surface` et `cad-workflow-retrospective`.
+4. **Hygiène & Vitesse** : RAM libre `≥ 15 %`, ne jamais toucher `*.bak*`, `1` seul builder SolidCraft MCP à la fois, zéro PDF/ZIP non demandé, **zéro polling `manage_task`/`schedule`** (réveil auto).

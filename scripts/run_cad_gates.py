@@ -177,12 +177,21 @@ def run_dfm_gate(project_dir, plan_path, parts, err, jobs=4, use_cache=True):
     return ok, {"status": "PASS" if ok else "VETO", "passed": passed, "cached": cached_hits, "total": len(parts), "failed": failed}
 
 
+def _joint_step_refs(j):
+    return (
+        list(j.get("host_steps", []))
+        + list(j.get("already_installed_steps", []))
+        + list(j.get("assembly_hardware_steps", []))
+        + list(j.get("shear_retainer_steps", []))
+    )
+
+
 def _part_matches_dfa(part, data):
     pid = part["part_id"]
     base = os.path.basename(part["step_file"])
     tokens = {pid, base, os.path.splitext(base)[0]}
     for j in data.get("joints", []):
-        if any(t in j.get("id", "") or any(t in s for s in j.get("host_steps", [])) for t in tokens):
+        if any(t in j.get("id", "") or any(t in s for s in _joint_step_refs(j)) for t in tokens):
             return True
     for sw in data.get("subassembly_sweeps", []):
         if any(
@@ -244,7 +253,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
         sub_joints = [
             j for j in data.get("joints", [])
             if any(
-                tok in j["id"] or any(tok in s for s in j.get("host_steps", []))
+                tok in j["id"] or any(tok in s for s in _joint_step_refs(j))
                 for tok in joint_filter
             )
         ]
