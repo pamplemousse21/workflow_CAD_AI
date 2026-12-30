@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Automated unit & adversarial test suite for `hooks/cad_workflow_guard.py` (v3.3.0).
-Verifies all 21 real-world, anti-cheating, auto-model-routing & context-guard
+Automated unit & adversarial test suite for `hooks/cad_workflow_guard.py` (v3.3.2).
+Verifies all 24 real-world, anti-cheating, auto-model-routing, anti-hang & context-guard
 scenarios against the exact Antigravity protojson stdin/stdout contract.
 """
 
@@ -540,7 +540,67 @@ def main():
         assert out_t21b == {}, f"T21b duplicated post-milestone compact nudge: {out_t21b}"
         print("[PASS] T21 Post-milestone /compact nudge OK (fires once on clean certification >= 120k)")
 
-        print("\n=== ALL 21/21 ADVERSARIAL, ROUTING & CONTEXT-GUARD TESTS PASSED ===")
+        # 22. Delivery package precision: read-only python zipfile inspecting `.sc` & built-in zip()
+        #     MUST be ALLOWED on dirty workspace, while real `zip -r` & ZipFile(...,'w') stay HARD-DENIED!
+        out_t22a, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {
+                "id": "t22a",
+                "name": "run_command",
+                "args": {"CommandLine": "python3 -c \"import zipfile; z=zipfile.ZipFile('Cover.sc','r'); print(list(zip([1,2],[3,4])), len(z.namelist()))\""},
+            },
+        }, pdata)
+        out_t22b, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {
+                "id": "t22b",
+                "name": "run_command",
+                "args": {"CommandLine": "python3 -c \"import zipfile; zipfile.ZipFile('Pack_V1.zip','w').write('a')\""},
+            },
+        }, pdata)
+        assert out_t22a == {"decision": "allow"}, f"T22a false positive on read-only zipfile/zip(): {out_t22a}"
+        assert out_t22b.get("decision") == "deny", f"T22b missed ZipFile('w'): {out_t22b}"
+        print("[PASS] T22 Delivery package precision OK (allows read-only .sc zipfile & zip(), denies ZipFile write)")
+
+        # 23. Anti-hang blocker on unbounded `find /` root crawls (catches 12-min /proc hangs!)
+        out_t23a, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t23a", "name": "run_command", "args": {"CommandLine": "PY=$(find / -name 'OCP' -type d 2>/dev/null | head -n1)"}},
+        }, pdata)
+        out_t23b, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t23b", "name": "run_command", "args": {"CommandLine": "find / -maxdepth 3 -name 'OCP' 2>/dev/null"}},
+        }, pdata)
+        out_t23c, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t23c", "name": "run_command", "args": {"CommandLine": "git commit -m 'block unbounded find / hangs'"}},
+        }, pdata)
+        assert out_t23a.get("decision") == "deny" and "cad-studio-occt-venv" in out_t23a.get("reason", ""), f"T23a failed: {out_t23a}"
+        assert out_t23b == {"decision": "allow"}, f"T23b wrongly blocked bounded find: {out_t23b}"
+        assert out_t23c == {"decision": "allow"}, f"T23c false positive on commit message: {out_t23c}"
+        print("[PASS] T23 Anti-hang blocker OK (denies unbounded find /, allows -maxdepth 3 & commit messages)")
+
+        # 24. Anti-reuse guard on send_message to a subagent that already hit CRITICAL budget (tier >= 2)
+        out_t24a, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t24a", "name": "send_message", "args": {"Recipient": "sub-ctx-1", "Message": "Do 3 more parts"}},
+        }, pdata)
+        out_t24b, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t24b", "name": "send_message", "args": {"Recipient": "sub-fresh-99", "Message": "Quick follow-up"}},
+        }, pdata)
+        assert out_t24a.get("decision") == "deny" and "VETO ANTI-TUNNEL SOUS-AGENT" in out_t24a.get("reason", ""), f"T24a failed: {out_t24a}"
+        assert out_t24b == {"decision": "allow"}, f"T24b wrongly blocked fresh subagent: {out_t24b}"
+        print("[PASS] T24 Anti-reuse guard OK (blocks send_message to tier-2 bloated subagent, allows fresh subagent)")
+
+        print("\n=== ALL 24/24 ADVERSARIAL, ROUTING, ANTI-HANG & CONTEXT-GUARD TESTS PASSED ===")
 
 
 if __name__ == "__main__":

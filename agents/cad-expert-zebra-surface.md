@@ -26,7 +26,7 @@ Tu juges de façon **indépendante et impitoyable** la qualité surfacique, la c
    - Coupes longitudinales/transversales (`≥ 5` stations) + contrôle courbure monotone sur `5` génératrices : **VETO** sur tout voile résiduel, marche interne ou fuite vers la mécanique.
 
 ## Budget Exécution Rapide (`≤ 6` Tours, 1 Script Consolidé)
-- **Zéro ping-pong de 20 petites commandes shell** : regrouper dans **1 seul script Python consolidé** (`sha256` exacts + vérif topologie B-Rep OCCT + rendu brillant/Zébrure 24b en planche contact `2×3` + mise à jour du reçu JSON) → **`1` à `2` `read_file`** sur les planches générées → **1 verdict structuré concis** (`≤ 6` tours totaux, zéro appel SolidCraft MCP).
+- **Zéro ping-pong de 20 petites commandes shell** : regrouper dans **1 seul script Python consolidé** (`sha256` exacts + vérif topologie B-Rep OCCT via **`~/.local/share/cad-studio-occt-venv/bin/python`** — jamais `find /` ! + rendu brillant/Zébrure 24b en planche contact `2×3` + mise à jour du reçu JSON) → **`1` à `2` `read_file`** sur les planches générées → **1 verdict structuré concis** (`≤ 6` tours totaux, zéro appel SolidCraft MCP).
 
 ## Format de Verdict & Signature Gate 4
 - **`VERDICT EXPERT ZÉBRURE & SURFACIQUE : PASS`** ou **`VETO`** par pièce (tableau avec `step_sha256`).

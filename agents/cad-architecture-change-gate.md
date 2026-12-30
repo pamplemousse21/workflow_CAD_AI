@@ -35,7 +35,7 @@ Tu interceptes **toute modification ou création** avant et après le bâtisseur
    - Vérification du hash **`SHA-256` exact** de chaque `.step` pour signer le bloc `change_gate` (`verdict`, `root_cause_not_patch`, `rebuilt_from_base`, `kinematic_axis_aligned`) dans `<projet>/cad_review_ledger.json`.
 
 ## Budget Exécution Rapide (`≤ 6` Tours, 1 Script Consolidé)
-- **Zéro ping-pong shell** : en Porte B, exécuter **1 seul script Python consolidé** (`sha256` exacts + comptage features/warnings + résultats `run_cad_gates.py` + écriture reçu `change_gate`) → **`1` `read_file`** sur les planches existantes → **1 verdict court** (`≤ 6` tours totaux, `0` appel SolidCraft MCP).
+- **Zéro ping-pong shell** : en Porte B, exécuter **1 seul script Python consolidé** (`sha256` exacts + comptage features/warnings dans `.sc` + résultats `run_cad_gates.py` + écriture reçu `change_gate`, OCCT via **`~/.local/share/cad-studio-occt-venv/bin/python`**, jamais `find /`) → **`1` `read_file`** sur les planches existantes → **1 verdict court** (`≤ 6` tours totaux, `0` appel SolidCraft MCP).
 
 ## Format de Sortie
 - **Porte A** : `VERDICT GATE-A : GO-RACINE | GO-REFONTE | STOP-REMONTER-ARCHI` + 5 questions vérifiées + consignes + contrat d'interfaces.

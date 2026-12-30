@@ -133,10 +133,15 @@ ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 CAD_EXT_RE = re.compile(r"\.(?:sc|step|stp)(?:$|['\"\s])", re.IGNORECASE)
 SOLIDCRAFT_HEADLESS_TOKS = {"--cli", "--headless", "--version", "--help", "mcp", "serve"}
 SHELL_WRAPPERS = {"nohup", "env", "setsid", "nice", "ionice", "sudo", "exec", "command"}
-DELIVERY_PACKAGE_RE = re.compile(
-    r"(?:\bzip\b|\bzipfile\b|Pack_Complet[^\s'\"]*\.zip|Dossier_[^\s'\"]*\.pdf|Livraison[^\s'\"]*\.(?:zip|pdf))",
+DELIVERY_NAME_RE = re.compile(
+    r"(?:Pack_Complet[^\s'\"]*\.zip|Dossier_[^\s'\"]*\.pdf|Livraison[^\s'\"]*\.(?:zip|pdf))",
     re.IGNORECASE,
 )
+ZIPFILE_WRITE_RE = re.compile(
+    r"(?:ZipFile\s*\([^)]*['\"][wax]['\"]|shutil\.make_archive\s*\()",
+    re.IGNORECASE,
+)
+ROOT_FIND_RE = re.compile(r"(?:^|[;&|(\s])find\s+/(\s|$)", re.IGNORECASE)
 TAMPER_CMD_RE = re.compile(
     r"(?:\.cad_gates_certified\.json|guard_state)",
     re.IGNORECASE,
@@ -247,6 +252,108 @@ def is_gui_launch_command(cmd, _depth=0):
             for j, arg in enumerate(rest):
                 if arg in ("-c", "-lc", "-ic") and j + 1 < len(rest):
                     if is_gui_launch_command(rest[j + 1], _depth + 1):
+                        return True
+    return False
+
+
+def is_delivery_package_command(cmd, _depth=0):
+    """
+    Detect actual creation of final delivery ZIP/PDF archives while avoiding false
+    positives on read-only Python `zipfile.ZipFile(..., 'r')` (e.g. inspecting `.sc`
+    files), Python built-in `zip(...)`, or `unzip -l` / `ls` / `pdfinfo`.
+    """
+    if not cmd or _depth > 2:
+        return False
+    if ZIPFILE_WRITE_RE.search(cmd):
+        return True
+    if DELIVERY_NAME_RE.search(cmd):
+        stripped = cmd.strip()
+        if not stripped.startswith(("unzip -l", "ls ", "pdfinfo", "stat ", "sha256sum ")):
+            if WRITE_OP_RE.search(cmd) or any(tok in cmd for tok in ("weasyprint", "reportlab", "fpdf", "wkhtmltopdf", "pandoc", "matplotlib", "PdfPages")):
+                return True
+    for raw_seg in split_shell_segments(cmd):
+        seg = raw_seg.strip().lstrip("(").strip()
+        if not seg:
+            continue
+        try:
+            tokens = shlex.split(seg, posix=True)
+        except ValueError:
+            tokens = seg.split()
+        idx = 0
+        while idx < len(tokens):
+            tok = tokens[idx]
+            if ENV_ASSIGN_RE.match(tok):
+                idx += 1
+                continue
+            base = os.path.basename(tok).lower()
+            if base in SHELL_WRAPPERS:
+                idx += 1
+                continue
+            if base == "timeout" and idx + 1 < len(tokens):
+                idx += 2
+                continue
+            break
+        if idx >= len(tokens):
+            continue
+        exe_base = os.path.basename(tokens[idx]).lower()
+        rest = tokens[idx + 1:]
+        if exe_base == "zip":
+            return True
+        if exe_base in ("sh", "bash", "zsh", "dash"):
+            for j, arg in enumerate(rest):
+                if arg in ("-c", "-lc", "-ic") and j + 1 < len(rest):
+                    if is_delivery_package_command(rest[j + 1], _depth + 1):
+                        return True
+    return False
+
+
+def is_unsafe_root_find(cmd, _depth=0):
+    """Detect actual unbounded `find /` commands (including inside `$()` or `bash -c`) without matching quoted text like git commit messages."""
+    if not cmd or _depth > 2:
+        return False
+    # Check command substitutions `$(find / ...)` or backticks directly
+    for sub_m in re.finditer(r"\$\(\s*([^)]+)\)", cmd):
+        if is_unsafe_root_find(sub_m.group(1), _depth + 1):
+            return True
+    for raw_seg in split_shell_segments(cmd):
+        seg = raw_seg.strip().lstrip("(").strip()
+        if not seg:
+            continue
+        try:
+            tokens = shlex.split(seg, posix=True)
+        except ValueError:
+            tokens = seg.split()
+        idx = 0
+        while idx < len(tokens):
+            tok = tokens[idx]
+            if ENV_ASSIGN_RE.match(tok):
+                idx += 1
+                continue
+            base = os.path.basename(tok).lower()
+            if base in SHELL_WRAPPERS:
+                idx += 1
+                continue
+            if base == "timeout" and idx + 1 < len(tokens):
+                idx += 2
+                continue
+            break
+        if idx >= len(tokens):
+            continue
+        exe_base = os.path.basename(tokens[idx]).lower()
+        rest = tokens[idx + 1:]
+        if exe_base == "find":
+            if "/" in rest:
+                has_safe_depth = False
+                for j, a in enumerate(rest):
+                    if a == "-maxdepth" and j + 1 < len(rest) and rest[j + 1] in ("1", "2", "3", "4"):
+                        has_safe_depth = True
+                        break
+                if not has_safe_depth:
+                    return True
+        elif exe_base in ("sh", "bash", "zsh", "dash"):
+            for j, arg in enumerate(rest):
+                if arg in ("-c", "-lc", "-ic") and j + 1 < len(rest):
+                    if is_unsafe_root_find(rest[j + 1], _depth + 1):
                         return True
     return False
 
@@ -925,6 +1032,23 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
                 return {"decision": "allow", "overwrite": {"Model": "pro"}}
         return {"decision": "allow"}
 
+    # 0b. Anti-reuse guard on send_message to a subagent that already hit CRITICAL budget (tier >= 2)
+    if tname == "send_message":
+        recipient = str(args.get("Recipient") or "").strip()
+        if recipient:
+            cs = state.get("conv_state") or {}
+            rec_entry = cs.get(recipient) if isinstance(cs, dict) else None
+            if isinstance(rec_entry, dict) and int(rec_entry.get("sub_budget_tier") or 0) >= 2:
+                return {
+                    "decision": "deny",
+                    "reason": (
+                        f"VETO ANTI-TUNNEL SOUS-AGENT : le sous-agent `{recipient[:8]}` a déjà atteint son budget critique "
+                        f"(≥ {SUBAGENT_STEPS_CRIT} steps ou ≥ {SUBAGENT_CTX_CRIT_TOKENS // 1000}k tokens). "
+                        "Clôture-le (`manage_subagents kill`) et délègue cette nouvelle passe à un sous-agent NEUF via `invoke_subagent`."
+                    ),
+                }
+        return {"decision": "allow"}
+
     # 1. Anti-tampering on write_file / edit_file
     if tname in ("write_file", "edit_file"):
         target_path = str(args.get("Path") or args.get("path") or "")
@@ -953,6 +1077,17 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
             ),
         }
 
+    # 2b. Anti-hang blocker on unbounded `find /` filesystem crawls (hangs 10+ min!)
+    if is_unsafe_root_find(cmd):
+        return {
+            "decision": "deny",
+            "reason": (
+                "VETO ANTI-GEL : `find /` sans `-maxdepth 1..4` gèle 10+ minutes sur `/proc`/`/sys`/`/mnt`. "
+                "Pour l'interpréteur Python OCCT pur, utiliser directement `~/.local/share/cad-studio-occt-venv/bin/python` "
+                "(`$CAD_OCCT_PYTHON`) ou `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py`."
+            ),
+        }
+
     # Fast path for pure read-only commands
     if is_readonly_command(cmd):
         return {"decision": "allow"}
@@ -963,7 +1098,7 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
 
     # 3. Check if command attempts SolidCraft GUI launch or final delivery packaging (ALWAYS workspace-wide!)
     is_gui_launch = is_gui_launch_command(cmd)
-    is_delivery_pkg = bool(DELIVERY_PACKAGE_RE.search(cmd)) and not cmd.strip().startswith(("unzip -l", "ls ", "pdfinfo"))
+    is_delivery_pkg = is_delivery_package_command(cmd)
 
     if is_gui_launch or is_delivery_pkg:
         if has_explicit_user_override(payload):

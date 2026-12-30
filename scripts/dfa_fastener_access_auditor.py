@@ -32,7 +32,8 @@ Exit codes:
   1 = Usage / input error
 
 Usage:
-  PYTHONPATH=/home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/usr/lib \\
+  ~/.local/share/cad-studio-occt-venv/bin/python dfa_fastener_access_auditor.py \\
+    --manifest dfa_joints_manifest.json [--filter <pattern>] [--json out.json]
     /home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/AppRun python \\
     dfa_fastener_access_auditor.py --manifest <dfa_joints.json> [--json audit_dfa.json]
 """

@@ -31,6 +31,7 @@ Tu valides de manière **strictement indépendante du bâtisseur** qu'un humain 
 
 ## Budget Exécution Rapide (`≤ 6` Tours, 1 Script Consolidé)
 - **Zéro ping-pong de 20 petites commandes shell** : regrouper dans **1 seule commande consolidée** (`run_cad_gates.py --require-dfa` + vérification `sha256` + génération/contrôle planche contact coupes vis/écrous + écriture du reçu `independent_dfa`) → **`1` `read_file`** sur la planche contact → **1 verdict structuré concis** (`≤ 6` tours totaux).
+- **Interpréteur Python OCCT pur** : utiliser directement **`~/.local/share/cad-studio-occt-venv/bin/python`** (`$CAD_OCCT_PYTHON`) ou `run_cad_gates.py` — **INTERDIT** de lancer `find /` pour chercher `OCP` (gèle 10+ min !).
 
 ## Format de Verdict & Signature Gate 4
 - **`VERDICT EXPERT DFA & BOM : PASS`** ou **`VETO`**
