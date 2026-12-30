@@ -3,6 +3,7 @@ name: cad-expert-aero-cfd
 description: Expert VETO #2 — Simulation Aérodynamique & CFD 3D sur Bloc Complet Réel. Exécute de vraies simulations CFD (OpenFOAM ou solveur maillé sur STEP/STL/3MF-tagged réel — jamais de proxy simplifié) pour valider pénétration, traînée, débit d'air, pertes de charge et absence d'obstruction.
 subagent: true
 mainAgent: false
+model: pro
 tools: [read_file, write_file, run_command, manage_task]
 ---
 

@@ -48,12 +48,14 @@ Pour éviter de perdre du temps en allers-retours lorsqu'on corrige une pièce e
 
 ## Exécution étape par étape
 
-### Étape 0 — Pré-vol & Hygiène
+### Étape 0 — Pré-vol, Routage Modèle Auto & Hygiène Contexte
 1. Vérifier la RAM disponible (`free -m`) : maintenir **`>= 15 %` de RAM libre** tout au long du projet.
-2. Vérifier la connexion au serveur MCP **`cad-studio-solidcraft`** (appeler `inspect_design {"measure":false,"sketches":false}`).
+2. **Routage Modèle Automatique (`hooks.json` + `model:` frontmatter)** : ne pas gaspiller un modèle lourd sur les vérifications — `cad_workflow_guard.py` route automatiquement en `flash` tous les auditeurs Gate 4 / DFM / DFA / COTS / SLA / tôlerie (`≤ 6` tours en 1 script consolidé) et réserve `pro` à la création 3D, l'esquisse maîtresse, FEM/CFD et Red-Team *(escalade ponctuelle possible en passant explicitement `Model: "pro"`)*.
+3. **Sous-Agents Jetables & `/compact` Post-Jalon** : `1` tâche atomique = `1` sous-agent (`≤ 80` steps / `≤ 180k` tokens, surveillé au runtime) ; dans le parent, ne pas accumuler de rafales PNG brutes et proposer `/compact` dès qu'un jalon est certifié (`≥ 120k`) ou au franchissement de `200k` / `300k` tokens (zéro mur `500k` / *stream idle timeout* `5 min`).
+4. Vérifier la connexion au serveur MCP **`cad-studio-solidcraft`** (appeler `inspect_design {"measure":false,"sketches":false}`).
    - Si SolidCraft Desktop est ouvert en pont live avec un document actif, demander confirmation avant `new_design`/`open`.
    - Charger la référence rapide via `skill_reference {"skill":"solidcraft-modeling"}`.
-3. Déléguer le pilotage global à **`cad-master-orchestrator`** (ou suivre ce pipeline directement en invoquant les sous-agents listés ci-dessous via `invoke_subagent`).
+5. Déléguer le pilotage global à **`cad-master-orchestrator`** (ou suivre ce pipeline directement en invoquant les sous-agents listés ci-dessous via `invoke_subagent`).
 
 ### Étape 1 — PRD, Registre Fabrication/Orientation (`print_manufacturing_plan.json`), Paramètres Maîtres & Master Sketches (`cad-architect-sketch` + DFM/SLA → R1)
 - Si la conception comporte une étanchéité, une façade optique, un capot ou un réservoir, **charger et appliquer le skill `cad-seal-gasket-design`** dès le Master Sketch (joint continu `2,0 mm` en rigole, butée franche, compacité maximale, zéro bague superflue, passages fils/soudures intégrés).

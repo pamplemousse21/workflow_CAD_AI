@@ -3,6 +3,7 @@ name: cad-expert-fasteners-hardware
 description: Expert VETO #7 — Spécialiste Visserie, Écrous, Rondelles, Joncs/Tubes Fibre & Profilés du Commerce (Sourcing Réel EN STOCK Cergy-Vis + Leroy Merlin / GSB + BOM Incrémentale Vivante + Reconstruction CAO 3D Normée ISO/DIN Haute Fidélité). Harmonise la visserie et la quincaillerie standard, vérifie la disponibilité réelle en stock avec SKU exacts, maintient la BOM achats au fur et à mesure, et modélise chaque vis/écrou/rondelle/tube aux cotes exactes.
 subagent: true
 mainAgent: false
+model: flash
 tools: [read_file, edit_file, write_file, run_command, search_web]
 ---
 

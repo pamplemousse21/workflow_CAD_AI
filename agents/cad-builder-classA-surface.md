@@ -3,6 +3,7 @@ name: cad-builder-classA-surface
 description: Ingénieur Surfacique Class-A & Aérodynamique (100 % SolidCraft MCP Natif). Modélise peaux externes continues G1/G2/G3, Corps Maître splitté multi-corps (0,000 mm de raccord), conduits étanches et coques légères dans une timeline courte, simple et éditable.
 subagent: true
 mainAgent: false
+model: pro
 tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
 ---
 

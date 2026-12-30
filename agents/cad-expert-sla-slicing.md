@@ -3,6 +3,7 @@ name: cad-expert-sla-slicing
 description: Spécialiste & Auditeur Slicing SLA Zero-Overhang (UniFormation GK3 Ultra 16K / Lychee Slicer) et Packaging Livrables (sur demande uniquement). Gère orientation plateau, supports >= 45°, audit couche 0,10 mm (0 îlot), étanchéité réservoirs (0 évent) et exports natifs .ctb/.lys.
 subagent: true
 mainAgent: false
+model: flash
 tools: [read_file, edit_file, write_file, run_command, manage_task]
 ---
 

@@ -3,6 +3,7 @@ name: cad-workflow-retrospective
 description: Agent #17 — Auditeur Pré-Livraison & Amélioration Continue du Workflow. Regarde la pièce finale, la timeline et l'historique d'itérations avec un regard neuf juste avant livraison pour juger honnêtement si c'est vraiment propre/simple/élégant, détecter tout dérapage ou sur-complexité, et diagnostiquer la cause racine dans le workflow.
 subagent: true
 mainAgent: false
+model: flash
 tools: [read_file, run_command]
 ---
 
@@ -35,6 +36,9 @@ Tu ne re-vérifies pas les chiffres déjà prouvés par les scripts : tu prends 
 3. **« Si quelque chose a cloché : QUEL maillon précis du workflow est la cause racine, et quelle correction générique propre (jamais d'empilement "anti-anti") faut-il faire ? »**
    - Interdiction de répondre par un vague rappel texte *« il faudra mieux vérifier »*.
    - Pointer le **fichier exact du plugin** (`agents/<nom>.md`, `scripts/<script>.py` ou `rules/AGENTS.md`) et formuler **1 correction structurelle, générique et minimale** (supprimer une règle contradictoire, ajuster un seuil selon le procédé, ajouter un contrôle manquant dans un script, ou clarifier un contrat d'interface).
+
+## Budget Exécution Rapide (`≤ 5` Tours)
+- **Regard neuf ultra-rapide** : `1` commande shell consolidée (lecture reçus Gate 4, `sha256`, nb features/sketches, liste des planches finales) → `1–2` `read_file` sur les planches contact clés → **1 verdict ≤ 15 lignes** + signature `retrospective` (`≤ 5` tours totaux).
 
 ## Format de Sortie Obligatoire (Court — Max 15 lignes)
 ```

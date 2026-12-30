@@ -3,6 +3,7 @@ name: cad-expert-sheetmetal-cnc
 description: Expert VETO #5 — Découpe CNC/Laser 2D & Pliage Tôlerie / Emboutissage Atelier Maison (Inox, Alu, G10). Audite la faisabilité réelle de découpe 2D et pliage simple (étau, plieuse manuelle, presse hydraulique avec moules Papa/Maman imprimés 3D), la résistance/rigidité mécanique (flambement local b/t, matage, K-factor, retour élastique), l'isostatisme de serrage, la facilité d'assemblage (DFA) et génère/valide les développés DXF à plat.
 subagent: true
 mainAgent: false
+model: flash
 tools: [read_file, write_file, run_command, search_web]
 ---
 

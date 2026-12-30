@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Non-Bypassable Runtime Workflow Guard (v3.2.2)
+CAD Engineering Studio — Non-Bypassable Runtime Workflow Guard (v3.3.0)
 =======================================================================
 100 % domain-agnostic Antigravity lifecycle hook (`hooks.json`) that makes
-short-circuiting CAD quality gates technically impossible:
+short-circuiting CAD quality gates, wasting xhigh models on read-only audits,
+and spiraling into 500k-token context rot technically preventable:
 
   1. PostToolUse (`run_command`, `call_mcp_tool`, `invoke_subagent`, `send_message`):
      - Detects any `.step` / `.stp` part created or modified in the workspace and
@@ -17,9 +18,14 @@ short-circuiting CAD quality gates technically impossible:
        `pre_cmd_ts`) and tracks `active_cad_convs` so sibling non-CAD
        conversations in the same workspace never corrupt the builder's state.
      - Reconciles dirty `.step` files against `<project>/.cad_gates_certified.json`
-       (written ONLY by `run_cad_gates.py EXIT 0`) + runtime reviewer timestamps.
+       (written ONLY by `run_cad_gates.py EXIT 0`) + runtime reviewer timestamps
+       and records `milestone_cleared_at` whenever a full certification completes.
 
-  2. PreToolUse (`run_command`, `write_file`, `edit_file`):
+  2. PreToolUse (`run_command`, `write_file`, `edit_file`, `invoke_subagent`):
+     - AUTO MODEL TIERING (`invoke_subagent`): Automatically rewrites `Model` via
+       `overwrite` when unset or `"inherit"`: routes read-only auditors/COTS/slicing
+       agents to `"flash"` (×5–10 faster) and upgrades deep 3D/FEM/CFD/Red-Team
+       agents to `"pro"` if parent runs on Flash, while preserving explicit overrides.
      - ANTI-TAMPER: Hard-denies any direct write/edit/delete of
        `.cad_gates_certified.json` or `guard_state/`.
      - DELIVERY BLOCKER (workspace-wide): Hard-denies launching SolidCraft GUI
@@ -32,10 +38,13 @@ short-circuiting CAD quality gates technically impossible:
      - Hard-blocks ending a turn (`{"decision": "continue"}`) if modified `.step`
        files remain uncertified and the agent is not waiting on a background subagent.
 
-  4. PreInvocation (`invocationNum == 0`):
+  4. PreInvocation (`invocationNum == 0`, plus O(1) context check every 10 calls):
      - Resets this conversation's `waiting_for_subagent` flag on each new
-       turn/wakeup and injects a single concise reminder (or anti-tunnel
-       circuit-breaker) for CAD-active conversations / subagents.
+       turn/wakeup and injects concise reminders or anti-tunnel circuit-breakers.
+     - CONTEXT & STEP BUDGET GUARD (< 3 ms tail-seek on `transcriptPath`):
+       warns subagents at >= 80/115 steps or >= 180k/250k tokens to hand off cleanly,
+       warns parents at >= 200k/300k tokens (and post-milestone at >= 120k) to run
+       `/compact`, and auto-resets thresholds once tokens drop below 120k.
 
 Strict protojson contract: ALWAYS exits 0 and writes valid camelCase JSON to stdout.
 """
@@ -83,6 +92,42 @@ REVIEWER_SUBAGENTS = {
     "cad-redteam-auditor",
     "cad-expert-materials-dfm",
 }
+
+# Automatic Model Tiering (PreToolUse overwrite on invoke_subagent when Model is unset/"inherit")
+FLASH_TIER_AGENTS = {
+    "cad-expert-zebra-surface",
+    "cad-expert-dfa-assembly-bom",
+    "cad-architecture-change-gate",
+    "cad-workflow-retrospective",
+    "cad-expert-materials-dfm",
+    "cad-expert-fasteners-hardware",
+    "cad-expert-sla-slicing",
+    "cad-expert-sheetmetal-cnc",
+    "cad-builder-cots",
+    "research",
+}
+
+PRO_TIER_AGENTS = {
+    "cad-architect-sketch",
+    "cad-builder-classA-surface",
+    "cad-builder-mechanical",
+    "cad-builder-harness-plumbing",
+    "cad-expert-fem-thermal",
+    "cad-expert-aero-cfd",
+    "cad-redteam-auditor",
+}
+
+# Context & Step Budget Thresholds (prevent 5m API stream timeouts & context rot)
+PARENT_CTX_WARN_TOKENS = 200_000
+PARENT_CTX_CRIT_TOKENS = 300_000
+PARENT_CTX_RESET_TOKENS = 120_000
+PARENT_MILESTONE_COMPACT_MIN_TOKENS = 120_000
+
+SUBAGENT_CTX_WARN_TOKENS = 180_000
+SUBAGENT_CTX_CRIT_TOKENS = 250_000
+SUBAGENT_STEPS_WARN = 80
+SUBAGENT_STEPS_CRIT = 115
+TRANSCRIPT_TAIL_BYTES = 262_144
 
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 CAD_EXT_RE = re.compile(r"\.(?:sc|step|stp)(?:$|['\"\s])", re.IGNORECASE)
@@ -304,14 +349,16 @@ def is_cad_active_conv(state, conv_id):
 
 def load_state(state_path):
     default = {
-        "version": "3.2.5",
+        "version": "3.3.0",
         "dirty_steps": {},
+        "certified_hashes": {},
         "invoked_reviewers": {},
         "active_cad_convs": [],
         "conv_state": {},
         "waiting_for_subagent": False,
         "pre_cmd_ts": 0.0,
         "last_scan_ts": 0.0,
+        "milestone_cleared_at": 0.0,
     }
     if not os.path.exists(state_path):
         return default
@@ -353,6 +400,152 @@ def is_subagent_session(payload):
         return obj.get("source") == "SYSTEM" and obj.get("type") == "SYSTEM_MESSAGE"
     except Exception:
         return False
+
+
+def read_transcript_metrics(transcript_path, initial_num_steps=0):
+    """
+    Fast O(1) tail-seek reader (< 3 ms) returning `(context_tokens, latest_step)`
+    from the Antigravity JSONL transcript. Resets `context_tokens` to 0 if a
+    compaction marker or `/compact` user request appears after the last
+    `PLANNER_RESPONSE`.
+    """
+    latest_step = int(initial_num_steps or 0)
+    if not transcript_path or not os.path.exists(transcript_path):
+        return 0, latest_step
+    try:
+        fsize = os.path.getsize(transcript_path)
+        if fsize <= 0:
+            return 0, latest_step
+        offset = max(0, fsize - TRANSCRIPT_TAIL_BYTES)
+        with open(transcript_path, "rb") as f:
+            if offset > 0:
+                f.seek(offset)
+            raw = f.read().decode("utf-8", errors="ignore")
+        lines = raw.splitlines()
+        if offset > 0 and len(lines) > 1:
+            lines = lines[1:]
+
+        ctx_tokens = 0
+        found_tokens = False
+        saw_step = False
+        for line in reversed(lines):
+            if not line.strip():
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if not saw_step and "step_index" in obj:
+                try:
+                    latest_step = max(latest_step, int(obj.get("step_index") or 0))
+                    saw_step = True
+                except Exception:
+                    pass
+            if not found_tokens:
+                stype = str(obj.get("type") or "").upper()
+                if "COMPACT" in stype or "CONTEXT_SUMMARY" in stype or "CHECKPOINT" in stype:
+                    return 0, latest_step
+                if stype == "USER_INPUT":
+                    content_low = str(obj.get("content") or "").lower()
+                    if "/compact" in content_low or "/compress" in content_low:
+                        return 0, latest_step
+                in_tok = int(obj.get("input_tokens") or 0)
+                cache_tok = int(obj.get("cache_read_tokens") or 0)
+                if in_tok > 0 or cache_tok > 0:
+                    ctx_tokens = in_tok + cache_tok
+                    found_tokens = True
+            if found_tokens and saw_step:
+                break
+        return ctx_tokens, latest_step
+    except Exception:
+        return 0, latest_step
+
+
+def evaluate_context_guard(payload, state, conv_id, is_sub, inv_num):
+    """
+    Evaluate context & step budgets for parent conversations and subagents.
+    Deduplicated per threshold tier in `conv_state[conv_id]` and automatically
+    reset once tokens drop below `PARENT_CTX_RESET_TOKENS` (e.g. after `/compact`).
+    Returns `(messages, state_changed)`.
+    """
+    ctx_tokens, latest_step = read_transcript_metrics(
+        payload.get("transcriptPath"),
+        payload.get("initialNumSteps", 0),
+    )
+    c_entry = get_conv_entry(state, conv_id)
+    changed = False
+    messages = []
+
+    if is_sub:
+        tier = 0
+        if ctx_tokens >= SUBAGENT_CTX_CRIT_TOKENS or latest_step >= SUBAGENT_STEPS_CRIT:
+            tier = 2
+        elif ctx_tokens >= SUBAGENT_CTX_WARN_TOKENS or latest_step >= SUBAGENT_STEPS_WARN:
+            tier = 1
+        prev_tier = int(c_entry.get("sub_budget_tier") or 0)
+        if tier == 0 and prev_tier != 0:
+            c_entry["sub_budget_tier"] = 0
+            changed = True
+        elif tier > prev_tier:
+            c_entry["sub_budget_tier"] = tier
+            changed = True
+            tok_k = ctx_tokens // 1000
+            if tier == 2:
+                messages.append(
+                    f"[BUDGET SOUS-AGENT CRITIQUE (2/2) — {latest_step} steps / {tok_k}k tokens] "
+                    "Risque élevé de context rot & latence ×5. STOP immédiat : sauvegarde les fichiers en cours, "
+                    "écris un bilan structuré court au parent et rends la main maintenant (le parent lancera un sous-agent neuf pour la suite)."
+                )
+            else:
+                messages.append(
+                    f"[BUDGET SOUS-AGENT (1/2) — {latest_step} steps / {tok_k}k tokens] "
+                    "Termine uniquement l'opération atomique en cours, regroupe tes vérifications dans 1 script Python compact, "
+                    "sauvegarde et rends la main au parent sans empiler d'autres lots."
+                )
+        return messages, changed
+
+    # Parent conversation context guard
+    tier = 0
+    if ctx_tokens >= PARENT_CTX_CRIT_TOKENS:
+        tier = 2
+    elif ctx_tokens >= PARENT_CTX_WARN_TOKENS:
+        tier = 1
+    prev_tier = int(c_entry.get("parent_ctx_tier") or 0)
+
+    if ctx_tokens < PARENT_CTX_RESET_TOKENS and prev_tier != 0:
+        c_entry["parent_ctx_tier"] = 0
+        changed = True
+    elif tier > prev_tier:
+        c_entry["parent_ctx_tier"] = tier
+        changed = True
+        tok_k = ctx_tokens // 1000
+        if tier == 2:
+            messages.append(
+                f"[ALERTE CONTEXTE CRITIQUE — {tok_k}k tokens] Risque fort de stream idle timeout (5 min) et d'hallucination ! "
+                "STOP : ne lance aucune nouvelle phase ni lecture PNG brute. Clôture proprement l'étape en cours, "
+                "enregistre l'état sur disque et demande immédiatement à l'utilisateur d'exécuter `/compact [prochaine étape]`."
+            )
+        else:
+            messages.append(
+                f"[GARDE CONTEXTE — {tok_k}k tokens] Garde les réponses/sorties shell compactes, délègue les audits "
+                "et lectures visuelles aux sous-agents Flash (auto-routés par hook), et prévois de proposer `/compact` "
+                "à l'utilisateur dès la fin du jalon en cours."
+            )
+
+    # Post-milestone compaction nudge (once per cleared certification milestone when context >= 120k)
+    if inv_num == 0 and tier < 2 and is_cad_active_conv(state, conv_id):
+        ms_ts = float(state.get("milestone_cleared_at") or 0.0)
+        last_ms = float(c_entry.get("last_milestone_compact_ts") or 0.0)
+        if ms_ts > last_ms and ctx_tokens >= PARENT_MILESTONE_COMPACT_MIN_TOKENS:
+            c_entry["last_milestone_compact_ts"] = ms_ts
+            changed = True
+            tok_k = ctx_tokens // 1000
+            messages.append(
+                f"[JALON CERTIFIÉ — COMPACTAGE RECOMMANDÉ ({tok_k}k tokens)] Le lot CAO vient d'être certifié (0 pièce dirty). "
+                "Recommande à l'utilisateur d'exécuter `/compact` avant d'attaquer la prochaine grosse tâche pour garder une session rapide et sans context rot."
+            )
+
+    return messages, changed
 
 
 def has_explicit_user_override(payload):
@@ -489,6 +682,7 @@ def reconcile_dirty_steps(state, roots, now):
     invoked = state.get("invoked_reviewers", {})
     uncertified = []
     to_delete = []
+    certified_cleared = 0
 
     for ap, info in list(dirty.items()):
         if not os.path.exists(ap):
@@ -551,6 +745,8 @@ def reconcile_dirty_steps(state, roots, now):
 
         if not missing:
             to_delete.append(ap)
+            state.setdefault("certified_hashes", {})[ap] = cur_sha
+            certified_cleared += 1
         else:
             uncertified.append({
                 "path": ap,
@@ -563,6 +759,9 @@ def reconcile_dirty_steps(state, roots, now):
 
     for ap in to_delete:
         dirty.pop(ap, None)
+
+    if certified_cleared > 0 and not dirty:
+        state["milestone_cleared_at"] = now
 
     return uncertified
 
@@ -591,6 +790,7 @@ def format_block_reason(context_label, uncertified):
 def ingest_recent_steps(state, roots, now, since_ts, conv_id=None):
     modified = scan_modified_steps(roots, since_ts)
     dirty = state.setdefault("dirty_steps", {})
+    cert_hashes = state.setdefault("certified_hashes", {})
     found_new = 0
     for ap, _mtime in modified:
         if is_ignored_step_path(ap, roots):
@@ -600,7 +800,10 @@ def ingest_recent_steps(state, roots, now, since_ts, conv_id=None):
         except OSError:
             continue
         prev = dirty.get(ap)
+        if not prev and cert_hashes.get(ap) == cur_sha:
+            continue
         if not prev or prev.get("sha256") != cur_sha:
+            cert_hashes.pop(ap, None)
             by_conv = dict(prev.get("edit_counts_by_conv") or {}) if prev else {}
             if conv_id and conv_id != "_default":
                 by_conv[conv_id] = int(by_conv.get(conv_id, 0)) + 1
@@ -621,11 +824,20 @@ def ingest_recent_steps(state, roots, now, since_ts, conv_id=None):
 
 def handle_pre_invocation(payload, state, state_path, roots, now):
     inv_num = int(payload.get("invocationNum", 0))
-    if inv_num != 0:
-        return {}
-
     conv_id = get_conv_id(payload)
     is_sub = is_subagent_session(payload)
+
+    # Fast mid-turn check every 10 model calls (0 ms on 90% of calls, < 3 ms every 10th)
+    if inv_num != 0:
+        if inv_num % 10 != 0:
+            return {}
+        ctx_msgs, ctx_changed = evaluate_context_guard(payload, state, conv_id, is_sub, inv_num)
+        if ctx_changed:
+            save_state(state_path, state)
+        if ctx_msgs:
+            return {"injectSteps": [{"systemMessage": {"systemMessage": m}} for m in ctx_msgs]}
+        return {}
+
     changed = False
     if is_conv_waiting(state, conv_id):
         set_conv_waiting(state, conv_id, False)
@@ -638,12 +850,17 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
         changed = True
 
     uncertified = reconcile_dirty_steps(state, roots, now)
+    ctx_msgs, ctx_changed = evaluate_context_guard(payload, state, conv_id, is_sub, inv_num)
+    if ctx_changed:
+        changed = True
     if changed or state.get("dirty_steps"):
         save_state(state_path, state)
 
+    inject = [{"systemMessage": {"systemMessage": m}} for m in ctx_msgs]
+
     # Do not spam unrelated non-CAD sibling main conversations sharing the same workspace
     if not is_sub and not is_cad_active_conv(state, conv_id):
-        return {}
+        return {"injectSteps": inject} if inject else {}
 
     # Anti-tunnel circuit-breaker:
     # - In a subagent: fire ONLY on .step files that THIS subagent itself re-exported >= 4 times
@@ -675,7 +892,8 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
                 "STOP aux micro-ajustements essais/erreurs (±1–2 mm) en 3D ! "
                 "Calculez la chaîne de cotes exacte dans `00_Master_Parameters.json` / Master Sketch ou escaladez à `cad-architecture-change-gate`."
             )
-            return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
+            inject.append({"systemMessage": {"systemMessage": msg}})
+            return {"injectSteps": inject}
 
     if uncertified and not is_sub:
         names = ", ".join(u["name"] for u in uncertified[:4])
@@ -684,8 +902,9 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
             f"({names}). Ouverture SolidCraft GUI, packaging et fin de tour restent verrouillés jusqu'à passage de "
             "cad-expert-zebra-surface + cad-workflow-retrospective + run_cad_gates.py (EXIT 0)."
         )
-        return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
-    return {}
+        inject.append({"systemMessage": {"systemMessage": msg}})
+
+    return {"injectSteps": inject} if inject else {}
 
 
 def handle_pre_tool_use(payload, state, state_path, roots, now):
@@ -693,6 +912,18 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
     tname = tc.get("name", "")
     args = tc.get("args") or {}
     conv_id = get_conv_id(payload)
+
+    # 0. Two-way Automatic Model Tiering on invoke_subagent (only when Model is unset/"inherit")
+    if tname == "invoke_subagent":
+        sub_type = str(args.get("TypeName") or "").strip()
+        req_model = str(args.get("Model") or "").strip().lower()
+        parent_model = str(payload.get("modelName") or "").strip().lower()
+        if req_model in ("", "inherit"):
+            if sub_type in FLASH_TIER_AGENTS:
+                return {"decision": "allow", "overwrite": {"Model": "flash"}}
+            if sub_type in PRO_TIER_AGENTS and "flash" in parent_model:
+                return {"decision": "allow", "overwrite": {"Model": "pro"}}
+        return {"decision": "allow"}
 
     # 1. Anti-tampering on write_file / edit_file
     if tname in ("write_file", "edit_file"):

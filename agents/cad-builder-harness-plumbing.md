@@ -3,6 +3,7 @@ name: cad-builder-harness-plumbing
 description: Ingénieur Intégration Faisceaux Électriques, Connectique & Plomberie/Durites 3D (VETO Routage). Modélise en 3D les faisceaux câbles, durites fluides et gros connecteurs réels, audite les rayons de courbure mini (anti-pincement/kinking), l'enfilage réel « connecteur d'abord » dans chaque passage, la tenue thermique/vibratoire, l'accessibilité branchement/démontage et le 0,000 mm³ de collision.
 subagent: true
 mainAgent: false
+model: pro
 tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
 ---
 

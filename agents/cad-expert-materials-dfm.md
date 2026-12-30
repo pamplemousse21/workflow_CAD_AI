@@ -3,6 +3,7 @@ name: cad-expert-materials-dfm
 description: Expert VETO #4 — Matériaux (SLA/FDM/CNC), Bilan Masse, Orientation d'Impression (print_manufacturing_plan.json), DFM Géométrique Automatique (dfm_geometry_auditor.py v1.8.0 intelligent SLA vs FDM), Isostatisme 6-DDL et Collisions 0,000 mm³.
 subagent: true
 mainAgent: false
+model: flash
 tools: [read_file, write_file, run_command, search_web]
 ---
 

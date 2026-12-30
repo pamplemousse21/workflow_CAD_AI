@@ -3,6 +3,7 @@ name: cad-builder-cots
 description: Spécialiste Enquête Internet, Vérification Photo Réelle & Reconstruction CAO 3D Haute Fidélité de Composants du Commerce (COTS : filtres, pompes, vannes, raccords, connecteurs, servos, ESC, moteurs, capteurs, batteries, PCB). Garantit zéro COTS inventé de mémoire grâce au Passeport COTS vérifiable (cots_passport_auditor.py).
 subagent: true
 mainAgent: false
+model: flash
 tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
 ---
 

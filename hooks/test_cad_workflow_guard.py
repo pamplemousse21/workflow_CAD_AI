@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Automated unit & adversarial test suite for `hooks/cad_workflow_guard.py` (v3.1.0).
-Verifies all 12 real-world & anti-cheating scenarios against the exact Antigravity
-protojson stdin/stdout contract.
+Automated unit & adversarial test suite for `hooks/cad_workflow_guard.py` (v3.3.0).
+Verifies all 21 real-world, anti-cheating, auto-model-routing & context-guard
+scenarios against the exact Antigravity protojson stdin/stdout contract.
 """
 
 import hashlib
@@ -388,9 +388,151 @@ def main():
         assert "CIRCUIT-BREAKER ANTI-TUNNEL" in json.dumps(out_par_cb1), f"T17c parent missed first CB milestone: {out_par_cb1}"
         out_par_cb2, _ = run_hook({**base, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
         assert "CIRCUIT-BREAKER ANTI-TUNNEL" not in json.dumps(out_par_cb2), f"T17d parent got duplicate CB spam: {out_par_cb2}"
-        print("[PASS] T17 Subagent anti-tunnel isolation & parent CB deduplication OK (17/17)")
+        print("[PASS] T17 Subagent anti-tunnel isolation & parent CB deduplication OK")
 
-        print("\n=== ALL 17/17 ADVERSARIAL & LIFECYCLE TESTS PASSED ===")
+        # 18. Two-way Automatic Model Tiering via PreToolUse overwrite on invoke_subagent:
+        #     - Pro parent calling auditor without Model or with Model="inherit" -> overwritten to "flash"
+        #     - Explicit Model="pro" escalation on auditor -> preserved untouched!
+        #     - Flash parent calling 3D builder without Model -> overwritten to "pro"
+        #     - Pro parent calling 3D builder without Model -> preserved untouched!
+        out_t18a, _ = run_hook({
+            **base,
+            "modelName": "gemini-4-neon-xhigh",
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t18a", "name": "invoke_subagent", "args": {"TypeName": "cad-expert-zebra-surface", "Role": "Zebra"}},
+        }, pdata)
+        assert out_t18a == {"decision": "allow", "overwrite": {"Model": "flash"}}, f"T18a failed: {out_t18a}"
+
+        out_t18b, _ = run_hook({
+            **base,
+            "modelName": "gemini-4-neon-xhigh",
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t18b", "name": "invoke_subagent", "args": {"TypeName": "cad-workflow-retrospective", "Role": "Retro", "Model": "inherit"}},
+        }, pdata)
+        assert out_t18b == {"decision": "allow", "overwrite": {"Model": "flash"}}, f"T18b failed: {out_t18b}"
+
+        out_t18c, _ = run_hook({
+            **base,
+            "modelName": "gemini-4-neon-xhigh",
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t18c", "name": "invoke_subagent", "args": {"TypeName": "cad-expert-zebra-surface", "Role": "ZebraEsc", "Model": "pro"}},
+        }, pdata)
+        assert out_t18c == {"decision": "allow"}, f"T18c broke explicit escalation: {out_t18c}"
+
+        out_t18d, _ = run_hook({
+            **base,
+            "modelName": "gemini-3-flash-preview",
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t18d", "name": "invoke_subagent", "args": {"TypeName": "cad-builder-mechanical", "Role": "Builder"}},
+        }, pdata)
+        assert out_t18d == {"decision": "allow", "overwrite": {"Model": "pro"}}, f"T18d failed: {out_t18d}"
+
+        out_t18e, _ = run_hook({
+            **base,
+            "modelName": "gemini-4-neon-xhigh",
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t18e", "name": "invoke_subagent", "args": {"TypeName": "cad-builder-classA-surface", "Role": "ClassA"}},
+        }, pdata)
+        assert out_t18e == {"decision": "allow"}, f"T18e should preserve pro parent: {out_t18e}"
+        print("[PASS] T18 Two-way Automatic Model Tiering OK (flash auditors, pro builders, explicit escalation preserved)")
+
+        # 19. Subagent Step & Context Budget Guard (mid-turn every 10 calls, deduplicated per tier)
+        sub_ctx_tr = os.path.join(tmp, "sub_ctx_transcript.jsonl")
+        make_transcript(sub_ctx_tr, is_subagent=True)
+        with open(sub_ctx_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 85, "type": "PLANNER_RESPONSE",
+                "input_tokens": 2000, "cache_read_tokens": 188000,
+            }) + "\n")
+        sub_ctx = {**base, "conversationId": "sub-ctx-1", "transcriptPath": sub_ctx_tr}
+        out_t19_skip, _ = run_hook({**sub_ctx, "hookEventName": "PreInvocation", "invocationNum": 11}, pdata)
+        assert out_t19_skip == {}, f"T19a should skip non-multiple of 10: {out_t19_skip}"
+        out_t19_w1, _ = run_hook({**sub_ctx, "hookEventName": "PreInvocation", "invocationNum": 10}, pdata)
+        assert "BUDGET SOUS-AGENT (1/2)" in json.dumps(out_t19_w1), f"T19b missed tier 1: {out_t19_w1}"
+        out_t19_dup, _ = run_hook({**sub_ctx, "hookEventName": "PreInvocation", "invocationNum": 20}, pdata)
+        assert out_t19_dup == {}, f"T19c duplicated tier 1: {out_t19_dup}"
+        with open(sub_ctx_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 120, "type": "PLANNER_RESPONSE",
+                "input_tokens": 3000, "cache_read_tokens": 255000,
+            }) + "\n")
+        out_t19_w2, _ = run_hook({**sub_ctx, "hookEventName": "PreInvocation", "invocationNum": 30}, pdata)
+        assert "BUDGET SOUS-AGENT CRITIQUE (2/2)" in json.dumps(out_t19_w2), f"T19d missed tier 2: {out_t19_w2}"
+        print("[PASS] T19 Subagent step & context budget guard OK (mid-turn tier 1/2 + deduplication)")
+
+        # 20. Parent Context Guard (200k warn -> 300k critical -> CHECKPOINT auto-reset -> re-arm after growth)
+        par_ctx_tr = os.path.join(tmp, "par_ctx_transcript.jsonl")
+        make_transcript(par_ctx_tr, is_subagent=False)
+        with open(par_ctx_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 40, "type": "PLANNER_RESPONSE",
+                "input_tokens": 4000, "cache_read_tokens": 211000,
+            }) + "\n")
+        par_ctx = {**base, "conversationId": "conv-ctx-parent", "transcriptPath": par_ctx_tr}
+        out_t20a, _ = run_hook({**par_ctx, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert "GARDE CONTEXTE" in json.dumps(out_t20a) and "215k" in json.dumps(out_t20a), f"T20a failed: {out_t20a}"
+        out_t20b, _ = run_hook({**par_ctx, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert out_t20b == {}, f"T20b duplicated tier 1: {out_t20b}"
+        with open(par_ctx_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 60, "type": "PLANNER_RESPONSE",
+                "input_tokens": 5000, "cache_read_tokens": 310000,
+            }) + "\n")
+        out_t20c, _ = run_hook({**par_ctx, "hookEventName": "PreInvocation", "invocationNum": 10}, pdata)
+        assert "ALERTE CONTEXTE CRITIQUE" in json.dumps(out_t20c) and "315k" in json.dumps(out_t20c), f"T20c failed: {out_t20c}"
+        # Antigravity real compaction writes CHECKPOINT carrying pre-compact token count!
+        with open(par_ctx_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 61, "type": "CHECKPOINT",
+                "input_tokens": 515000, "content": "# Resuming from a compaction",
+            }) + "\n")
+        out_t20d, _ = run_hook({**par_ctx, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert out_t20d == {}, f"T20d failed to reset on CHECKPOINT: {out_t20d}"
+        with open(par_ctx_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 90, "type": "PLANNER_RESPONSE",
+                "input_tokens": 4000, "cache_read_tokens": 206000,
+            }) + "\n")
+        out_t20e, _ = run_hook({**par_ctx, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert "GARDE CONTEXTE" in json.dumps(out_t20e) and "210k" in json.dumps(out_t20e), f"T20e did not re-arm after reset: {out_t20e}"
+        print("[PASS] T20 Parent context guard OK (200k warn, 300k critical, CHECKPOINT auto-reset & re-arm)")
+
+        # 21. Post-Milestone /compact Nudge when dirty_steps clears (1 -> 0) and context >= 120k
+        ws_ms = os.path.join(tmp, "ws_milestone")
+        proj_ms = os.path.join(ws_ms, "01_Block")
+        os.makedirs(proj_ms, exist_ok=True)
+        ms_tr = os.path.join(tmp, "ms_transcript.jsonl")
+        make_transcript(ms_tr, is_subagent=False)
+        with open(ms_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 50, "type": "PLANNER_RESPONSE",
+                "input_tokens": 5000, "cache_read_tokens": 140000,
+            }) + "\n")
+        ms_base = {
+            "conversationId": "conv-ms-1",
+            "workspacePaths": [ws_ms],
+            "cwd": ws_ms,
+            "transcriptPath": ms_tr,
+            "lastUserInput": "Certifie la pièce",
+        }
+        ms_step = os.path.join(proj_ms, "Block_V1.step")
+        run_hook({**ms_base, "hookEventName": "PreToolUse", "toolCall": {"id": "m1", "name": "run_command", "args": {"CommandLine": "python3 build.py"}}}, pdata)
+        with open(ms_step, "w", encoding="utf-8") as f:
+            f.write("ISO-10303-21; /* MS V1 */")
+        run_hook({**ms_base, "hookEventName": "PostToolUse", "toolCall": {"id": "m1", "name": "run_command", "args": {"CommandLine": "python3 build.py"}}}, pdata)
+        time.sleep(0.05)
+        with open(os.path.join(proj_ms, ".cad_gates_certified.json"), "w", encoding="utf-8") as f:
+            json.dump({"parts": {os.path.abspath(ms_step): {"part_id": "Block_V1", "sha256": sha256_file(ms_step), "verdict": "PASS", "internal_hidden": False}}}, f)
+        run_hook({**ms_base, "hookEventName": "PostToolUse", "toolCall": {"id": "m2", "name": "invoke_subagent", "args": {"TypeName": "cad-expert-zebra-surface", "Role": "Zebra"}}}, pdata)
+        run_hook({**ms_base, "hookEventName": "PostToolUse", "toolCall": {"id": "m3", "name": "invoke_subagent", "args": {"TypeName": "cad-workflow-retrospective", "Role": "Retro"}}}, pdata)
+        out_t21a, _ = run_hook({**ms_base, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        out_t21a_txt = json.dumps(out_t21a, ensure_ascii=False)
+        assert "JALON CERTIFIÉ — COMPACTAGE RECOMMANDÉ" in out_t21a_txt and "145k" in out_t21a_txt, f"T21a missed post-milestone compact nudge: {out_t21a}"
+        out_t21b, _ = run_hook({**ms_base, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert out_t21b == {}, f"T21b duplicated post-milestone compact nudge: {out_t21b}"
+        print("[PASS] T21 Post-milestone /compact nudge OK (fires once on clean certification >= 120k)")
+
+        print("\n=== ALL 21/21 ADVERSARIAL, ROUTING & CONTEXT-GUARD TESTS PASSED ===")
 
 
 if __name__ == "__main__":

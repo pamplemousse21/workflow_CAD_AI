@@ -1,8 +1,8 @@
 {
   "name": "cad-engineering-studio",
-  "displayName": "CAD Engineering Studio v3.2 (100 % SolidCraft Native + 17 Agents + Runtime Hooks)",
-  "version": "3.2.0",
-  "description": "Suite CAO/Méca/Surfacique/DFM/DFA/COTS/FEM/CFD/SLA 100 % SolidCraft MCP Natif (zéro FreeCAD CAO) à 17 agents spécialisés : méthode BE mécanique (Load-Path & pré-dim RDM 1D avant CP1, Séquence Plasturgie 4 temps anti-parois papier, table tolérances/retraits/anti-entaille SLA-FDM-CNC, ICD 00_Interface_Contract.json, calculateur déterministe gorges/vis), verrouillage runtime non-contournable (`hooks.json` + `cad_workflow_guard.py` + Circuit-Breaker Anti-Tunnel), runner parallèle `run_cad_gates.py v2.1.0` (8 workers DFM + sharding 4x DFA + cache SHA-256 + `--fast-track`), hygiène de contexte anti-context-rot et Agent #17 `cad-workflow-retrospective`.",
+  "displayName": "CAD Engineering Studio v3.3 (100 % SolidCraft Native + 17 Agents + Auto-Routing & Context Guard)",
+  "version": "3.3.0",
+  "description": "Suite CAO/Méca/Surfacique/DFM/DFA/COTS/FEM/CFD/SLA 100 % SolidCraft MCP Natif (zéro FreeCAD CAO) à 17 agents spécialisés : méthode BE mécanique (Load-Path & pré-dim RDM 1D avant CP1, Séquence Plasturgie 4 temps, table tolérances/retraits SLA-FDM-CNC, ICD 00_Interface_Contract.json, calculateur déterministe gorges/vis), verrouillage runtime non-contournable (`hooks.json` + `cad_workflow_guard.py v3.3` : auto-routage modèle bidirectionnel `flash`/`pro`, garde-fou contexte/steps anti-timeout `5 min` & rappel `/compact` post-jalon, Circuit-Breaker Anti-Tunnel), runner parallèle `run_cad_gates.py v2.1.2` (`--fast-track` + cache SHA-256) et Agent #17 `cad-workflow-retrospective`.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "pamplemousse21",
