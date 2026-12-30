@@ -1216,7 +1216,7 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
             "reason": (
                 "VETO ZÉRO-FREECAD (Invariant #1) : `freecadcmd` / FreeCAD est interdit lorsque le venv OCCT pur est installé. "
                 "Pour la métrologie/audit B-Rep en lecture seule, utilise directement `~/.local/share/cad-studio-occt-venv/bin/python` "
-                "avec `sys.path.insert(0, os.path.expanduser('~/.gemini/config/plugins/cad-engineering-studio/scripts')); import occt_backend as Part` "
+                "avec `sys.path.insert(0, os.path.expanduser('~/.gemini/config/plugins/cad-engineering-studio/scripts')); from occt_backend import App, Part` "
                 "(×5 plus rapide, zéro FreeCAD). Pour toute édition 3D, utilise SolidCraft MCP ou `solidcraft --cli run`."
             ),
         }

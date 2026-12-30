@@ -72,7 +72,7 @@ from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.ShapeAnalysis import ShapeAnalysis_Surface
-from OCP.STEPControl import STEPControl_Reader
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.TopAbs import (
     TopAbs_COMPOUND,
     TopAbs_EDGE,
@@ -955,6 +955,14 @@ class Shape:
             return True
         return False
 
+    def exportStep(self, path):
+        writer = STEPControl_Writer()
+        writer.Transfer(self._shape, STEPControl_AsIs)
+        status = writer.Write(str(path))
+        if status != IFSelect_RetDone:
+            raise RuntimeError(f"OCCT STEPControl_Writer failed ({status}) on {path}")
+        return path
+
     def tessellate(self, deflection=0.25):
         # Ensure clean mesh on a lightweight copy or directly on shape
         BRepMesh_IncrementalMesh(self._shape, float(deflection), False, 0.5, True)
@@ -1109,6 +1117,21 @@ class _PartNamespace:
         shp = reader.OneShape()
         return Shape(shp)
 
+    read_step = read
+
+    @staticmethod
+    def makeBox(dx, dy, dz, pnt=None):
+        if pnt is None:
+            p0 = gp_Pnt(0.0, 0.0, 0.0)
+        elif hasattr(pnt, "x"):
+            p0 = gp_Pnt(float(pnt.x), float(pnt.y), float(pnt.z))
+        else:
+            p0 = gp_Pnt(float(pnt[0]), float(pnt[1]), float(pnt[2]))
+        p1 = gp_Pnt(p0.X() + float(dx), p0.Y() + float(dy), p0.Z() + float(dz))
+        box = BRepPrimAPI_MakeBox(p0, p1)
+        box.Build()
+        return Solid(box.Solid())
+
     @staticmethod
     def Vertex(pt):
         v = BRepBuilderAPI_MakeVertex(gp_Pnt(pt.x, pt.y, pt.z)).Vertex()
@@ -1156,3 +1179,12 @@ class _PartNamespace:
 App = _AppNamespace
 FreeCAD = _AppNamespace
 Part = _PartNamespace
+
+# Top-level drop-in convenience aliases so BOTH `from occt_backend import App, Part`
+# AND `import occt_backend as Part` / `occt_backend.read_step(...)` work on first try.
+read = _PartNamespace.read
+read_step = _PartNamespace.read
+makeBox = _PartNamespace.makeBox
+makeCylinder = _PartNamespace.makeCylinder
+makePolygon = _PartNamespace.makePolygon
+makeCompound = _PartNamespace.makeCompound
