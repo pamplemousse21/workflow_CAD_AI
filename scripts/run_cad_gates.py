@@ -60,6 +60,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DFM_SCRIPT = os.path.join(SCRIPT_DIR, "dfm_geometry_auditor.py")
 DFA_SCRIPT = os.path.join(SCRIPT_DIR, "dfa_fastener_access_auditor.py")
 COTS_SCRIPT = os.path.join(SCRIPT_DIR, "cots_passport_auditor.py")
+OCCT_BACKEND = os.path.join(SCRIPT_DIR, "occt_backend.py")
 
 OCCT_VENV_PYTHON = os.environ.get(
     "CAD_OCCT_PYTHON",
@@ -136,6 +137,8 @@ def run_dfm_gate(project_dir, plan_path, parts, err, jobs=4, use_cache=True):
             cache = {}
 
     dfm_script_sha = sha256_file(DFM_SCRIPT) if os.path.exists(DFM_SCRIPT) else ""
+    if os.path.exists(OCCT_BACKEND):
+        dfm_script_sha += ":" + sha256_file(OCCT_BACKEND)
 
     def _audit_one(part):
         pid = part["part_id"]
@@ -235,9 +238,50 @@ def _part_matches_dfa(part, data):
     return False
 
 
-def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=None, dfa_jobs=4):
+def _extract_step_paths(obj, out_set):
+    if isinstance(obj, str):
+        low = obj.lower()
+        if low.endswith((".step", ".stp")):
+            out_set.add(obj)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            _extract_step_paths(v, out_set)
+    elif isinstance(obj, list):
+        for v in obj:
+            _extract_step_paths(v, out_set)
+
+
+def _resolve_dfa_step_path(project_dir, raw_path):
+    if os.path.isabs(raw_path):
+        return raw_path
+    return os.path.abspath(os.path.join(project_dir, raw_path))
+
+
+def _dfa_item_cache_key(project_dir, kind, item, dfa_code_sha, file_sha_memo):
+    refs = set()
+    _extract_step_paths(item, refs)
+    if not refs:
+        return None
+    h = hashlib.sha256()
+    h.update(dfa_code_sha.encode("utf-8"))
+    h.update(kind.encode("utf-8"))
+    h.update(json.dumps(item, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    for raw_ref in sorted(refs):
+        ap = _resolve_dfa_step_path(project_dir, raw_ref)
+        if not os.path.exists(ap):
+            return None
+        fsha = file_sha_memo.get(ap)
+        if fsha is None:
+            fsha = sha256_file(ap)
+            file_sha_memo[ap] = fsha
+        h.update(raw_ref.encode("utf-8"))
+        h.update(fsha.encode("utf-8"))
+    return h.hexdigest()
+
+
+def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=None, dfa_jobs=4, use_cache=True):
     manifest_path = os.path.join(project_dir, "dfa_joints_manifest.json")
-    print("\n=== [GATE 2/4] DFA Fastener Insertion, Open-Air Driver Corridor & 6-DOF Retention ===")
+    print("\n=== [GATE 2/4] DFA Fastener Insertion, Open-Air Driver Corridor & 6-DOF Retention (Cache SHA-256) ===")
     if not os.path.exists(manifest_path):
         if require_dfa:
             print(f"  [VETO] Manifeste DFA obligatoire manquant : {manifest_path}")
@@ -263,8 +307,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
             print(f"         - {pid} (ajoutez ses vis/écrous dans dfa_joints_manifest.json, ou `\"fastener_free\": true` dans le plan si sans vis)")
         return False, {"status": "VETO", "reason": "uncovered_dfa_parts", "uncovered": uncovered}
 
-    run_manifest = manifest_path
-    tmp_manifest = None
+    filtered_data = data
     if joint_filter:
         sub_joints = [
             j for j in data.get("joints", [])
@@ -305,78 +348,114 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
                 return False, {"status": "VETO", "reason": "0 matching DFA entries for --parts filter"}
             print(f"  [INFO] Aucun joint/sweep/mécanisme/assemblage DFA correspondant à {joint_filter} (mode non-bloquant).")
             return True, {"status": "PASS", "note": "no matching entries for filter"}
-        tmp_manifest = os.path.join(project_dir, ".tmp_dfa_filtered_manifest.json")
-        with open(tmp_manifest, "w", encoding="utf-8") as f:
-            json.dump({"joints": sub_joints, "subassembly_sweeps": sub_sweeps, "mechanism_chains": sub_mechs, "assembly_all_pairs": sub_asms}, f, indent=2)
-        run_manifest = tmp_manifest
+        filtered_data = {
+            "joints": sub_joints,
+            "subassembly_sweeps": sub_sweeps,
+            "mechanism_chains": sub_mechs,
+            "assembly_all_pairs": sub_asms,
+        }
 
-    # Parallel shard execution when manifest has >= 6 items and jobs > 1 (3x-4x speedup on Gate 2!)
     all_items = (
-        [("joints", x) for x in data.get("joints", [])]
-        + [("subassembly_sweeps", x) for x in data.get("subassembly_sweeps", [])]
-        + [("mechanism_chains", x) for x in data.get("mechanism_chains", [])]
-        + [("assembly_all_pairs", x) for x in data.get("assembly_all_pairs", [])]
+        [("joints", x) for x in filtered_data.get("joints", [])]
+        + [("subassembly_sweeps", x) for x in filtered_data.get("subassembly_sweeps", [])]
+        + [("mechanism_chains", x) for x in filtered_data.get("mechanism_chains", [])]
+        + [("assembly_all_pairs", x) for x in filtered_data.get("assembly_all_pairs", [])]
     )
-    if joint_filter and tmp_manifest and os.path.exists(tmp_manifest):
-        with open(tmp_manifest, "r", encoding="utf-8") as f:
-            fdata = json.load(f)
-        all_items = (
-            [("joints", x) for x in fdata.get("joints", [])]
-            + [("subassembly_sweeps", x) for x in fdata.get("subassembly_sweeps", [])]
-            + [("mechanism_chains", x) for x in fdata.get("mechanism_chains", [])]
-            + [("assembly_all_pairs", x) for x in fdata.get("assembly_all_pairs", [])]
-        )
+    if not all_items:
+        print("  [INFO] Manifeste DFA vide (0 contrôle).")
+        return True, {"status": "PASS", "total": 0, "cached": 0}
 
-    n_shards = min(4, max(1, int(dfa_jobs)), len(all_items) // 3) if len(all_items) >= 6 else 1
-    if n_shards > 1:
-        print(f"  [PARALLEL DFA] {len(all_items)} contrôles répartis sur {n_shards} workers OCCT ({'pure-OCP' if _use_pure_occt() else 'fallback'})")
-        shards = [{"joints": [], "subassembly_sweeps": [], "mechanism_chains": [], "assembly_all_pairs": []} for _ in range(n_shards)]
-        for idx, (k, item) in enumerate(all_items):
-            shards[idx % n_shards][k].append(item)
-
-        def _run_shard(si, sdata):
-            sp_path = os.path.join(project_dir, f".tmp_dfa_shard_{si}_{os.getpid()}.json")
-            with open(sp_path, "w", encoding="utf-8") as f:
-                json.dump(sdata, f)
-            try:
-                p = subprocess.run(occt_cmd(DFA_SCRIPT, "--manifest", sp_path), env=occt_env(), capture_output=True, text=True)
-                return si, p.returncode, p.stdout, p.stderr
-            finally:
-                if os.path.exists(sp_path):
-                    os.remove(sp_path)
-
+    # Per-item cryptographic SHA-256 DFA cache (hashes auditor code + item JSON + EVERY referenced .step file!)
+    dfa_cache_path = os.path.join(project_dir, ".cad_dfa_cache.json")
+    dfa_cache = {}
+    if use_cache and os.path.exists(dfa_cache_path):
         try:
-            shard_res = []
-            with ThreadPoolExecutor(max_workers=n_shards) as ex:
-                futs = [ex.submit(_run_shard, i, s) for i, s in enumerate(shards)]
-                for f in as_completed(futs):
-                    shard_res.append(f.result())
-            shard_res.sort(key=lambda x: x[0])
-            ok = True
-            for si, rc, out, err_s in shard_res:
-                for ln in out.splitlines():
-                    print("  " + ln)
-                if rc != 0:
-                    ok = False
-                    if err_s.strip():
-                        print(f"  STDERR[shard {si}]:", err_s.strip()[:400])
-            return ok, {"status": "PASS" if ok else "VETO", "shards": n_shards}
+            with open(dfa_cache_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                dfa_cache = loaded
+        except Exception:
+            dfa_cache = {}
+
+    dfa_code_sha = sha256_file(DFA_SCRIPT) if os.path.exists(DFA_SCRIPT) else ""
+    if os.path.exists(OCCT_BACKEND):
+        dfa_code_sha += ":" + sha256_file(OCCT_BACKEND)
+
+    file_sha_memo = {}
+    pending_items = []
+    cached_hits = 0
+    for kind, item in all_items:
+        item_id = f"{kind}:{item.get('id', '')}"
+        ckey = _dfa_item_cache_key(project_dir, kind, item, dfa_code_sha, file_sha_memo) if use_cache else None
+        if use_cache and ckey and dfa_cache.get(item_id) == ckey:
+            cached_hits += 1
+        else:
+            pending_items.append((kind, item, item_id, ckey))
+
+    if cached_hits > 0:
+        print(f"  [CACHE SHA-256 DFA] {cached_hits}/{len(all_items)} contrôle(s) inchangé(s) validé(s) via cache SHA-256 ; {len(pending_items)} à auditer.")
+
+    if not pending_items:
+        print(f"  -> GATE 2 VERDICT: PASS ({len(all_items)}/{len(all_items)} PASS, {cached_hits} cache SHA-256)")
+        return True, {"status": "PASS", "total": len(all_items), "cached": cached_hits, "audited": 0}
+
+    n_shards = min(6, max(1, int(dfa_jobs)), max(1, len(pending_items) // 2)) if len(pending_items) >= 4 else 1
+    shards = [{"joints": [], "subassembly_sweeps": [], "mechanism_chains": [], "assembly_all_pairs": []} for _ in range(n_shards)]
+    shard_meta = [[] for _ in range(n_shards)]
+    for idx, (kind, item, item_id, ckey) in enumerate(pending_items):
+        si = idx % n_shards
+        shards[si][kind].append(item)
+        shard_meta[si].append((item_id, ckey))
+
+    if n_shards > 1:
+        print(f"  [PARALLEL DFA] {len(pending_items)} contrôle(s) répartis sur {n_shards} workers OCCT ({'pure-OCP' if _use_pure_occt() else 'fallback'})")
+
+    def _run_shard(si, sdata):
+        sp_path = os.path.join(project_dir, f".tmp_dfa_shard_{si}_{os.getpid()}.json")
+        with open(sp_path, "w", encoding="utf-8") as f:
+            json.dump(sdata, f)
+        try:
+            p = subprocess.run(occt_cmd(DFA_SCRIPT, "--manifest", sp_path), env=occt_env(), capture_output=True, text=True)
+            return si, p.returncode, p.stdout, p.stderr
         finally:
-            if tmp_manifest and os.path.exists(tmp_manifest):
-                os.remove(tmp_manifest)
+            if os.path.exists(sp_path):
+                os.remove(sp_path)
 
-    try:
-        p = subprocess.run(occt_cmd(DFA_SCRIPT, "--manifest", run_manifest), env=occt_env(), capture_output=True, text=True)
-    finally:
-        if tmp_manifest and os.path.exists(tmp_manifest):
-            os.remove(tmp_manifest)
+    shard_res = []
+    if n_shards == 1:
+        shard_res.append(_run_shard(0, shards[0]))
+    else:
+        with ThreadPoolExecutor(max_workers=n_shards) as ex:
+            futs = [ex.submit(_run_shard, i, s) for i, s in enumerate(shards)]
+            for f in as_completed(futs):
+                shard_res.append(f.result())
 
-    for ln in p.stdout.splitlines():
-        print("  " + ln)
-    if p.returncode != 0 and p.stderr.strip():
-        print("  STDERR:", p.stderr.strip()[:600])
-    ok = p.returncode == 0
-    return ok, {"status": "PASS" if ok else "VETO", "rc": p.returncode}
+    shard_res.sort(key=lambda x: x[0])
+    ok = True
+    cache_dirty = False
+    for si, rc, out, err_s in shard_res:
+        for ln in out.splitlines():
+            print("  " + ln)
+        if rc == 0:
+            if use_cache:
+                for item_id, ckey in shard_meta[si]:
+                    if ckey:
+                        dfa_cache[item_id] = ckey
+                        cache_dirty = True
+        else:
+            ok = False
+            if err_s.strip():
+                print(f"  STDERR[shard {si}]:", err_s.strip()[:600])
+
+    if use_cache and cache_dirty:
+        try:
+            with open(dfa_cache_path, "w", encoding="utf-8") as f:
+                json.dump(dfa_cache, f, indent=2, sort_keys=True)
+        except Exception:
+            pass
+
+    print(f"  -> GATE 2 VERDICT: {'PASS' if ok else 'VETO'} ({len(all_items)} contrôles, {cached_hits} cache SHA-256, {len(pending_items)} audités)")
+    return ok, {"status": "PASS" if ok else "VETO", "shards": n_shards, "total": len(all_items), "cached": cached_hits, "audited": len(pending_items)}
 
 
 def run_cots_gate(project_dir):
@@ -530,7 +609,7 @@ def write_certification_receipt(project_dir, audited_parts, mode):
             }
     payload = {
         "runner": "run_cad_gates.py",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "project": os.path.abspath(project_dir),
         "updated_at": now,
         "parts": parts_map,
@@ -541,14 +620,14 @@ def write_certification_receipt(project_dir, audited_parts, mode):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.1.2 (DFM + DFA + COTS + Reviews + Fast-Track)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.2.0 (DFM + DFA SHA-256 Cache + COTS + Reviews + Fast-Track)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
     parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
     parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
     parser.add_argument("--require-reviews", action="store_true", help="VETO if cad_review_ledger.json is missing, stale (SHA-256 mismatch), or lacks independent receipts + Agent #17")
     parser.add_argument("--fast-track", action="store_true", help="Fast-Track Retouche Gate (~60 s on modified part(s)): DFM strict + SHA-256 visual_surface + Agent #17 retrospective")
     parser.add_argument("--jobs", type=int, default=min(8, max(2, (os.cpu_count() or 4) // 2)), help="Parallel workers for Gate 1 DFM & Gate 2 DFA shards (default: min(8, cpu//2))")
-    parser.add_argument("--no-cache", action="store_true", help="Disable SHA-256 DFM cache and force cold re-audit of all parts")
+    parser.add_argument("--no-cache", action="store_true", help="Disable SHA-256 DFM & DFA caches and force cold re-audit of all parts/joints")
     parser.add_argument("--skip-cots", action="store_true", help="Skip Gate 3 (COTS passport) during rapid non-COTS iterations")
     parser.add_argument("--print-hashes", action="store_true", help="Print current STEP SHA-256 hashes (standalone: print & exit 0; combined with --require-dfa/--require-reviews/--fast-track: run gates AND print hashes)")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON summary output path")
@@ -577,7 +656,7 @@ def main():
             f2 = None
             ok2, r2 = True, {"status": "SKIPPED_FAST_TRACK"}
         else:
-            f2 = gate_ex.submit(run_dfa_gate, project_dir, parts, args.require_dfa, part_filter, args.jobs)
+            f2 = gate_ex.submit(run_dfa_gate, project_dir, parts, args.require_dfa, part_filter, args.jobs, not args.no_cache)
         if args.skip_cots or args.fast_track:
             f3 = None
             ok3, r3 = True, {"status": "SKIPPED"}
@@ -603,7 +682,7 @@ def main():
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.1.2",
+        "version": "2.2.0",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
         "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4},
