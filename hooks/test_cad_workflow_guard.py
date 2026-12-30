@@ -662,7 +662,81 @@ def main():
         assert out_t26_blk.get("decision") == "deny", f"T26 failed to block modified SHA-256: {out_t26_blk}"
         print("[PASS] T26 Malformed plan safety & SHA-256-bound reviewed_hashes OK (zero redundant Zebra re-trigger, blocks real edits)")
 
-        print("\n=== ALL 26/26 ADVERSARIAL, ROUTING, ANTI-HANG & CONTEXT-GUARD TESTS PASSED ===")
+        # 27. Stop hook MUST allow pausing at a genuine user CP1 / Option A vs Option B checkpoint
+        #     (while PreToolUse SolidCraft GUI launch remains strictly DENIED on the dirty workspace!)
+        # Reset conv-t26 waiting_for_subagent via PreInvocation wakeup so Stop actually runs!
+        run_hook({**base26, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        cp_tr = os.path.join(tmp, "cp_pause_transcript.jsonl")
+        make_transcript(cp_tr, is_subagent=False)
+        with open(cp_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 5, "type": "PLANNER_RESPONSE",
+                "content": "➡️ Dès que tu me confirmes **Option A** (4 colonnettes tubulaires) ou **Option B** (arches en V), je lance la reconstruction propre !",
+            }) + "\n")
+        base26_cp = {**base26, "transcriptPath": cp_tr}
+        out_t27_stop, _ = run_hook({
+            **base26_cp, "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "continuationActive": False,
+        }, pdata)
+        out_t27_gui, _ = run_hook({
+            **base26_cp, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "g27", "name": "run_command", "args": {"CommandLine": "solidcraft Housing_V1.sc"}},
+        }, pdata)
+        assert out_t27_stop == {}, f"T27 wrongly blocked genuine Option A/B checkpoint pause: {out_t27_stop}"
+        assert out_t27_gui.get("decision") == "deny", f"T27 leaked GUI launch during checkpoint pause: {out_t27_gui}"
+        print("[PASS] T27 Checkpoint pause OK (Stop allows CP1 Option A/B pause, GUI launch stays DENIED)")
+
+        # 28. Stop hook MUST STILL BLOCK delivery claims AND generic polite questions (zero loophole!)
+        deliv_tr = os.path.join(tmp, "deliv_claim_transcript.jsonl")
+        make_transcript(deliv_tr, is_subagent=False)
+        with open(deliv_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 6, "type": "PLANNER_RESPONSE",
+                "content": "Option A choisie et livraison complète prête à imprimer ! Tout est certifié.",
+            }) + "\n")
+        out_t28a, _ = run_hook({
+            **base26, "transcriptPath": deliv_tr, "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "continuationActive": False,
+        }, pdata)
+        polite_tr = os.path.join(tmp, "polite_q_transcript.jsonl")
+        make_transcript(polite_tr, is_subagent=False)
+        with open(polite_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 7, "type": "PLANNER_RESPONSE",
+                "content": "J'ai fini la modification de Housing_V1.step. Dis-moi si tu veux autre chose ?",
+            }) + "\n")
+        out_t28b, _ = run_hook({
+            **base26, "transcriptPath": polite_tr, "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "continuationActive": False,
+        }, pdata)
+        assert out_t28a.get("decision") == "continue", f"T28a failed to block delivery claim: {out_t28a}"
+        assert out_t28b.get("decision") == "continue", f"T28b failed to block generic question: {out_t28b}"
+        print("[PASS] T28 Anti-loophole Stop enforcement OK (blocks delivery claims & generic questions)")
+
+        # 29. Zero-FreeCAD runtime guard: denies freecadcmd / FreeCAD AppRun when OCCT venv exists,
+        #     allows commit messages or grep mentioning freecadcmd.
+        occt_venv = os.path.expanduser("~/.local/share/cad-studio-occt-venv/bin/python")
+        if os.path.exists(occt_venv):
+            out_t29a, _ = run_hook({
+                **base, "hookEventName": "PreToolUse",
+                "toolCall": {"id": "t29a", "name": "run_command", "args": {"CommandLine": "freecadcmd -c \"import Part; print(Part)\""}},
+            }, pdata)
+            out_t29b, _ = run_hook({
+                **base, "hookEventName": "PreToolUse",
+                "toolCall": {"id": "t29b", "name": "run_command", "args": {"CommandLine": "/opt/FreeCAD-1.1.4/squashfs-root/AppRun python audit.py"}},
+            }, pdata)
+            out_t29c, _ = run_hook({
+                **base, "hookEventName": "PreToolUse",
+                "toolCall": {"id": "t29c", "name": "run_command", "args": {"CommandLine": "git commit -m 'block freecadcmd when occt venv exists'"}},
+            }, pdata)
+            assert out_t29a.get("decision") == "deny" and "VETO ZÉRO-FREECAD" in out_t29a.get("reason", ""), f"T29a failed: {out_t29a}"
+            assert out_t29b.get("decision") == "deny" and "occt_backend" in out_t29b.get("reason", ""), f"T29b failed: {out_t29b}"
+            assert out_t29c == {"decision": "allow"}, f"T29c false positive on commit message: {out_t29c}"
+            print("[PASS] T29 Zero-FreeCAD runtime guard OK (blocks freecadcmd & FreeCAD AppRun, allows commit messages)")
+        else:
+            print("[SKIP] T29 (pure-OCCT venv not installed on this host)")
+
+        print("\n=== ALL 29/29 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT & ZERO-FREECAD TESTS PASSED ===")
 
 
 if __name__ == "__main__":

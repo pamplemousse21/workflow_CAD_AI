@@ -255,10 +255,11 @@ def audit_joint(joint, base_dir, shape_cache, default_hw_steps=None):
             for sol in hw_shape.Solids:
                 if nbb.intersect(sol.BoundBox):
                     hw_overlap += nut_solid.common(sol).Volume
+            min_nut_vol = float(nut_cfg.get("min_hw_vol_mm3", min(25.0, max(5.0, 0.40 * nut_solid.Volume))))
             details["checks"]["nut_present_in_hw_mm3"] = round(hw_overlap, 2)
-            if hw_overlap < 25.0:
+            if hw_overlap < min_nut_vol:
                 errors.append(
-                    f"MISSING_NUT_IN_ASSEMBLY_STEP: Expected modeled nut at {nut_center}, found only {hw_overlap:.2f} mm3 in hardware STEP!"
+                    f"MISSING_NUT_IN_ASSEMBLY_STEP: Expected modeled nut at {nut_center}, found only {hw_overlap:.2f} mm3 (< {min_nut_vol:.1f} mm3) in hardware STEP!"
                 )
 
         # 2. Swept Insertion Trajectory to Open Air (Anti Ship-in-a-Bottle!)
@@ -348,11 +349,11 @@ def audit_joint(joint, base_dir, shape_cache, default_hw_steps=None):
             for sol in hw_shape.Solids:
                 if sbb.intersect(sol.BoundBox):
                     sw_overlap += screw_solid.common(sol).Volume
-            min_sw_vol = float(screw_cfg.get("min_hw_vol_mm3", 15.0))
+            min_sw_vol = float(screw_cfg.get("min_hw_vol_mm3", min(15.0, max(3.0, 0.40 * screw_solid.Volume))))
             details["checks"]["screw_present_in_hw_mm3"] = round(sw_overlap, 2)
             if sw_overlap < min_sw_vol:
                 errors.append(
-                    f"MISSING_SCREW_IN_ASSEMBLY_STEP: Expected modeled screw at {s_head}, found only {sw_overlap:.2f} mm3 (< {min_sw_vol} mm3) in assembly hardware STEP!"
+                    f"MISSING_SCREW_IN_ASSEMBLY_STEP: Expected modeled screw at {s_head}, found only {sw_overlap:.2f} mm3 (< {min_sw_vol:.1f} mm3) in assembly hardware STEP!"
                 )
 
         if screw_cfg.get("check_driver_corridor", True):

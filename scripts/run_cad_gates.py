@@ -433,6 +433,40 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
         dfa_code_sha += ":" + sha256_file(OCCT_BACKEND)
 
     default_hw_steps = data.get("assembly_hardware_steps") or []
+
+    # Anti-loophole assembly hardware presence coverage check:
+    # Prevents certifying a full assembly with virtual DFA cylinders while screws/nuts are missing from the final .sc/.step!
+    if require_dfa and filtered_data.get("joints"):
+        missing_hw_joints = [
+            j.get("id", "?")
+            for j in filtered_data["joints"]
+            if not j.get("hardware_presence_exempt", False)
+            and not j.get("assembly_hardware_steps")
+            and not default_hw_steps
+        ]
+        if missing_hw_joints:
+            sample = ", ".join(missing_hw_joints[:5]) + (f" (+{len(missing_hw_joints) - 5})" if len(missing_hw_joints) > 5 else "")
+            if not joint_filter:
+                print(
+                    f"  [VETO] MISSING_ASSEMBLY_HARDWARE_COVERAGE: {len(missing_hw_joints)}/{len(filtered_data['joints'])} "
+                    f"joint(s) sans vérification 3D des vis/écrous dans l'assemblage ({sample}) !"
+                )
+                print(
+                    "         Déclarez `\"assembly_hardware_steps\": [\"<visserie_ou_assemblage>.step\"]` à la racine de "
+                    "`dfa_joints_manifest.json` (ou par joint) pour prouver par OCCT que 100 % des vis et écrous existent dans "
+                    "l'assemblage livré (ou `\"hardware_presence_exempt\": true` si joint hors assemblage)."
+                )
+                return False, {
+                    "status": "VETO",
+                    "reason": "missing_assembly_hardware_coverage",
+                    "missing_hw_joints": missing_hw_joints,
+                }
+            else:
+                print(
+                    f"  [WARN-ASSEMBLY-HW] {len(missing_hw_joints)}/{len(filtered_data['joints'])} joint(s) filtré(s) "
+                    f"sans `assembly_hardware_steps` ({sample}) — obligatoire avant certification finale complète!"
+                )
+
     file_sha_memo = {}
     pending_items = []
     cached_hits = 0
@@ -681,7 +715,7 @@ def write_certification_receipt(project_dir, audited_parts, mode):
             }
     payload = {
         "runner": "run_cad_gates.py",
-        "version": "2.2.1",
+        "version": "2.2.2",
         "project": os.path.abspath(project_dir),
         "updated_at": now,
         "parts": parts_map,
@@ -754,7 +788,7 @@ def main():
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.2.1",
+        "version": "2.2.2",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
         "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4},

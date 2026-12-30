@@ -150,6 +150,18 @@ HEAVY_SOLVER_RE = re.compile(
     r"(?:openfoam|simpleFoam|snappyHexMesh|blockMesh|potentialFoam|decomposePar|\bccx\b|calculix|\bgmsh\b|run_cad_gates\.py)",
     re.IGNORECASE,
 )
+OCCT_VENV_PYTHON = os.environ.get(
+    "CAD_OCCT_PYTHON",
+    os.path.expanduser("~/.local/share/cad-studio-occt-venv/bin/python"),
+)
+DELIVERY_CLAIM_RE = re.compile(
+    r"(?:livraison\s+(?:complète|finale|terminée|prête|certifiée)|prêt(?:e|s)?\s+à\s+imprimer|tout est certifié|certification\s+(?:complète|terminée|validée|4/4\s+pass)|assemblage\s+(?:final\s+)?livré|solidcraft\s+(?:ouvert|lancé)|ready to print|delivery complete)",
+    re.IGNORECASE,
+)
+CHECKPOINT_PAUSE_RE = re.compile(
+    r"(?:option\s*[a1]\b.{0,400}\boption\s*[b2]\b|choix\s*[a1]\b.{0,400}\bchoix\s*[b2]\b|\b(?:cp[12]|checkpoint\s*[12]|micro-point)\b.{0,250}(?:valide|confirme|\bgo\b|recadrage|choix|préfères|avant de|\?)|dès que tu (?:me )?(?:confirmes?|valides?|choisis?)|tu (?:confirmes?|valides?|préfères?)\s+(?:l['’]option|option|le plan|cette architecture|ce choix|l['’]architecture)|valides-tu|confirme[sz]?\s+(?:l['’]option|option|le plan|l['’]architecture)|avant de (?:lancer la 3d|modéliser|construire|reconstruire|toucher une seule ligne|passer à la 3d)|which option|please confirm (?:option|the plan|architecture)|waiting for (?:your )?(?:confirmation|approval|choice))",
+    re.IGNORECASE | re.DOTALL,
+)
 TAMPER_CMD_RE = re.compile(
     r"(?:\.cad_gates_certified\.json|guard_state)",
     re.IGNORECASE,
@@ -364,6 +376,100 @@ def is_unsafe_root_find(cmd, _depth=0):
                     if is_unsafe_root_find(rest[j + 1], _depth + 1):
                         return True
     return False
+
+
+def is_freecad_cli_command(cmd, _depth=0):
+    """Detect actual shell execution of FreeCAD / freecadcmd / FreeCAD AppRun without false positives on commit messages or prose."""
+    if not cmd or _depth > 2:
+        return False
+    for sub_m in re.finditer(r"\$\(\s*([^)]+)\)", cmd):
+        if is_freecad_cli_command(sub_m.group(1), _depth + 1):
+            return True
+    for raw_seg in split_shell_segments(cmd):
+        seg = raw_seg.strip().lstrip("(").strip()
+        if not seg:
+            continue
+        try:
+            tokens = shlex.split(seg, posix=True)
+        except ValueError:
+            tokens = seg.split()
+        idx = 0
+        while idx < len(tokens):
+            tok = tokens[idx]
+            if ENV_ASSIGN_RE.match(tok):
+                idx += 1
+                continue
+            base = os.path.basename(tok).lower()
+            if base in SHELL_WRAPPERS:
+                idx += 1
+                continue
+            if base == "timeout" and idx + 1 < len(tokens):
+                idx += 2
+                continue
+            break
+        if idx >= len(tokens):
+            continue
+        exe_tok = tokens[idx]
+        exe_low = exe_tok.lower()
+        exe_base = os.path.basename(exe_low)
+        rest = tokens[idx + 1:]
+        if (
+            exe_base in ("freecadcmd", "freecad")
+            or (exe_base.startswith("freecad") and exe_base.endswith(".appimage"))
+            or ("freecad" in exe_low and exe_base == "apprun")
+        ):
+            return True
+        if exe_base in ("sh", "bash", "zsh", "dash"):
+            for j, arg in enumerate(rest):
+                if arg in ("-c", "-lc", "-ic") and j + 1 < len(rest):
+                    if is_freecad_cli_command(rest[j + 1], _depth + 1):
+                        return True
+    return False
+
+
+def read_last_assistant_text(transcript_path):
+    """Fast O(1) tail-seek helper returning the last PLANNER_RESPONSE text from transcript.jsonl."""
+    if not transcript_path or not os.path.exists(transcript_path):
+        return ""
+    try:
+        fsize = os.path.getsize(transcript_path)
+        if fsize <= 0:
+            return ""
+        offset = max(0, fsize - TRANSCRIPT_TAIL_BYTES)
+        with open(transcript_path, "rb") as f:
+            if offset > 0:
+                f.seek(offset)
+            raw = f.read().decode("utf-8", errors="ignore")
+        lines = raw.splitlines()
+        if offset > 0 and len(lines) > 1:
+            lines = lines[1:]
+        for line in reversed(lines):
+            if not line.strip():
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if str(obj.get("type") or "").upper() == "PLANNER_RESPONSE":
+                content = obj.get("content")
+                if isinstance(content, str) and content.strip():
+                    return content
+        return ""
+    except Exception:
+        return ""
+
+
+def is_user_checkpoint_pause(text):
+    """
+    Return True ONLY when the assistant is legitimately pausing at a user checkpoint
+    (CP1/CP2/Option A vs B architecture validation) and NOT claiming final delivery.
+    Generic polite questions ('Tu veux autre chose ?') return False.
+    """
+    if not text:
+        return False
+    if DELIVERY_CLAIM_RE.search(text):
+        return False
+    return bool(CHECKPOINT_PAUSE_RE.search(text))
 
 
 def emit(obj):
@@ -1103,6 +1209,18 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
             ),
         }
 
+    # 2c. Zero-FreeCAD runtime guard when pure-Python OCCT venv is installed (Invariant #1)
+    if OCCT_VENV_PYTHON and os.path.exists(OCCT_VENV_PYTHON) and is_freecad_cli_command(cmd):
+        return {
+            "decision": "deny",
+            "reason": (
+                "VETO ZÉRO-FREECAD (Invariant #1) : `freecadcmd` / FreeCAD est interdit lorsque le venv OCCT pur est installé. "
+                "Pour la métrologie/audit B-Rep en lecture seule, utilise directement `~/.local/share/cad-studio-occt-venv/bin/python` "
+                "avec `sys.path.insert(0, os.path.expanduser('~/.gemini/config/plugins/cad-engineering-studio/scripts')); import occt_backend as Part` "
+                "(×5 plus rapide, zéro FreeCAD). Pour toute édition 3D, utilise SolidCraft MCP ou `solidcraft --cli run`."
+            ),
+        }
+
     # Fast path for pure read-only commands
     if is_readonly_command(cmd):
         return {"decision": "allow"}
@@ -1243,6 +1361,11 @@ def handle_stop(payload, state, state_path, roots, now):
 
     # Respect explicit human user override in lastUserInput
     if has_explicit_user_override(payload):
+        return {}
+
+    # Allow genuine user checkpoints (CP1/CP2/Option A vs B architecture validation) without forcing bypass!
+    # SolidCraft GUI launch & delivery ZIP/PDF remain strictly locked in PreToolUse until full certification.
+    if is_user_checkpoint_pause(read_last_assistant_text(payload.get("transcriptPath"))):
         return {}
 
     uncertified = reconcile_dirty_steps(state, roots, now)
