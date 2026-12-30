@@ -2,6 +2,12 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [3.3.3] — 2026-12-30
+### Zéro Gel Silencieux & Auto-Bootstrap OCCT Pur (`scripts/occt_backend.py` + `hooks/cad_workflow_guard.py`)
+- **Auto-re-exec OCCT transparent (`scripts/occt_backend.py`)** : tout auditeur (`dfa_fastener_access_auditor.py`, `dfm_geometry_auditor.py`, `cots_passport_auditor.py`) lancé via un `python3` standard sans `OCP` se relance automatiquement (`os.execv`) dans `~/.local/share/cad-studio-occt-venv/bin/python` (`$CAD_OCCT_PYTHON`) — plus jamais de `ModuleNotFoundError` ni de chasse à Python.
+- **Watchdog anti-gel automatique (`PreToolUse` `overwrite`)** : injecte automatiquement `NotificationTimeoutSeconds` (`180 s` scripts/audits, `600 s` solveurs FEM/CFD/`run_cad_gates.py`) sur toute commande non-daemon sans timeout explicite, afin qu'aucune tâche arrière-plan bloquée ne puisse plus geler une session en silence.
+- **Verrous de précision `v3.3.2`** : `is_delivery_package_command()` (zéro faux positif sur `zipfile.ZipFile(..., 'r')` lisant les `.sc` et `zip()`), `is_unsafe_root_find()` (bloque tout `find /` sans `-maxdepth 1..4` sans faux positif sur les textes), blocage `send_message` vers un sous-agent déjà en palier critique (`≥ 115` steps / `250k` tokens). Suite de tests : **25/25 PASS**.
+
 ## [3.3.1] — 2026-12-30
 ### Performance, Auto-Routage Modèle Bidirectionnel & Garde-Fou Contexte Anti-Timeout
 - **Auto-routage modèle bidirectionnel (`hooks.json` + `hooks/cad_workflow_guard.py v3.3` + `model:` sur les 17 `agents/*.md`)** :

@@ -10,6 +10,29 @@ distances, solid classification, boolean common/cut/fuse, and tessellation.
 
 import math
 import os
+import sys
+
+# Self-healing OCCT venv bootstrap: if invoked under plain system `python3` without OCP,
+# transparently re-exec inside `~/.local/share/cad-studio-occt-venv/bin/python` ($CAD_OCCT_PYTHON)
+# so NO auditor script ever fails with ModuleNotFoundError or triggers filesystem searches!
+try:
+    import OCP  # noqa: F401
+except ImportError:
+    _venv_py = os.environ.get(
+        "CAD_OCCT_PYTHON",
+        os.path.expanduser("~/.local/share/cad-studio-occt-venv/bin/python"),
+    )
+    if (
+        _venv_py
+        and os.path.exists(_venv_py)
+        and os.environ.get("_CAD_OCCT_REEXEC") != "1"
+        and os.path.abspath(sys.executable) != os.path.abspath(_venv_py)
+        and sys.argv
+        and os.path.isfile(sys.argv[0])
+    ):
+        os.environ["_CAD_OCCT_REEXEC"] = "1"
+        os.execv(_venv_py, [_venv_py, *sys.argv])
+    raise
 
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Builder, BRep_Tool

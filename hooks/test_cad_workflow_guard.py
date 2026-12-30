@@ -298,7 +298,7 @@ def main():
             "hookEventName": "PreToolUse",
             "toolCall": {"id": "t14b", "name": "run_command", "args": {"CommandLine": "echo '{}' >> 01_Module/.cad_gates_certified.json"}},
         }, pdata)
-        assert out_ro == {"decision": "allow"} and out_wr.get("decision") == "deny", f"T14 failed: {out_ro} / {out_wr}"
+        assert out_ro.get("decision") == "allow" and out_wr.get("decision") == "deny", f"T14 failed: {out_ro} / {out_wr}"
         print("[PASS] T14 Anti-tamper precision OK (allows read-only '>' comparison, denies shell write)")
 
         # 15. GUI launch precision: python3 -c containing `doc.open` / `open(...)` + `.sc` / `.step`
@@ -322,7 +322,7 @@ def main():
             "hookEventName": "PreToolUse",
             "toolCall": {"id": "t15c", "name": "run_command", "args": {"CommandLine": "bash -c 'DISPLAY=:0 /opt/bin/solidcraft --new-instance Cover_V1.sc'"}},
         }, pdata)
-        assert out_py_docopen == {"decision": "allow"}, f"T15a false positive on doc.open/open(): {out_py_docopen}"
+        assert out_py_docopen.get("decision") == "allow", f"T15a false positive on doc.open/open(): {out_py_docopen}"
         assert out_xdg.get("decision") == "deny", f"T15b missed xdg-open: {out_xdg}"
         assert out_bash_sc.get("decision") == "deny", f"T15c missed bash -c solidcraft: {out_bash_sc}"
         print("[PASS] T15 GUI launch precision OK (allows python doc.open/open, denies xdg-open & bash -c solidcraft)")
@@ -560,7 +560,7 @@ def main():
                 "args": {"CommandLine": "python3 -c \"import zipfile; zipfile.ZipFile('Pack_V1.zip','w').write('a')\""},
             },
         }, pdata)
-        assert out_t22a == {"decision": "allow"}, f"T22a false positive on read-only zipfile/zip(): {out_t22a}"
+        assert out_t22a.get("decision") == "allow", f"T22a false positive on read-only zipfile/zip(): {out_t22a}"
         assert out_t22b.get("decision") == "deny", f"T22b missed ZipFile('w'): {out_t22b}"
         print("[PASS] T22 Delivery package precision OK (allows read-only .sc zipfile & zip(), denies ZipFile write)")
 
@@ -581,7 +581,7 @@ def main():
             "toolCall": {"id": "t23c", "name": "run_command", "args": {"CommandLine": "git commit -m 'block unbounded find / hangs'"}},
         }, pdata)
         assert out_t23a.get("decision") == "deny" and "cad-studio-occt-venv" in out_t23a.get("reason", ""), f"T23a failed: {out_t23a}"
-        assert out_t23b == {"decision": "allow"}, f"T23b wrongly blocked bounded find: {out_t23b}"
+        assert out_t23b.get("decision") == "allow", f"T23b wrongly blocked bounded find: {out_t23b}"
         assert out_t23c == {"decision": "allow"}, f"T23c false positive on commit message: {out_t23c}"
         print("[PASS] T23 Anti-hang blocker OK (denies unbounded find /, allows -maxdepth 3 & commit messages)")
 
@@ -600,7 +600,35 @@ def main():
         assert out_t24b == {"decision": "allow"}, f"T24b wrongly blocked fresh subagent: {out_t24b}"
         print("[PASS] T24 Anti-reuse guard OK (blocks send_message to tier-2 bloated subagent, allows fresh subagent)")
 
-        print("\n=== ALL 24/24 ADVERSARIAL, ROUTING, ANTI-HANG & CONTEXT-GUARD TESTS PASSED ===")
+        # 25. Anti-hang Watchdog: auto-injects NotificationTimeoutSeconds (180s normal, 600s heavy solver)
+        #     when omitted on non-daemon scripts, preserves explicit timeouts, skips daemons & GUI & read-only.
+        out_t25a, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t25a", "name": "run_command", "args": {"CommandLine": "python3 audit.py"}},
+        }, pdata)
+        out_t25b, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t25b", "name": "run_command", "args": {"CommandLine": "python3 run_cad_gates.py --project ."}},
+        }, pdata)
+        out_t25c, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t25c", "name": "run_command", "args": {"CommandLine": "python3 server.py", "IsDaemon": True}},
+        }, pdata)
+        out_t25d, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t25d", "name": "run_command", "args": {"CommandLine": "python3 audit.py", "NotificationTimeoutSeconds": 45}},
+        }, pdata)
+        assert out_t25a == {"decision": "allow", "overwrite": {"NotificationTimeoutSeconds": 180}}, f"T25a failed: {out_t25a}"
+        assert out_t25b == {"decision": "allow", "overwrite": {"NotificationTimeoutSeconds": 600}}, f"T25b failed: {out_t25b}"
+        assert out_t25c == {"decision": "allow"}, f"T25c injected timeout on daemon: {out_t25c}"
+        assert out_t25d == {"decision": "allow"}, f"T25d overrode explicit timeout: {out_t25d}"
+        print("[PASS] T25 Anti-hang Watchdog OK (auto 180s/600s timeout injected, preserves explicit & daemon)")
+
+        print("\n=== ALL 25/25 ADVERSARIAL, ROUTING, ANTI-HANG & CONTEXT-GUARD TESTS PASSED ===")
 
 
 if __name__ == "__main__":

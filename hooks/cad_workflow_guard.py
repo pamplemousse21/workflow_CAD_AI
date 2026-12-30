@@ -142,6 +142,14 @@ ZIPFILE_WRITE_RE = re.compile(
     re.IGNORECASE,
 )
 ROOT_FIND_RE = re.compile(r"(?:^|[;&|(\s])find\s+/(\s|$)", re.IGNORECASE)
+WATCHDOG_CMD_RE = re.compile(
+    r"(?:\bpython3?\b|\bbash\b|\bsh\b|\bfor\s+\w+\s+in\b|\bwhile\b|\bfind\b|solidcraft|run_cad_gates|auditor\.py|\bgmsh\b|\bccx\b|calculix|openfoam|simpleFoam|snappyHexMesh|blockMesh|\bcurl\b|\bwget\b)",
+    re.IGNORECASE,
+)
+HEAVY_SOLVER_RE = re.compile(
+    r"(?:openfoam|simpleFoam|snappyHexMesh|blockMesh|potentialFoam|decomposePar|\bccx\b|calculix|\bgmsh\b|run_cad_gates\.py)",
+    re.IGNORECASE,
+)
 TAMPER_CMD_RE = re.compile(
     r"(?:\.cad_gates_certified\.json|guard_state)",
     re.IGNORECASE,
@@ -1111,6 +1119,18 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
                 "decision": "deny",
                 "reason": format_block_reason(label, uncertified),
             }
+
+    # 4. Anti-hang watchdog: auto-inject NotificationTimeoutSeconds on long-capable non-daemon commands
+    #    that omitted it so NO background command can ever freeze silently for 15+ min!
+    if (
+        not is_gui_launch
+        and not args.get("IsDaemon")
+        and not args.get("NotificationTimeoutSeconds")
+        and not cmd.strip().startswith(("git commit", "git add", "git push", "git tag"))
+        and WATCHDOG_CMD_RE.search(cmd)
+    ):
+        timeout_s = 600 if HEAVY_SOLVER_RE.search(cmd) else 180
+        return {"decision": "allow", "overwrite": {"NotificationTimeoutSeconds": timeout_s}}
 
     return {"decision": "allow"}
 
