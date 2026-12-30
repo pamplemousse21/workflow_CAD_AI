@@ -140,24 +140,55 @@ def bbox_escape_distance(shape, pt, direction, margin=25.0):
     return max(25.0, max_proj + margin)
 
 
-def check_sweep_segment(moving_solid, obstacle_shape, start_offset, delta_vec, step_mm=2.0, tol_mm3=0.15):
+def _clip_obstacles_for_envelope(obs_solids, env_bb, min_faces=150, pad=1.5):
+    """Clip large obstacle solids (>= min_faces) ONCE to the exact sweep envelope ROI box."""
+    out = []
+    for sol in obs_solids:
+        sbb = sol.BoundBox
+        if not sbb.intersect(env_bb):
+            continue
+        if hasattr(sol, "clip_to_bbox") and len(sol.Faces) >= min_faces:
+            clipped = sol.clip_to_bbox(env_bb, pad=pad)
+            if clipped.isNull():
+                continue
+            c_sols = clipped.Solids
+            out.extend(c_sols if c_sols else [clipped])
+        else:
+            out.append(sol)
+    return out
+
+
+def check_sweep_segment(moving_solid, obstacle_shape, start_offset, delta_vec, step_mm=2.0, tol_mm3=0.15, preclipped_obs=None):
     dist = delta_vec.Length
     if dist < 1e-6:
         return None
-    obs_solids = obstacle_shape.Solids if len(obstacle_shape.Solids) > 1 else [obstacle_shape]
+    obs_solids = preclipped_obs if preclipped_obs is not None else (obstacle_shape.Solids if len(obstacle_shape.Solids) > 1 else [obstacle_shape])
+    mov_solids = moving_solid.Solids if len(moving_solid.Solids) > 1 else [moving_solid]
     n_steps = max(1, int(math.ceil(dist / step_mm)))
+    if preclipped_obs is None and n_steps >= 4:
+        mbb = moving_solid.BoundBox
+        p0 = start_offset
+        p1 = start_offset + delta_vec
+        env_bb = type(mbb)(
+            mbb.XMin + min(p0.x, p1.x), mbb.YMin + min(p0.y, p1.y), mbb.ZMin + min(p0.z, p1.z),
+            mbb.XMax + max(p0.x, p1.x), mbb.YMax + max(p0.y, p1.y), mbb.ZMax + max(p0.z, p1.z),
+        )
+        obs_solids = _clip_obstacles_for_envelope(obs_solids, env_bb)
+        if not obs_solids:
+            return None
     for i in range(1, n_steps + 1):
         frac = i / float(n_steps)
         off = start_offset + delta_vec * frac
-        s = moving_solid.copy()
-        s.translate(off)
-        sbb = s.BoundBox
         vol = 0.0
-        for sol in obs_solids:
-            if sbb.intersect(sol.BoundBox):
-                vol += s.common(sol).Volume
-                if vol > tol_mm3:
-                    return {"step_dist_mm": round(dist * frac, 2), "hit_vol_mm3": round(vol, 4)}
+        for msol in mov_solids:
+            s = msol.copy()
+            s.translate(off)
+            sbb = s.BoundBox
+            for sol in obs_solids:
+                if sbb.intersect(sol.BoundBox):
+                    vol += s.common(sol).Volume
+                    if vol > tol_mm3:
+                        return {"step_dist_mm": round(dist * frac, 2), "hit_vol_mm3": round(vol, 4)}
     return None
 
 
@@ -397,27 +428,43 @@ def audit_subassembly_sweep(sw, base_dir, shape_cache):
     step_mm = float(sw.get("step_mm", 5.0))
     tol_mm3 = float(sw.get("tol_mm3", sw.get("max_interf_mm3", 0.15)))
 
-    # Seated check (d = 0)
+    raw_path = sw.get("extract_path") or sw.get("insert_path")
+    legs = [App.Vector(*w) for w in raw_path] if raw_path else []
+
+    # Exact ROI-Box Pre-Clip of large obstacle solids ONCE for the entire seated + sweep envelope
     obs_sols = obstacles.Solids if len(obstacles.Solids) > 1 else [obstacles]
     mov_sols = moving.Solids if len(moving.Solids) > 1 else [moving]
+    mbb = moving.BoundBox
+    cur_p = App.Vector(0, 0, 0)
+    xs, ys, zs = [0.0], [0.0], [0.0]
+    for leg in legs:
+        cur_p = cur_p + leg
+        xs.append(cur_p.x)
+        ys.append(cur_p.y)
+        zs.append(cur_p.z)
+    env_bb = type(mbb)(
+        mbb.XMin + min(xs), mbb.YMin + min(ys), mbb.ZMin + min(zs),
+        mbb.XMax + max(xs), mbb.YMax + max(ys), mbb.ZMax + max(zs),
+    )
+    obs_sols = _clip_obstacles_for_envelope(obs_sols, env_bb)
+
+    # Seated check (d = 0)
     seated = 0.0
     for ms in mov_sols:
-        mbb = ms.BoundBox
+        mbb_s = ms.BoundBox
         for os_ in obs_sols:
-            if mbb.intersect(os_.BoundBox):
+            if mbb_s.intersect(os_.BoundBox):
                 seated += ms.common(os_).Volume
     if seated > tol_mm3:
         errors.append(f"SUBASSEMBLY_SEATED_COLLISION: {seated:.3f} mm3 overlap at d=0")
 
-    raw_path = sw.get("extract_path") or sw.get("insert_path")
     if not raw_path:
         errors.append("MISSING_SWEEP_PATH: subassembly_sweep must declare `extract_path` or `insert_path`")
         return {"id": sid, "verdict": "VETO", "seated_hit_mm3": round(seated, 4), "sweep": "MISSING_PATH", "errors": errors}
-    legs = [App.Vector(*w) for w in raw_path]
     cur_off = App.Vector(0, 0, 0)
     blocked = None
     for idx, leg in enumerate(legs):
-        hit = check_sweep_segment(moving, obstacles, cur_off, leg, step_mm=step_mm, tol_mm3=tol_mm3)
+        hit = check_sweep_segment(moving, obstacles, cur_off, leg, step_mm=step_mm, tol_mm3=tol_mm3, preclipped_obs=obs_sols)
         if hit is not None:
             blocked = {"leg_index": idx, **hit}
             break
@@ -503,10 +550,13 @@ def audit_assembly_all_pairs(asm, base_dir, shape_cache):
     checked_pairs = 0
     hits = []
     skipped_threads = 0
+    skip_same_comp = ("components" in asm) and not bool(asm.get("check_self_pairs", False))
     for i in range(n):
         na, ga, sa, bba = labeled_solids[i]
         for j in range(i + 1, n):
             nb, gb, sb, bbb = labeled_solids[j]
+            if skip_same_comp and ga == gb:
+                continue
             if not bba.intersect(bbb):
                 continue
             if is_allowed_thread(ga, gb):

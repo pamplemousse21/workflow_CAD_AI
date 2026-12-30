@@ -125,7 +125,22 @@ def load_plan_parts(project_dir, part_filter=None):
         return None, None, f"missing print_manufacturing_plan.json at {plan_path}"
     with open(plan_path, "r", encoding="utf-8") as f:
         plan = json.load(f)
+    if not isinstance(plan, dict):
+        return plan_path, [], "print_manufacturing_plan.json root must be a JSON object"
     parts = plan.get("parts", [])
+    if not isinstance(parts, list):
+        return (
+            plan_path,
+            [],
+            f"print_manufacturing_plan.json: 'parts' must be a JSON list of {{part_id, step_file, process, build_axis}}, got {type(parts).__name__}",
+        )
+    for idx, p in enumerate(parts):
+        if not isinstance(p, dict) or not p.get("part_id") or not p.get("step_file"):
+            return (
+                plan_path,
+                [],
+                f"print_manufacturing_plan.json: parts[{idx}] must be an object containing 'part_id' and 'step_file'",
+            )
     if part_filter:
         wanted = set(part_filter)
         parts = [p for p in parts if p["part_id"] in wanted or os.path.basename(p["step_file"]) in wanted]
@@ -228,7 +243,7 @@ def _joint_step_refs(j):
     )
 
 
-def _part_matches_dfa(part, data):
+def _part_matches_dfa(part, data, include_all_pairs=False):
     pid = part["part_id"]
     base = os.path.basename(part["step_file"])
     tokens = {pid, base, os.path.splitext(base)[0]}
@@ -250,14 +265,15 @@ def _part_matches_dfa(part, data):
             for t in tokens
         ):
             return True
-    for a in data.get("assembly_all_pairs", []):
-        if any(
-            t in a.get("id", "")
-            or t in a.get("step", "")
-            or any(t in c.get("step", "") for c in a.get("components", []))
-            for t in tokens
-        ):
-            return True
+    if include_all_pairs:
+        for a in data.get("assembly_all_pairs", []):
+            if any(
+                t in a.get("id", "")
+                or t in a.get("step", "")
+                or any(t in c.get("step", "") for c in a.get("components", []))
+                for t in tokens
+            ):
+                return True
     return False
 
 
@@ -316,19 +332,24 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
         data = json.load(f)
 
     # Anti-loophole coverage check: when --require-dfa is active, EVERY audited part (not marked fastener_free)
-    # MUST have at least 1 entry in dfa_joints_manifest.json (prevents silently passing newly-modified parts!).
+    # MUST have at least 1 real joint/sweep/mechanism entry in dfa_joints_manifest.json (assembly_all_pairs alone
+    # only verifies static clearance, NOT fastener insertion, driver corridor, or 6-DOF retention!).
     uncovered = []
+    all_pairs_only = []
     if require_dfa and audited_parts:
         for part in audited_parts:
             if part.get("fastener_free", False):
                 continue
-            if not _part_matches_dfa(part, data):
+            if not _part_matches_dfa(part, data, include_all_pairs=False):
                 uncovered.append(part["part_id"])
+                if _part_matches_dfa(part, data, include_all_pairs=True):
+                    all_pairs_only.append(part["part_id"])
     if uncovered:
-        print(f"  [VETO] UNCOVERED_DFA_PART: {len(uncovered)} pièce(s) absente(s) de dfa_joints_manifest.json :")
+        print(f"  [VETO] UNCOVERED_DFA_PART: {len(uncovered)} pièce(s) sans contrôle joint/sweep/mécanisme dans dfa_joints_manifest.json :")
         for pid in uncovered:
-            print(f"         - {pid} (ajoutez ses vis/écrous dans dfa_joints_manifest.json, ou `\"fastener_free\": true` dans le plan si sans vis)")
-        return False, {"status": "VETO", "reason": "uncovered_dfa_parts", "uncovered": uncovered}
+            extra = " (présente uniquement dans assembly_all_pairs — 0 joint/sweep !)" if pid in all_pairs_only else ""
+            print(f"         - {pid}{extra} (ajoutez ses vis/écrous/balayages dans dfa_joints_manifest.json, ou `\"fastener_free\": true` dans le plan si sans fixation)")
+        return False, {"status": "VETO", "reason": "uncovered_dfa_parts", "uncovered": uncovered, "all_pairs_only": all_pairs_only}
 
     filtered_data = data
     if joint_filter:
@@ -632,7 +653,7 @@ def write_certification_receipt(project_dir, audited_parts, mode):
             }
     payload = {
         "runner": "run_cad_gates.py",
-        "version": "2.2.0",
+        "version": "2.2.1",
         "project": os.path.abspath(project_dir),
         "updated_at": now,
         "parts": parts_map,
@@ -643,7 +664,7 @@ def write_certification_receipt(project_dir, audited_parts, mode):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.2.0 (DFM + DFA SHA-256 Cache + COTS + Reviews + Fast-Track)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.2.1 (DFM + DFA SHA-256 Cache + COTS + Reviews + Fast-Track)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
     parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
     parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
@@ -705,7 +726,7 @@ def main():
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.2.0",
+        "version": "2.2.1",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
         "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4},

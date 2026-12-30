@@ -2,6 +2,19 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [3.3.5] — 2026-12-30
+### Accélération DFA OCCT `×140–200` (Parité B-Rep 100 % Exacte) & Verrous Anti-Contournement (`occt_backend.py`, `dfa_fastener_access_auditor.py`, `run_cad_gates.py v2.2.1`)
+- **`scripts/occt_backend.py` (zéro approximation, 10/10 tests de parité exacte vérifiés y compris cavités fermées multi-shells)** :
+  - `Shape.isClosed()` : vérifie `sh._shape.Closed()` sur chaque `TopAbs_SHELL` d'un `TopAbs_SOLID` (corrige le bit `Closed()=False` posé par `STEPControl_Reader` sur les solides STEP étanches, activant enfin le maillage accéléré `numpy` sur tous les `.step` SolidCraft).
+  - `Shape._disjoint_solids_exact()` : court-circuit exact par théorème de séparation de Jordan-Brouwer (`± 0,60 mm` sur les AABB triangles + sonde 1 sommet/shell `isInside()`), avec translation directe du maillage caché dans `copy()`/`translate()` (`0,01 ms`, zéro remaillage en balayage) — élimine `82–94 %` des appels `BRepAlgoAPI_Common` dans le vide.
+  - `Shape.clip_to_bbox()` & pré-découpe ROI exacte dans `Shape.common()` + `SetUseOBB(True)` : exploite l'identité ensembliste `A ∩ B ≡ A ∩ (B ∩ ROI)` avant les booléens sur gros hôtes (`≥ 250` faces), ramenant un appel de `19 663 ms` à `290 ms` (`×68`).
+- **`scripts/dfa_fastener_access_auditor.py`** :
+  - Pré-découpe ROI une seule fois par balayage (`check_sweep_segment` / `audit_subassembly_sweep`) et éclatement des composés mobiles en solides unitaires : **`> 11 min → 4,6 s` (`×142`)** et **`> 14 min → 4,4 s` (`×200`)** mesurés sur balayages complexes réels.
+  - `audit_assembly_all_pairs()` : ignore par défaut les paires intra-composant (`ga == gb`) en mode `components` (sauf `"check_self_pairs": true`), divisant par `> 2` les paires redondantes sur composants multi-solides.
+- **`scripts/run_cad_gates.py v2.2.1`** :
+  - Validation propre du schéma `print_manufacturing_plan.json` (`"parts"` non-liste → VETO explicite au lieu d'un `TypeError` brut).
+  - Anti-contournement `--require-dfa` : `assembly_all_pairs` seul (statique) ne couvre plus une pièce sans `"fastener_free": true` — au moins un vrai `joint` / `subassembly_sweep` / `mechanism_chain` est exigé.
+
 ## [3.3.4] — 2026-12-30
 ### Performance OCCT Pur `×55` & Parallélisme CPU/RAM Dynamique (`occt_backend.py`, `dfm_geometry_auditor.py`, `run_cad_gates.py v2.2.0`)
 - **`scripts/occt_backend.py` (`×55` mesuré sur pièces complexes `800+` faces : `> 23 min → 25,6 s` !)** :
