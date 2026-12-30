@@ -958,6 +958,55 @@ def audit_overhangs(solid, build_axis, max_overhang_deg=45.0, tess_tol=0.25):
     }
 
 
+def audit_fdm_bed_contact(shape, build_axis, tol_z=0.25, slice_z=0.35):
+    """
+    Exact B-Rep + tessellated build-plate contact check along `build_axis` (v1.8.4).
+    Catches tilted FDM parts balancing on a single vertex or knife-edge (0.0 mm² flat contact)
+    that would detach mid-print without a full raft/support forest.
+    """
+    if build_axis is None:
+        return None
+    u = np.array([build_axis.x, build_axis.y, build_axis.z], dtype=float)
+    u /= np.linalg.norm(u)
+    ref = np.array([1.0, 0.0, 0.0]) if abs(u[0]) < 0.85 else np.array([0.0, 1.0, 0.0])
+    e1 = np.cross(u, ref); e1 /= np.linalg.norm(e1)
+    e2 = np.cross(u, e1); e2 /= np.linalg.norm(e2)
+
+    verts, _ = shape.tessellate(0.25)
+    if not verts:
+        return None
+    V = np.array([[p.x, p.y, p.z] for p in verts], dtype=float)
+    proj = V @ u
+    z_min = float(np.min(proj))
+
+    bed_planar_area = 0.0
+    for f in shape.Faces:
+        if not isinstance(f.Surface, Part.Plane):
+            continue
+        n = f.Surface.Axis
+        if f.Orientation == "Reversed":
+            n = n * (-1.0)
+        dot = float(n.x * u[0] + n.y * u[1] + n.z * u[2])
+        if dot < -0.985:
+            c = f.CenterOfMass
+            cz = float(c.x * u[0] + c.y * u[1] + c.z * u[2])
+            if abs(cz - z_min) <= tol_z:
+                bed_planar_area += float(f.Area)
+
+    near = V[proj <= z_min + slice_z]
+    if len(near) > 0:
+        s1 = float(np.max(near @ e1) - np.min(near @ e1))
+        s2 = float(np.max(near @ e2) - np.min(near @ e2))
+    else:
+        s1, s2 = 0.0, 0.0
+    return {
+        "z_min_mm": round(z_min, 3),
+        "bed_planar_area_mm2": round(bed_planar_area, 2),
+        "bed_slice_span_mm": [round(min(s1, s2), 2), round(max(s1, s2), 2)],
+        "bed_slice_verts": int(len(near)),
+    }
+
+
 def audit_abrupt_planar_overhangs(
     shape,
     build_axis,
@@ -1632,10 +1681,12 @@ def main(argv=None):
         all_ob.extend(ob)
 
     oh_report = None
+    bed_contact = None
     abrupt_overhangs = []
     if build_vec is not None:
-        # Run overhang scan on whole shape (all solids)
+        # Run overhang & bed-contact scan on whole shape (all solids)
         oh_report = audit_overhangs(shape, build_vec, max_overhang_deg=args.max_overhang)
+        bed_contact = audit_fdm_bed_contact(shape, build_vec)
         abrupt_overhangs = audit_abrupt_planar_overhangs(
             shape,
             build_vec,
@@ -1687,6 +1738,16 @@ def main(argv=None):
         )
     if sealed_voids:
         veto_reasons.append(f"{len(sealed_voids)} solid(s) with sealed internal hollow void(s) (un-drainable SLA resin trap!)")
+    if args.process == "fdm" and bed_contact is not None:
+        sp_pol_eff = str(plan_entry.get("supports_policy", "")).upper() if plan_entry else ""
+        if sp_pol_eff not in ("SUPPORTS_ALLOWED", "RAFT", "FULL_SUPPORTS"):
+            span_min, span_max = bed_contact["bed_slice_span_mm"]
+            if bed_contact["bed_planar_area_mm2"] < 15.0 and span_min < 2.0:
+                veto_reasons.append(
+                    f"FDM ZERO/POINT BED CONTACT: bed_planar_area={bed_contact['bed_planar_area_mm2']} mm² "
+                    f"(Z<=0.35mm span {span_min}x{span_max} mm) — part balances on a point/edge on the FDM build plate! "
+                    "Add a real flat base at Z=0 or re-orient flat on a planar face."
+                )
 
     # Generic Mass Budget Gate (v1.8.3): catches un-hollowed solid bricks against target_mass_g_max in plan!
     mass_budget = None
@@ -1704,7 +1765,7 @@ def main(argv=None):
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.8.3",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.8.4",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
         "build_axis": args.build_axis,
@@ -1715,6 +1776,7 @@ def main(argv=None):
         "solid_count": len(solids),
         "face_count": total_faces,
         "volume_cm3": round(total_vol / 1000.0, 2),
+        "bed_contact": bed_contact,
         "mass_budget": mass_budget,
         "verdict": verdict,
         "veto_reasons": veto_reasons,
