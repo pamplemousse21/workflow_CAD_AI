@@ -20,10 +20,11 @@ Tu valides de manière **strictement indépendante du bâtisseur** qu'un humain 
      - **Couloir tournevis/clé Allen jusqu'à l'air libre extérieur** (`Ø 6 × max(80 mm, BBox + 25 mm) = 0,000 mm³`) ;
      - **Coaxialité vis↔écrou (`≤ 0,5°` & `≤ 0,15 mm`) & engagement complet dans la bague Nylstop** (`SCREW_NUT_MISALIGNED_ANGLE`, `SCREW_NUT_OFF_AXIS`, `SCREW_TOO_SHORT_FOR_NUT`) ;
      - **Anti-arrachement `6-DDL` (`d_insert ⟂ d_pull`)** : pont plein `≥ 2,0 mm` bloquant la traction (écrous captifs `Blind-Back Side-Slot` à fond plein derrière toute trappe fermée) ;
+     - **Câbles & Faisceaux 3D obligatoires dès présence électronique** : dès qu'une pièce loge un PCB, LED, moteur, servo, capteur ou batterie, les **câbles réels 3D + coudes `R_min` + volume de soudure/connecteur** DOIVENT être modélisés en `.step` et inclus dans `assembly_all_pairs` et `subassembly_sweeps` (VETO immédiat si mécanique non testée contre les fils !) ;
      - **`ALL-PAIRS` (`0,000 mm³`)** & **`mechanism_chains` pair-à-pair** sur `≥ 5–7` poses mobiles (`-30°..+30°`).
 2. **Gamme d'Assemblage Humain (`Étape 1 → N`) & Inspection Coupes (`read_file`)**
    - Vérifier l'ordre chronologique réel sur établi : zéro blocage « poule et œuf », `15–25 mm` de mou de service sur câbles/durites, goulottes accessibles sans fil traversant les trappes.
-   - Inspecter via `read_file` une **coupe réelle passant par les vis/écrous assemblés** + vue baie ouverte.
+   - Inspecter via `read_file` une **coupe annotée réelle passant par chaque vis/écrou borgne assemblé** (prouvant visuellement par où un humain voit et introduit l'écrou — zéro puits caché incompréhensible) + vue baie ouverte + inventaire visuel vis/écrous/inserts/roulements/axes/câbles dans l'assemblage maître `.sc`.
 3. **Maintenabilité Terrain**
    - **VETO** si le remplacement d'un organe courant (batterie, servo, pompe, connecteur) impose un démontage destructif, un dessoudage ou `> 15 min`.
 4. **Simplification Globale & Rationalisation BOM**

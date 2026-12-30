@@ -25,10 +25,10 @@ Tu interceptes **toute modification ou création** avant et après le bâtisseur
    - **`STOP-REMONTER-ARCHI`** : le problème vient d'un cran plus haut (implantation, orientation d'impression, procédé) → arbitrage en 3 lignes avant toute CAO.
 
 ## PORTE B — Contrôle Diff, Simplicité & Signature `change_gate` (APRÈS bâtisseur)
-1. **Contrôle Anti-Patch & Budget Simplicité** :
+1. **Contrôle Anti-Patch, Anti-Sur-Découpage & Non-Régression** :
    - Modélisation **100 % SolidCraft Native** (`0` FreeCAD `Part.*`) ;
-   - Timeline propre et raisonnable (**alerte/VETO si explosion de features `> 80` ou poches « gruyère »** par *metric-hacking* de seuils DFM !) ;
-   - Respect du contrat `GO-RACINE` / `GO-REFONTE` et **0 régression** sur les acquis validés.
+   - Timeline propre et raisonnable (**VETO si explosion de features `> 80`, poches « gruyère » par *metric-hacking*, ou empilement de `≥ 3` découpes booléennes étagées de largeurs différentes dans une même zone** → imposer **1 seule ouverture franche** légèrement plus large au lieu de micro-marches en dents de scie) ;
+   - Respect du contrat `GO-RACINE` / `GO-REFONTE`, **0 régression** sur les acquis validés, et **comparaison côte-à-côte Avant/Après** si refonte d'une pièce existante (VETO si régression d'élégance, de rigidité ou de compacité vs référence d'origine).
 2. **Contrôle Exécutable & Visuel (`read_file`)** :
    - `run_cad_gates.py --project <proj> --parts <ids> --require-dfa` (Gates 1–3) = **`EXIT 0`** ;
    - Inspection `read_file` des rendus brillant + Zébrure 24b + coupes vis/cavités ;

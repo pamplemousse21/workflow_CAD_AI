@@ -16,12 +16,14 @@ Tu ne re-vérifies pas les chiffres déjà prouvés par les scripts : tu prends 
 ## Les 3 Questions Impitoyables (Inspection Réelle via `read_file`)
 
 1. **« Est-ce que c'est vraiment propre, simple et élégant — ou est-ce que ça a l'air bricolé ? »**
-   - Inspecter les **vrais rendus finaux via `read_file`** (**vue de profil orthogonale pure sur fond clair + Zébrure 24b** — obligatoire même sur retouche rapide — + pièce fermée brillant + baie ouverte + coupe transversale sur terminaisons câbles/PCB) ET inspecter la timeline SolidCraft (nombre de features, nombre d'esquisses, `dof`, warnings).
-   - Signaux d'alerte immédiats :
+   - Inspecter les **vrais rendus finaux via `read_file`** (**vue de profil orthogonale pure sur fond clair + Zébrure 24b** — obligatoire même sur retouche rapide — + **macros jonctions assemblées multi-pièces `A ↔ B ↔ C`** + **comparaison côte-à-côte `Original vs Refonte`** si pièce issue d'une référence existante + baie ouverte + coupe vis/écrous borgnes et terminaisons câbles/PCB) ET inspecter la timeline SolidCraft (nombre de features, nombre d'esquisses, `dof`, warnings).
+   - Signaux d'alerte immédiats (bloquants `ALERTE QUALITÉ`) :
+     - **Assemblage maître `.sc` incomplet** : trous/puits visibles **sans leurs vis, écrous, inserts filetés, roulements ou axes** posés dans la scène finale, ou **électronique (PCB/LED/servo/batterie) sans câbles 3D réels** modélisés et testés contre la mécanique ;
      - Explosion du nombre de features (`> 70–80` features pour un sous-ensemble simple = symptôme de *metric-hacking* ou de patchs empilés !) ;
      - Ondulations de Runge sur carter/profil à paliers (loft spline `haut → bas → haut` au lieu de réglé linéaire par morceaux + congés) ou absence de vue de profil orthogonale sur fond clair ;
      - Câble « moignon » arrêté à la tranche ou sous un PCB sans coude réel (`R_min`), volume de soudure (`+2,0 mm` puissance) ni vérification d'insertion en coupe transversale ;
-     - Découpes tarabiscotées (« gruyère », escaliers, créneaux inutiles) au lieu d'une mono-cavité simple ;
+     - **Sur-découpage en escalier** (`≥ 3` découpes étagées de largeurs différentes dans une même zone au lieu d'une mono-ouverture franche), **conduit/tour en porte-à-faux (`L/t > 12`)** non contreventé, ou **croissant vide / jour** à une jonction assemblée ;
+     - **Régression visuelle / compacité** vs conception de référence d'origine (forme « boîte basique » moins élégante/optimisée) ;
      - Peaux jointives mal accordées (décalage entre 2 pièces voisines non issues d'1 Corps Maître splitté) ;
      - Éléments mécaniques visibles ou compliqués à imprimer/monter alors qu'une architecture plus simple existe.
 

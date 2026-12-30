@@ -176,6 +176,8 @@ def check_sweep_segment(moving_solid, obstacle_shape, start_offset, delta_vec, s
         obs_solids = _clip_obstacles_for_envelope(obs_solids, env_bb)
         if not obs_solids:
             return None
+    max_rub = 0.0
+    max_rub_dist = 0.0
     for i in range(1, n_steps + 1):
         frac = i / float(n_steps)
         off = start_offset + delta_vec * frac
@@ -189,6 +191,11 @@ def check_sweep_segment(moving_solid, obstacle_shape, start_offset, delta_vec, s
                     vol += s.common(sol).Volume
                     if vol > tol_mm3:
                         return {"step_dist_mm": round(dist * frac, 2), "hit_vol_mm3": round(vol, 4)}
+        if vol > max_rub:
+            max_rub = vol
+            max_rub_dist = dist * frac
+    if max_rub > 0.02:
+        return {"warning_only": True, "step_dist_mm": round(max_rub_dist, 2), "hit_vol_mm3": round(max_rub, 4)}
     return None
 
 
@@ -269,6 +276,7 @@ def audit_joint(joint, base_dir, shape_cache, default_hw_steps=None):
 
         cur_off = App.Vector(0, 0, 0)
         sweep_blocked = None
+        sweep_warns = []
         for idx, leg in enumerate(legs):
             # Auto-extend the final leg so it is guaranteed to exit the host BBox + 25 mm
             if idx == len(legs) - 1 and leg.Length > 1e-6:
@@ -278,11 +286,19 @@ def audit_joint(joint, base_dir, shape_cache, default_hw_steps=None):
                     leg = unit_vec(leg) * need
             hit = check_sweep_segment(nut_solid, context_shape, cur_off, leg, step_mm=2.0, tol_mm3=0.15)
             if hit is not None:
-                sweep_blocked = {"leg_index": idx, **hit}
-                break
+                if hit.get("warning_only"):
+                    sweep_warns.append({"leg_index": idx, "step_dist_mm": hit["step_dist_mm"], "hit_vol_mm3": hit["hit_vol_mm3"]})
+                else:
+                    sweep_blocked = {"leg_index": idx, **hit}
+                    break
             cur_off = cur_off + leg
 
         details["checks"]["nut_swept_insertion"] = "PASS" if sweep_blocked is None else sweep_blocked
+        if sweep_warns:
+            details.setdefault("warnings", []).extend(
+                f"TIGHT_SWEEP_GRAZE_NUT: leg #{w['leg_index']} grazes host at d={w['step_dist_mm']} mm (hit={w['hit_vol_mm3']} mm3 <= 0.15 tol — widen entry slot!)"
+                for w in sweep_warns
+            )
         if sweep_blocked is not None:
             errors.append(
                 f"SHIP_IN_A_BOTTLE_NUT: Nut blocked during insertion leg #{sweep_blocked['leg_index']} "
@@ -479,18 +495,25 @@ def audit_subassembly_sweep(sw, base_dir, shape_cache):
         return {"id": sid, "verdict": "VETO", "seated_hit_mm3": round(seated, 4), "sweep": "MISSING_PATH", "errors": errors}
     cur_off = App.Vector(0, 0, 0)
     blocked = None
+    sw_warns = []
     for idx, leg in enumerate(legs):
         hit = check_sweep_segment(moving, obstacles, cur_off, leg, step_mm=step_mm, tol_mm3=tol_mm3, preclipped_obs=obs_sols)
         if hit is not None:
-            blocked = {"leg_index": idx, **hit}
-            break
+            if hit.get("warning_only"):
+                sw_warns.append(f"TIGHT_SUBASSEMBLY_GRAZE: leg #{idx} grazes at d={hit['step_dist_mm']} mm (hit={hit['hit_vol_mm3']} mm3 <= {tol_mm3})")
+            else:
+                blocked = {"leg_index": idx, **hit}
+                break
         cur_off = cur_off + leg
     if blocked is not None:
         errors.append(
             f"SUBASSEMBLY_SWEEP_BLOCKED: Extraction/insertion leg #{blocked['leg_index']} blocked at "
             f"d={blocked['step_dist_mm']} mm (hit={blocked['hit_vol_mm3']} mm3)!"
         )
-    return {"id": sid, "verdict": "PASS" if not errors else "VETO", "seated_hit_mm3": round(seated, 4), "sweep": "PASS" if blocked is None else blocked, "errors": errors}
+    out_sw = {"id": sid, "verdict": "PASS" if not errors else "VETO", "seated_hit_mm3": round(seated, 4), "sweep": "PASS" if blocked is None else blocked, "errors": errors}
+    if sw_warns:
+        out_sw["warnings"] = sw_warns
+    return out_sw
 
 
 def audit_mechanism_chain(chain, base_dir, shape_cache):
@@ -642,6 +665,8 @@ def main():
         if res["verdict"] != "PASS":
             veto_count += 1
         print(f"  [{tag}] {res['id']}")
+        for w in res.get("warnings", []):
+            print(f"        [WARN] {w}")
         for err in res["errors"]:
             print(f"        -> {err}")
 
@@ -657,6 +682,8 @@ def main():
         if sres["verdict"] != "PASS":
             veto_count += 1
         print(f"  [{tag}] [SWEEP] {sres['id']}")
+        for w in sres.get("warnings", []):
+            print(f"        [WARN] {w}")
         for err in sres["errors"]:
             print(f"        -> {err}")
 

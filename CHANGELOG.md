@@ -2,6 +2,15 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [3.3.6] — 2026-12-30
+### Fermeture des Angles Morts Post-Certification & Précision Guard/DFA (`hooks/`, `scripts/`, `agents/`)
+- **Complétude physique de l'assemblage maître `.sc` & Câblage 3D obligatoire** :
+  - `scripts/dfa_fastener_access_auditor.py` + `scripts/run_cad_gates.py` : support de `"assembly_hardware_steps"` au niveau racine du manifeste (propagé aux shards et au cache SHA-256), contrôle présence physique **vis ET écrou** (`MISSING_SCREW_IN_ASSEMBLY_STEP < 15 mm³`), alerte `[WARN]` sur effleurement limite (`0,02 < hit_vol_mm3 ≤ tol_mm3`), et cache SHA-256 **par item `PASS`** même dans un shard partiellement en `VETO`.
+  - `agents/cad-expert-dfa-assembly-bom.md` + `agents/cad-workflow-retrospective.md` : **VETO** si une pièce électronique (PCB, LED, servo, moteur, batterie) n'a pas ses **câbles 3D réels** dans `assembly_all_pairs`/`subassembly_sweeps`, ou si l'assemblage maître `.sc` présente des trous/puits vides (vis/écrous/inserts/roulements/axes manquants) ou un écrou borgne sans vue d'accès humain annotée.
+- **Anti-Sur-Découpage, Macros Jonctions Assemblées, Non-Régression Avant/Après & Contreventement** :
+  - `agents/cad-architecture-change-gate.md`, `agents/cad-expert-zebra-surface.md`, `agents/cad-builder-mechanical.md`, `agents/cad-workflow-retrospective.md` : règle **« 1 Cavité = 1 Découpe Franche »** (VETO si `≥ 3` découpes étagées de largeurs différentes dans une même poche), **macros `3×–5×` sur les jonctions assemblées multi-pièces (`A ↔ B ↔ C`)**, **comparaison côte-à-côte `Original vs Refonte`** obligatoire sur toute reprise d'une CAO de référence, règle **« Zéro Conduit/Tour Flottante (`L/t > 12`) »** (bracing/voiles `≥ 45°`), et préservation des apparences transparentes en composants séparés.
+- **Précision Hook `cad_workflow_guard.py` (`T26` — `26/26` PASS)** : `reviewed_hashes` lie chaque invocation `cad-expert-zebra-surface` / Agent #17 au `SHA-256` exact (zéro re-audit redondant sur recopie `.step` identique) et protège `lookup_plan_flags()` contre un `"parts"` non-liste.
+
 ## [3.3.5] — 2026-12-30
 ### Accélération DFA OCCT `×140–200` (Parité B-Rep 100 % Exacte) & Verrous Anti-Contournement (`occt_backend.py`, `dfa_fastener_access_auditor.py`, `run_cad_gates.py v2.2.1`)
 - **`scripts/occt_backend.py` (zéro approximation, 10/10 tests de parité exacte vérifiés y compris cavités fermées multi-shells)** :
