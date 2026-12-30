@@ -2,6 +2,18 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [3.3.1] — 2026-12-30
+### Performance, Auto-Routage Modèle Bidirectionnel & Garde-Fou Contexte Anti-Timeout
+- **Auto-routage modèle bidirectionnel (`hooks.json` + `hooks/cad_workflow_guard.py v3.3` + `model:` sur les 17 `agents/*.md`)** :
+  - Les `9` auditeurs/vérificateurs (`zebra-surface`, `dfa-assembly-bom`, `architecture-change-gate`, `workflow-retrospective`, `materials-dfm`, `fasteners-hardware`, `sheetmetal-cnc`, `sla-slicing`, `builder-cots`) sont déclarés `model: flash` et routés automatiquement en `flash` par `PreToolUse` `overwrite` (`×5–10` plus rapide) tout en respectant une escalade explicite `Model: "pro"`.
+  - Les `7` agents de réflexion/3D/physique (`architect-sketch`, `builder-classA-surface`, `builder-mechanical`, `builder-harness-plumbing`, `expert-fem-thermal`, `expert-aero-cfd`, `redteam-auditor`) restent en `model: inherit` (préserve `Extra High` sans bridage) et sont auto-upgradés en `pro` si la conversation parente tourne en `Low` ou `Flash`.
+- **Garde-fou contexte & steps `< 3 ms` (`PreInvocation`, O(1) tail-seek sur `transcript.jsonl`)** :
+  - Sous-agents : alerte automatique à `≥ 80` steps / `180k` tokens et `STOP` critique à `≥ 115` steps / `250k` tokens (éradique les tunnels `400+` steps / `500k` tokens).
+  - Parent : alerte à `≥ 200k`, `STOP` critique à `≥ 300k` (avant le mur des *stream idle timeouts* `5 min`), rappel `/compact` post-jalon dès qu'une certification complète passe (`0` pièce dirty et `≥ 120k` tokens), et auto-reset sur `CHECKPOINT` / `< 120k`.
+  - Correctif race-condition `certified_hashes` empêchant la fenêtre de scan `2 s` de re-marquer `dirty` un `.step` tout juste certifié.
+- **Audits Gate 4 en `≤ 6` tours** (`1` script Python consolidé + `1` `read_file` planche contact) & piège `file.insert_step` (`matrix` vs `translate`) documenté dans `cad-builder-mechanical.md`.
+- **Suite de tests** : `hooks/test_cad_workflow_guard.py` étendue à **21/21 PASS** (`T18–T21`).
+
 ## [3.0.0] — 2026-12-29
 ### Refonte Majeure — Workflow Lean 17 Agents, 100 % SolidCraft Natif, Master-Body Split, Test-Driven CAD & Anti-Metric-Hacking
 - **`rules/AGENTS.md` réécrit en pure constitution / glossaire de gouvernance (`< 4 Ko`, `0` octet tronqué !)** : passage de `22 Ko` (dont `13,6 Ko` tronqués par l'IDE !) à une table de délégation claire + 4 invariants non-négociables. Tout le savoir-faire technique vit désormais exclusivement dans ses agents spécialisés sans doublons ni contradictions.
