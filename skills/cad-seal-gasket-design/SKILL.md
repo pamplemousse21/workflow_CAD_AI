@@ -1,11 +1,11 @@
 ---
 name: cad-seal-gasket-design
-description: Spécialiste Étanchéité, Joints Mousse/Élastomère en Rigole & Fermetures Optiques/Plexiglas Directes (éprouvé sur Nexus Tracker, Réservoir Drone Jet 3L et Tête STRYX Rhino/V65). Utiliser systématiquement dès qu'un boîtier, une façade optique, un capot ou un réservoir nécessite un joint continu en rigole, une fermeture directe sans bague lourde ou une étanchéité IP65/IP67/carburant.
+description: Spécialiste Étanchéité, Joints Mousse/Élastomère en Rigole & Fermetures Optiques/Plexiglas Directes (éprouvé sur boîtiers étanches IP67, façades optiques/LED et réservoirs fluides/carburant). Utiliser systématiquement dès qu'un boîtier, une façade optique, un capot ou un réservoir nécessite un joint continu en rigole, une fermeture directe sans bague lourde ou une étanchéité IP65/IP67/carburant.
 ---
 
 # Conception d'Étanchéité, Joints en Rigole & Fermetures Directes (Standard Atelier)
 
-Ce skill codifie les règles géométriques, matériaux et méthodologiques **éprouvées en fabrication réelle** sur **Nexus Tracker (R11)**, le **Réservoir Drone Jet 3L (V15)** et la **Tête STRYX Rhino / V65 B2**. Son objectif : obtenir une étanchéité fiable, compacte, démontable et directement fabricable en impression SLA + découpe laser/plotter, **sans jamais sur-élargir les façades ni empiler de bagues de bridage inutiles**.
+Ce skill codifie les règles géométriques, matériaux et méthodologiques **éprouvées en fabrication réelle** sur des **boîtiers électroniques IP67**, des **réservoirs fluides/carburant SLA** et des **façades optiques/LED haute puissance**. Son objectif : obtenir une étanchéité fiable, compacte, démontable et directement fabricable en impression SLA + découpe laser/plotter, **sans jamais sur-élargir les façades ni empiler de bagues de bridage inutiles**.
 
 ---
 
@@ -17,9 +17,9 @@ Ne jamais improviser un joint torique surdimensionné ni ajouter une bague de br
 
 | Usage & Température | Matériau recommandé | Épaisseur libre `e_libre` | Largeur coupe `W_joint` | Taux de compression cible | Hauteur comprimée `h_comp` |
 |---|---|---:|---:|---:|---:|
-| **Boîtier électronique / Façade optique froide (`< 80 °C`)** *(Nexus, balises, capots)* | Mousse silicone ou EPDM cellules fermées (découpe laser/plotter ou cordon mousse) | **`2,00 mm`** (ou `1,50 mm`) | **`2,00 mm`** | **`30 – 45 %`** | **`1,05 – 1,35 mm`** *(ref. Rhino `1,05 mm`)* |
-| **Façade LED forte puissance / Proximité thermique (`80 – 180 °C`)** *(Ring Light 200 W)* | Mousse silicone HT (`−60 / +200 °C`, Shore `15–25 OO`) ou feuille silicone HT `40–50 ShA` | **`1,50 – 2,00 mm`** (mousse) / **`1,20 – 1,50 mm`** (silicone plein) | **`2,00 – 2,30 mm`** | **`25 – 35 %`** (mousse) / **`15 – 25 %`** (plein) | **`1,00 – 1,35 mm`** *(ref. V65 `1,00 mm`)* |
-| **Réservoir carburant / Kérosène / Essence / Zone chaude** *(Jet 3L)* | **Viton / FKM** (feuille découpée, `65–75 ShA`) — *jamais silicone/EPDM au carburant* | **`1,50 mm`** (ou `1,20 – 1,50 mm`) | **`2,30 – 2,50 mm`** | **`20 – 30 %`** | **`1,05 mm`** *(ref. Jet 3L `1,05 mm`)* |
+| **Boîtier électronique / Façade optique froide (`< 80 °C`)** *(balises, capteurs, capots)* | Mousse silicone ou EPDM cellules fermées (découpe laser/plotter ou cordon mousse) | **`2,00 mm`** (ou `1,50 mm`) | **`2,00 mm`** | **`30 – 45 %`** | **`1,05 – 1,35 mm`** *(ref. standard `1,05 mm`)* |
+| **Façade LED forte puissance / Proximité thermique (`80 – 180 °C`)** *(projecteur/optique chaude)* | Mousse silicone HT (`−60 / +200 °C`, Shore `15–25 OO`) ou feuille silicone HT `40–50 ShA` | **`1,50 – 2,00 mm`** (mousse) / **`1,20 – 1,50 mm`** (silicone plein) | **`2,00 – 2,30 mm`** | **`25 – 35 %`** (mousse) / **`15 – 25 %`** (plein) | **`1,00 – 1,35 mm`** *(ref. HT `1,00 mm`)* |
+| **Réservoir carburant / Kérosène / Essence / Zone chaude** | **Viton / FKM** (feuille découpée, `65–75 ShA`) — *jamais silicone/EPDM au carburant* | **`1,50 mm`** (ou `1,20 – 1,50 mm`) | **`2,30 – 2,50 mm`** | **`20 – 30 %`** | **`1,05 mm`** *(ref. Viton `1,05 mm`)* |
 
 > [!IMPORTANT]
 > **Compression maîtrisée par butée franche obligatoire (« Plan de fermeture ») :**
@@ -50,13 +50,13 @@ Toutes les cotes sont pilotées par les paramètres maîtres suivants (zéro chi
 ### Règles de Calcul & Garde-Fous Non-Négociables
 1. **Largeur de rigole (`W_gorge`) :**
    - `W_gorge = W_joint + 2 × jeu_gorge` avec **`jeu_gorge ∈ [0,10 ; 0,20] mm` par côté** :
-     - Pour joint `2,00 mm` → rigole **`2,20 – 2,40 mm`** *(ref. Rhino `2,20 mm`, Nexus `2,20–2,50 mm`)*.
-     - Pour joint `2,30 mm` → rigole **`2,50 mm`** *(ref. V65 B2 & Jet 3L)*.
+     - Pour joint `2,00 mm` → rigole **`2,20 – 2,40 mm`** *(standard compact)*.
+     - Pour joint `2,30 mm` → rigole **`2,50 mm`** *(standard HT / carburant)*.
    - **Taux de remplissage comprimé (Volume joint / Volume rigole) :**
      - Élastomère plein (silicone/Viton, incompressible ν ≈ 0,5) : **`<= 85 %`** obligatoire (sinon blocage hydraulique empêchant la fermeture sur la butée !).
      - Mousse cellules fermées (compressible) : **`<= 92 %`** (tolère le foisonnement minimal grâce aux micro-cellules).
      - *Exemple vérifié :* joint mousse `2,00 × 1,50 mm` dans rigole `2,30 × 1,05 mm` → section libre `3,00 mm²` vs rigole `2,42 mm²` (mousse comprimée `30 %` → foisonnement latéral `< 8 %`, remplit `~90 %` sans déborder). Pour un joint mousse **`2,00 × 2,00 mm`**, viser une rigole de **`2,30–2,50 mm × 1,25–1,35 mm`** (compression `32–38 %`) ou `2,40 × 1,20 mm` (`40 %` max).
-2. **Empilement latéral minimal (Compacité Ultra-Fine — Ref. Rhino / V65 B2) :**
+2. **Empilement latéral minimal (Compacité Ultra-Fine) :**
    - Du bord du PCB au bord extérieur de la coque, l'empilement minimal propre et imprimable en SLA est **SEULEMENT `5,0 à 5,5 mm` par côté** :
      - `jeu_pcb` (`0,20 mm`) + `levre_interieure` (`1,00 – 1,20 mm`) + `W_gorge` (`2,20 – 2,50 mm`) + `mur_exterieur` (`1,50 – 1,60 mm`) = **`4,90 – 5,50 mm`**.
    - **Lèvre intérieure (`>= 1,00 mm`, recommandé `1,10 – 1,20 mm`) :** empêche le joint de glisser vers l'électronique et sert de barrière anti-poussière/anti-flash.
@@ -71,19 +71,19 @@ Toutes les cotes sont pilotées par les paramètres maîtres suivants (zéro chi
 
 Choisir explicitement l'une de ces 3 topologies selon la géométrie de la pièce :
 
-### Topologie 1 — Vis Alignées Hors-Joint dans l'Axe Structurel *(Ref. STRYX Rhino & V65 B2 — Compacité Maximale)*
+### Topologie 1 — Vis Alignées Hors-Joint dans l'Axe Structurel *(Compacité Maximale)*
 - **Principe :** **2 vis uniquement** (Nord + Sud, parfaitement alignées dans l'axe des lames / nervures structurelles), placées **à l'extérieur** de la boucle fermée du joint. **Zéro vis sur les flancs Est/Ouest !**
 - **Bénéfice majeur :** réduit la largeur totale au strict minimum (`largeur PCB + ~10–11 mm`), supprime toute bague de bridage et aligne la reprise mécanique dans les zones les plus rigides (lames).
 - **Condition :** distance bord extérieur gorge → bord alésage vis **`>= 0,70 mm`** (idéal `>= 1,0 mm`), raideur suffisante du couvercle entre les 2 vis (`e >= 2,0 mm` PMMA/PC/Verre sur portée `<= 60 mm` → flèche milieu `< 0,08 mm` sous charge de compression mousse `~0,15 N/mm`).
 
-### Topologie 2 — Contournement Lisse Rentrant G1/G2 des Vis & Gaines — **OBLIGATOIRE SUR TUBES / RÉSERVOIRS POUR OUVERTURE MAXIMALE** *(Ref. Photo Réelle Réservoir SLA & Nexus Tracker R11)*
+### Topologie 2 — Contournement Lisse Rentrant G1/G2 des Vis & Gaines — **OBLIGATOIRE SUR TUBES / RÉSERVOIRS POUR OUVERTURE MAXIMALE**
 - **Principe (LOI ANTI-ÉTRANGLEMENT & ZÉRO POLYGONE FACETTÉ) :** sur tout réservoir, tube ou boîtier cylindrique comportant des vis de couvercle et/ou des gaines de rails/câbles en périphérie, **INTERDICTION ABSOLUE** de rétrécir tout le diamètre interne en un col facetté/polygonal pour faire passer un joint circulaire *à l'intérieur* des vis !
 - **Règle obligatoire :**
   1. **Ouverture interne maximale** : conserver la paroi circulaire lisse au rayon maximal (`R_cav`) sur tous les secteurs libres entre les gaines/vis (accès maximal mains, poches, raccords).
   2. **Rigole continue périphérique à lobes lisses G1/G2** : faire courir la rigole du joint (`W_gorge = 2,20–2,50 mm`) au plus près de la périphérie sur les grands arcs circulaires lisses, et la faire **contourner localement vers l'intérieur chaque vis et chaque gaine/tunnel par des arcs circulaires tangents G1/G2 purs (`R >= 2,0 mm`, `0` polygone facetté, `0` cassure anguleuse !)** — les vis et gaines restent **100 % hors-joint** (zéro fuite possible !) tout en préservant une **grande ouverture propre et fluide** !
   3. **Règle Sketch :** utiliser uniquement des arcs circulaires analytiques + congés tangents (`Tangent` + `Equal` + `Symmetry`, zéro `Fix`, zéro discrétisation polygonale brute), en pilotant chaque lobe de contournement par `R_bossage_vis + marge_trou_gorge (>= 0,70 mm)`.
 
-### Topologie 3 — Rigole + Languette de Compression (« Chicane IP67 ») *(Ref. Nexus Tracker R11 `03_COUPE_JOINT.png`)*
+### Topologie 3 — Rigole + Languette de Compression (« Chicane IP67 »)
 - **Principe :** le capot/couvercle imprimé porte une **languette continue** (`W_languette = W_gorge - 1,0 mm`, ex. `1,50 mm` dans une rigole de `2,50 mm`) qui descend comprimer le joint au fond de la rigole tout en créant une **chicane labyrinthique + auto-centrage mécanique**.
 - **Usage :** capots SLA sur coque SLA (boîtiers, ogives amovibles, coiffe optique SLA). Non applicable à un vitrage plat découpé 2D.
 

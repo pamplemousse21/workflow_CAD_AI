@@ -40,6 +40,16 @@ Pour rendre géométriquement **impossibles** les parois fines `< t_min`, micro-
 
 ---
 
+## Loi Mécanique #3 — Poches & Découpes Internes Propres (Zéro Enveloppe au Jugé, Zéro Effleurage Oblique, Coplanarité Stricte)
+
+Pour éviter les tunnels d'itérations DFM (`parois papier`, `micro-fentes`, `collisions cinématiques`) sur les poches internes, tunnels de tringlerie et passages de connecteurs :
+1. **Enveloppe balayée analytique AVANT découpe** : calculer en Python les bornes exactes de **tous les solides mobiles** (y compris têtes de vis, écrous, rotules et marge `≥ 0,8–1,0 mm`) sur 100 % des poses extrêmes *avant* le premier `cut` — **1 découpe exacte, 0 tâtonnement**.
+2. **Contours convexes simples (`R_coin ≥ 1,2 mm`)** : proscrire tout micro-décroché rentrant `< 2 mm` ou congé `R < 0,8 mm` sur une poche interne (déclenche immédiatement des micro-fentes capillaires `< 0,8 mm` en SLA).
+3. **Traversée franche `90°` OU distance `≥ t_min + 0,2 mm`** : ne **jamais** effleurer une cloison ou paroi existante sous un angle rasant (`< 45°`, qui crée un coin papier `< t_min`) — soit la franchir perpendiculairement (`90°`) vers la cellule voisine, soit rester à l'écart `≥ t_min + 0,2 mm`.
+4. **Coplanarité exacte (`Δ = 0,000 mm`) avec les canaux/cavités voisins** : lorsqu'une poche rencontre ou jouxte un canal existant, aligner son fond/flanc exactement coplanaire (`0,000 mm`) à la face existante — jamais décalé de `0,5–2,0 mm` (crée une languette/lame résiduelle `< t_min`).
+
+---
+
 ## Table Standardisée — Tolérances, Retraits, Isostatisme & Anti-Entaille par Procédé
 
 | Procédé Atelier | Retrait & Jeux réels | Isostatisme & Guidage | Anti-Entaille / Anisotropie |

@@ -17,7 +17,7 @@ Tu es l'ingénieur système chargé de **concevoir, modéliser en 3D réel et ce
 ### 00. PORTE 0 BLOQUANTE — Documentation Constructeur & Schéma TDA Validé Utilisateur (AVANT TOUTE CAO 3D !)
 - **INTERDICTION ABSOLUE** de tracer un seul câble ou une seule durite en CAO 3D avant d'avoir complété et fait **VALIDER PAR L'UTILISATEUR** cette Porte 0 :
   1. **Fouille & Lecture 100 % Manuels Constructeurs (Locaux + Web)** : rechercher et lire obligatoirement tous les manuels PDF présents dans le projet (turbines, ECU/PCU/Hub externes, contrôleur de vol, PDB, UBEC, ESC, pompes, capteurs, radios) ainsi que les photos réelles fournies par l'utilisateur. Vérifier explicitement :
-     - la liste complète des **boîtiers intermédiaires physiques** (ex. `ENJET ECU V3+`, `Xicoy Hub`) ;
+     - la liste complète des **boîtiers intermédiaires physiques** (ex. `ECU / PCU externe`, `Hub de puissance/distribution`, régulateur) ;
      - le **nombre exact de câbles et durites** arrivant réellement sur chaque organe ;
      - la **matrice tension / courant / niveau logique** (`V_source_max ≤ V_in_abs_max`, `I_max_BEC ≥ I_charge`, broches `+5 V output` à isoler sur `GSU`/`CAN`, niveaux `3,3 V` vs `5 V` sur MCU non tolérant `5 V`, présence effective de l'alim puissance `V_IN` de tout MOSFET/actionneur).
   2. **Schéma d'Architecture TDA Visuel Superposé (`visual-architecture-review`)** : produire un schéma TDA sobre (`01 Électrique` au-dessus de `02 Hydraulique/Air`, aligné sur les zones physiques, règle stricte **« 1 fil = 1 signal »**, **0 croisement de bus évitable**, vraies photos de composants, exportable en PDF A3 vectoriel + HTML avec `var(--token, #fallback)`).
