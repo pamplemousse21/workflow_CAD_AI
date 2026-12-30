@@ -5,7 +5,7 @@ cots_passport_auditor.py — Auditeur Automatique Anti-Hallucination COTS (CAD E
 Outil 100 % générique & agnostique vérifiant que CHAQUE composant commercial (COTS)
 présent en `.step` dans un dossier de bibliothèque COTS possède une preuve vérifiable
 d'enquête Internet, de photo réelle constructeur, de comparaison Side-by-Side et de
-conformité dimensionnelle B-Rep (via FreeCAD OCCT quand disponible ou invoqué avec freecadcmd).
+conformité dimensionnelle B-Rep (via OCCT pur `occt_backend.py` / `cadquery-ocp`, zéro FreeCAD).
 
 Modes d'exécution :
   1) Python standard (recommandé — active automatiquement `freecadcmd` en lot pour `--check-bbox` si présent) :
@@ -144,6 +144,14 @@ def resolve_ref_path(raw: str, base_dirs: List[Path]) -> Path:
 # ---------------------------------------------------------------------------
 
 def try_load_freecad_part():
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    try:
+        from occt_backend import Part  # Pure Python OpenCASCADE (OCP, zero FreeCAD)
+        return Part
+    except Exception:
+        pass
     try:
         import Part  # type: ignore
         return Part
@@ -164,9 +172,43 @@ def measure_step_bbox_sorted(part_mod, step_path: Path) -> Tuple[Optional[List[f
 
 
 def batch_measure_bboxes_via_freecadcmd(step_paths: List[Path]) -> Dict[str, Tuple[Optional[List[float]], Optional[str]]]:
-    """Mesure en 1 seul appel `freecadcmd` les BBox OCCT de tous les .step demandés."""
+    """Mesure en 1 seul appel OCCT pur (venv OCP) les BBox de tous les .step demandés (fallback freecadcmd si absent)."""
+    if not step_paths:
+        return {}
+    script_dir = str(Path(__file__).resolve().parent)
+    occt_py = os.environ.get("CAD_OCCT_PYTHON") or os.path.expanduser("~/.local/share/cad-studio-occt-venv/bin/python")
+    if os.path.exists(occt_py):
+        helper = (
+            f"import json, sys; sys.path.insert(0, {script_dir!r})\n"
+            "from occt_backend import Part\n"
+            "in_json, out_json = sys.argv[-2], sys.argv[-1]\n"
+            "paths = json.loads(open(in_json, encoding='utf-8').read())\n"
+            "res = {}\n"
+            "for p in paths:\n"
+            "    try:\n"
+            "        s = Part.read(p)\n"
+            "        if s.isNull():\n"
+            "            res[p] = [None, 'Shape STEP nul']\n"
+            "        else:\n"
+            "            bb = s.BoundBox\n"
+            "            res[p] = [[round(x, 3) for x in sorted([float(bb.XLength), float(bb.YLength), float(bb.ZLength)], reverse=True)], None]\n"
+            "    except Exception as e:\n"
+            "        res[p] = [None, str(e)]\n"
+            "open(out_json, 'w', encoding='utf-8').write(json.dumps(res))\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            scr = td_p / "occt_bbox.py"
+            in_j = td_p / "in.json"
+            out_j = td_p / "out.json"
+            scr.write_text(helper, encoding="utf-8")
+            in_j.write_text(json.dumps([str(p) for p in step_paths]), encoding="utf-8")
+            proc = subprocess.run([occt_py, str(scr), str(in_j), str(out_j)], capture_output=True, text=True)
+            if proc.returncode == 0 and out_j.exists():
+                raw = json.loads(out_j.read_text(encoding="utf-8"))
+                return {k: (v[0], v[1]) for k, v in raw.items()}
     fc = shutil.which("freecadcmd") or shutil.which("FreeCADCmd")
-    if not fc or not step_paths:
+    if not fc:
         return {}
     helper = (
         "import json, sys, Part\n"

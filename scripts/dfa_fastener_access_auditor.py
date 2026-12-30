@@ -2,7 +2,7 @@
 """
 DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality & 6-DOF Retention Auditor v1.5.3
 ======================================================================================
-Generic executable OCCT B-Rep auditor (FreeCAD 1.1.4 Python) for CAD Engineering Studio.
+Generic executable OCCT B-Rep auditor (Pure Python OCP via occt_backend.py, zero FreeCAD) for CAD Engineering Studio.
 Closes the 3 real-world mechanical assembly failure modes that static 0.000 mm3 checks miss:
 
   1. MISSING_MATING_NUT / SEATED_FIT:
@@ -43,8 +43,16 @@ import math
 import os
 import sys
 
-import FreeCAD as App
-import Part
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+try:
+    from occt_backend import App, Part  # Pure Python OpenCASCADE (OCP, zero FreeCAD)
+    OCCT_BACKEND_NAME = "pure-OCP"
+except ImportError:
+    import FreeCAD as App
+    import Part
+    OCCT_BACKEND_NAME = "FreeCAD-OCCT"
 
 
 def unit_vec(v):

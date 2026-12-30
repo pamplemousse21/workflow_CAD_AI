@@ -61,13 +61,29 @@ DFM_SCRIPT = os.path.join(SCRIPT_DIR, "dfm_geometry_auditor.py")
 DFA_SCRIPT = os.path.join(SCRIPT_DIR, "dfa_fastener_access_auditor.py")
 COTS_SCRIPT = os.path.join(SCRIPT_DIR, "cots_passport_auditor.py")
 
+OCCT_VENV_PYTHON = os.environ.get(
+    "CAD_OCCT_PYTHON",
+    os.path.expanduser("~/.local/share/cad-studio-occt-venv/bin/python"),
+)
 FC_APPRUN = os.environ.get("FREECAD_APPRUN", "/home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/AppRun")
 FC_LIB = os.environ.get("FREECAD_LIB", "/home/stargate/Applications/FreeCAD-1.1.4/squashfs-root/usr/lib")
 
 
-def fc_env():
+def _use_pure_occt():
+    return bool(OCCT_VENV_PYTHON and os.path.exists(OCCT_VENV_PYTHON))
+
+
+def occt_cmd(*args):
+    """Run auditor script via pure-Python OCCT venv (zero FreeCAD) when installed, fallback to legacy runner."""
+    if _use_pure_occt():
+        return [OCCT_VENV_PYTHON, *args]
+    return [FC_APPRUN, "python", *args]
+
+
+def occt_env():
     env = dict(os.environ)
-    env["PYTHONPATH"] = FC_LIB + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    if not _use_pure_occt():
+        env["PYTHONPATH"] = FC_LIB + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     return env
 
 
@@ -129,7 +145,7 @@ def run_dfm_gate(project_dir, plan_path, parts, err, jobs=4, use_cache=True):
         ckey = _dfm_cache_key(sp, part, dfm_script_sha)
         if use_cache and cache.get(pid) == ckey:
             return pid, part, True, ckey, "CACHE", True
-        p = subprocess.run([FC_APPRUN, "python", DFM_SCRIPT, sp, "--plan", plan_path], env=fc_env(), capture_output=True, text=True)
+        p = subprocess.run(occt_cmd(DFM_SCRIPT, sp, "--plan", plan_path), env=occt_env(), capture_output=True, text=True)
         if p.returncode == 0:
             return pid, part, True, ckey, "", False
         tail = " | ".join(ln.strip() for ln in p.stdout.splitlines()[-4:])
@@ -313,7 +329,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
 
     n_shards = min(4, max(1, int(dfa_jobs)), len(all_items) // 3) if len(all_items) >= 6 else 1
     if n_shards > 1:
-        print(f"  [PARALLEL DFA] {len(all_items)} contrôles répartis sur {n_shards} workers FreeCAD")
+        print(f"  [PARALLEL DFA] {len(all_items)} contrôles répartis sur {n_shards} workers OCCT ({'pure-OCP' if _use_pure_occt() else 'fallback'})")
         shards = [{"joints": [], "subassembly_sweeps": [], "mechanism_chains": [], "assembly_all_pairs": []} for _ in range(n_shards)]
         for idx, (k, item) in enumerate(all_items):
             shards[idx % n_shards][k].append(item)
@@ -323,7 +339,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
             with open(sp_path, "w", encoding="utf-8") as f:
                 json.dump(sdata, f)
             try:
-                p = subprocess.run([FC_APPRUN, "python", DFA_SCRIPT, "--manifest", sp_path], env=fc_env(), capture_output=True, text=True)
+                p = subprocess.run(occt_cmd(DFA_SCRIPT, "--manifest", sp_path), env=occt_env(), capture_output=True, text=True)
                 return si, p.returncode, p.stdout, p.stderr
             finally:
                 if os.path.exists(sp_path):
@@ -350,7 +366,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
                 os.remove(tmp_manifest)
 
     try:
-        p = subprocess.run([FC_APPRUN, "python", DFA_SCRIPT, "--manifest", run_manifest], env=fc_env(), capture_output=True, text=True)
+        p = subprocess.run(occt_cmd(DFA_SCRIPT, "--manifest", run_manifest), env=occt_env(), capture_output=True, text=True)
     finally:
         if tmp_manifest and os.path.exists(tmp_manifest):
             os.remove(tmp_manifest)
@@ -381,7 +397,7 @@ def run_cots_gate(project_dir):
         print("  [SKIP] Aucun cots_manifest.json détecté dans le projet.")
         return True, {"status": "SKIPPED"}
 
-    p = subprocess.run([sys.executable, COTS_SCRIPT, cots_dir, "--manifest", cots_manifest, "--check-bbox"], capture_output=True, text=True)
+    p = subprocess.run(occt_cmd(COTS_SCRIPT, cots_dir, "--manifest", cots_manifest, "--check-bbox"), env=occt_env(), capture_output=True, text=True)
     lines = p.stdout.splitlines()
     veto_lines = [ln for ln in lines if any(tok in ln.upper() for tok in ("[VETO]", "[FAIL]", "ERROR", "MISSING", "MISMATCH"))]
     shown = set()

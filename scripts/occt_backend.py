@@ -1,0 +1,748 @@
+#!/usr/bin/env python3
+"""
+occt_backend.py — Pure Python OpenCASCADE (OCP / cadquery-ocp) B-Rep backend
+for CAD Engineering Studio read-only auditors (DFM, DFA, COTS).
+
+Eliminates any runtime dependency on FreeCAD binaries while preserving exact
+OpenCASCADE (OCCT) mathematical parity for STEP reading, B-Rep topology,
+distances, solid classification, boolean common/cut/fuse, and tessellation.
+"""
+
+import math
+import os
+
+from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Builder, BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepBuilderAPI import (
+    BRepBuilderAPI_Copy,
+    BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_MakePolygon,
+    BRepBuilderAPI_MakeVertex,
+)
+from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepGProp import BRepGProp, BRepGProp_Face
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism
+from OCP.BRepTools import BRepTools
+from OCP.GeomAbs import (
+    GeomAbs_BSplineCurve,
+    GeomAbs_BSplineSurface,
+    GeomAbs_Circle,
+    GeomAbs_Cone,
+    GeomAbs_Cylinder,
+    GeomAbs_Ellipse,
+    GeomAbs_Line,
+    GeomAbs_OffsetSurface,
+    GeomAbs_Plane,
+    GeomAbs_Sphere,
+    GeomAbs_SurfaceOfExtrusion,
+    GeomAbs_SurfaceOfRevolution,
+    GeomAbs_Torus,
+)
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.GProp import GProp_GProps
+from OCP.IFSelect import IFSelect_RetDone
+from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+from OCP.STEPControl import STEPControl_Reader
+from OCP.TopAbs import (
+    TopAbs_COMPOUND,
+    TopAbs_EDGE,
+    TopAbs_FACE,
+    TopAbs_IN,
+    TopAbs_ON,
+    TopAbs_REVERSED,
+    TopAbs_SHELL,
+    TopAbs_SOLID,
+    TopAbs_VERTEX,
+    TopAbs_WIRE,
+)
+from OCP.TopExp import TopExp, TopExp_Explorer
+from OCP.TopLoc import TopLoc_Location
+from OCP.TopoDS import TopoDS, TopoDS_Compound
+try:
+    from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher as _IndexedShapeMap
+except ImportError:
+    from OCP.TopTools import TopTools_IndexedMapOfShape as _IndexedShapeMap
+
+_cast_solid = getattr(TopoDS, "Solid_s", None) or TopoDS.Solid
+_cast_shell = getattr(TopoDS, "Shell_s", None) or TopoDS.Shell
+_cast_face = getattr(TopoDS, "Face_s", None) or TopoDS.Face
+_cast_wire = getattr(TopoDS, "Wire_s", None) or TopoDS.Wire
+_cast_edge = getattr(TopoDS, "Edge_s", None) or TopoDS.Edge
+_cast_vertex = getattr(TopoDS, "Vertex_s", None) or TopoDS.Vertex
+
+
+class Vector:
+    __slots__ = ("x", "y", "z")
+
+    def __init__(self, x=0.0, y=0.0, z=0.0):
+        if isinstance(x, Vector):
+            self.x, self.y, self.z = x.x, x.y, x.z
+        elif hasattr(x, "X") and hasattr(x, "Y") and hasattr(x, "Z"):
+            self.x, self.y, self.z = float(x.X()), float(x.Y()), float(x.Z())
+        elif isinstance(x, (tuple, list)) and len(x) >= 3:
+            self.x, self.y, self.z = float(x[0]), float(x[1]), float(x[2])
+        else:
+            self.x, self.y, self.z = float(x), float(y), float(z)
+
+    @property
+    def Length(self):
+        return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
+
+    def normalize(self):
+        L = self.Length
+        if L > 1e-15:
+            inv = 1.0 / L
+            self.x *= inv
+            self.y *= inv
+            self.z *= inv
+        return self
+
+    def copy(self):
+        return Vector(self.x, self.y, self.z)
+
+    def dot(self, other):
+        return self.x * other.x + self.y * other.y + self.z * other.z
+
+    def cross(self, other):
+        return Vector(
+            self.y * other.z - self.z * other.y,
+            self.z * other.x - self.x * other.z,
+            self.x * other.y - self.y * other.x,
+        )
+
+    def sub(self, other):
+        return Vector(self.x - other.x, self.y - other.y, self.z - other.z)
+
+    def distanceToPoint(self, other):
+        dx = self.x - other.x
+        dy = self.y - other.y
+        dz = self.z - other.z
+        return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+    def __add__(self, other):
+        return Vector(self.x + other.x, self.y + other.y, self.z + other.z)
+
+    def __sub__(self, other):
+        return Vector(self.x - other.x, self.y - other.y, self.z - other.z)
+
+    def __neg__(self):
+        return Vector(-self.x, -self.y, -self.z)
+
+    def __mul__(self, s):
+        s = float(s)
+        return Vector(self.x * s, self.y * s, self.z * s)
+
+    def __rmul__(self, s):
+        s = float(s)
+        return Vector(self.x * s, self.y * s, self.z * s)
+
+    def __truediv__(self, s):
+        inv = 1.0 / float(s)
+        return Vector(self.x * inv, self.y * inv, self.z * inv)
+
+    def __iter__(self):
+        yield self.x
+        yield self.y
+        yield self.z
+
+    def __getitem__(self, idx):
+        return (self.x, self.y, self.z)[idx]
+
+    def __repr__(self):
+        return f"Vector({self.x:.6g}, {self.y:.6g}, {self.z:.6g})"
+
+
+class BoundBox:
+    __slots__ = ("XMin", "YMin", "ZMin", "XMax", "YMax", "ZMax")
+
+    def __init__(self, xmin=0.0, ymin=0.0, zmin=0.0, xmax=0.0, ymax=0.0, zmax=0.0):
+        self.XMin = float(xmin)
+        self.YMin = float(ymin)
+        self.ZMin = float(zmin)
+        self.XMax = float(xmax)
+        self.YMax = float(ymax)
+        self.ZMax = float(zmax)
+
+    @property
+    def XLength(self):
+        return max(0.0, self.XMax - self.XMin)
+
+    @property
+    def YLength(self):
+        return max(0.0, self.YMax - self.YMin)
+
+    @property
+    def ZLength(self):
+        return max(0.0, self.ZMax - self.ZMin)
+
+    @property
+    def Center(self):
+        return Vector(
+            0.5 * (self.XMin + self.XMax),
+            0.5 * (self.YMin + self.YMax),
+            0.5 * (self.ZMin + self.ZMax),
+        )
+
+    def intersect(self, other):
+        return (
+            self.XMin <= other.XMax
+            and self.XMax >= other.XMin
+            and self.YMin <= other.YMax
+            and self.YMax >= other.YMin
+            and self.ZMin <= other.ZMax
+            and self.ZMax >= other.ZMin
+        )
+
+
+# ---------------------------------------------------------------------------
+# Surface & Curve Wrappers (matching OCCT / FreeCAD class names)
+# ---------------------------------------------------------------------------
+
+class _BaseSurface:
+    def __init__(self, face_occt):
+        self._face = face_occt
+        self._geom = BRep_Tool.Surface_s(face_occt)
+        self._sas = None
+
+    def parameter(self, pt):
+        if self._sas is None:
+            self._sas = ShapeAnalysis_Surface(self._geom)
+        uv = self._sas.ValueOfUV(gp_Pnt(pt.x, pt.y, pt.z), 1e-6)
+        return (float(uv.X()), float(uv.Y()))
+
+
+class Plane(_BaseSurface):
+    def __init__(self, face_occt, adaptor):
+        super().__init__(face_occt)
+        pln = adaptor.Plane()
+        d = pln.Axis().Direction()
+        loc = pln.Location()
+        self.Axis = Vector(d.X(), d.Y(), d.Z())
+        self.Position = Vector(loc.X(), loc.Y(), loc.Z())
+
+
+class Cylinder(_BaseSurface):
+    def __init__(self, face_occt, adaptor):
+        super().__init__(face_occt)
+        cyl = adaptor.Cylinder()
+        d = cyl.Axis().Direction()
+        loc = cyl.Location()
+        self.Axis = Vector(d.X(), d.Y(), d.Z())
+        self.Center = Vector(loc.X(), loc.Y(), loc.Z())
+        self.Radius = float(cyl.Radius())
+
+
+class Cone(_BaseSurface):
+    def __init__(self, face_occt, adaptor):
+        super().__init__(face_occt)
+        cone = adaptor.Cone()
+        d = cone.Axis().Direction()
+        loc = cone.Location()
+        self.Axis = Vector(d.X(), d.Y(), d.Z())
+        self.Center = Vector(loc.X(), loc.Y(), loc.Z())
+        self.Radius = float(cone.RefRadius())
+        self.SemiAngle = float(cone.SemiAngle())
+
+
+class BSplineSurface(_BaseSurface):
+    pass
+
+
+class Sphere(_BaseSurface):
+    def __init__(self, face_occt, adaptor):
+        super().__init__(face_occt)
+        sph = adaptor.Sphere()
+        loc = sph.Location()
+        self.Center = Vector(loc.X(), loc.Y(), loc.Z())
+        self.Radius = float(sph.Radius())
+
+
+class Toroid(_BaseSurface):
+    def __init__(self, face_occt, adaptor):
+        super().__init__(face_occt)
+        tor = adaptor.Torus()
+        d = tor.Axis().Direction()
+        loc = tor.Location()
+        self.Axis = Vector(d.X(), d.Y(), d.Z())
+        self.Center = Vector(loc.X(), loc.Y(), loc.Z())
+        self.MajorRadius = float(tor.MajorRadius())
+        self.MinorRadius = float(tor.MinorRadius())
+
+
+class SurfaceOfExtrusion(_BaseSurface):
+    pass
+
+
+class SurfaceOfRevolution(_BaseSurface):
+    pass
+
+
+class OffsetSurface(_BaseSurface):
+    pass
+
+
+class GenericSurface(_BaseSurface):
+    pass
+
+
+class Line:
+    pass
+
+
+class Circle:
+    pass
+
+
+class BSplineCurve:
+    pass
+
+
+class Ellipse:
+    pass
+
+
+class GenericCurve:
+    pass
+
+
+def _wrap_surface(face_occt):
+    ad = BRepAdaptor_Surface(face_occt, True)
+    st = ad.GetType()
+    if st == GeomAbs_Plane:
+        return Plane(face_occt, ad)
+    if st == GeomAbs_Cylinder:
+        return Cylinder(face_occt, ad)
+    if st == GeomAbs_Cone:
+        return Cone(face_occt, ad)
+    if st == GeomAbs_BSplineSurface:
+        return BSplineSurface(face_occt)
+    if st == GeomAbs_Sphere:
+        return Sphere(face_occt, ad)
+    if st == GeomAbs_Torus:
+        return Toroid(face_occt, ad)
+    if st == GeomAbs_SurfaceOfExtrusion:
+        return SurfaceOfExtrusion(face_occt)
+    if st == GeomAbs_SurfaceOfRevolution:
+        return SurfaceOfRevolution(face_occt)
+    if st == GeomAbs_OffsetSurface:
+        return OffsetSurface(face_occt)
+    return GenericSurface(face_occt)
+
+
+def _wrap_curve(edge_occt):
+    try:
+        ad = BRepAdaptor_Curve(edge_occt)
+        ct = ad.GetType()
+        if ct == GeomAbs_Line:
+            return Line()
+        if ct == GeomAbs_Circle:
+            return Circle()
+        if ct == GeomAbs_BSplineCurve:
+            return BSplineCurve()
+        if ct == GeomAbs_Ellipse:
+            return Ellipse()
+    except Exception:
+        pass
+    return GenericCurve()
+
+
+# ---------------------------------------------------------------------------
+# Shape Hierarchy
+# ---------------------------------------------------------------------------
+
+def _iter_subshapes(shape_occt, topabs_type, cast_fn, wrapper_cls):
+    imap = _IndexedShapeMap()
+    TopExp.MapShapes_s(shape_occt, topabs_type, imap)
+    out = []
+    for idx in range(1, imap.Extent() + 1):
+        cur = imap.FindKey(idx)
+        if not cur.IsNull():
+            out.append(wrapper_cls(cast_fn(cur)))
+    return out
+
+
+class Shape:
+    def __init__(self, shape_occt):
+        self._shape = shape_occt
+        self._bb_cache = None
+
+    def isNull(self):
+        return self._shape is None or self._shape.IsNull()
+
+    def isValid(self):
+        if self.isNull():
+            return False
+        try:
+            return bool(BRepCheck_Analyzer(self._shape).IsValid())
+        except Exception:
+            return False
+
+    def isClosed(self):
+        if self.isNull():
+            return False
+        return bool(self._shape.Closed())
+
+    @property
+    def Orientation(self):
+        return "Reversed" if self._shape.Orientation() == TopAbs_REVERSED else "Forward"
+
+    @property
+    def BoundBox(self):
+        if self._bb_cache is None:
+            box = Bnd_Box()
+            try:
+                BRepBndLib.AddOptimal_s(self._shape, box, False, False)
+            except Exception:
+                BRepBndLib.Add_s(self._shape, box)
+            if box.IsVoid():
+                self._bb_cache = BoundBox()
+            else:
+                pmin = box.CornerMin()
+                pmax = box.CornerMax()
+                self._bb_cache = BoundBox(
+                    pmin.X(), pmin.Y(), pmin.Z(),
+                    pmax.X(), pmax.Y(), pmax.Z(),
+                )
+        return self._bb_cache
+
+    @property
+    def Solids(self):
+        return _iter_subshapes(self._shape, TopAbs_SOLID, _cast_solid, Solid)
+
+    @property
+    def Shells(self):
+        return _iter_subshapes(self._shape, TopAbs_SHELL, _cast_shell, Shell)
+
+    @property
+    def Faces(self):
+        return _iter_subshapes(self._shape, TopAbs_FACE, _cast_face, Face)
+
+    @property
+    def Wires(self):
+        return _iter_subshapes(self._shape, TopAbs_WIRE, _cast_wire, Wire)
+
+    @property
+    def Edges(self):
+        return _iter_subshapes(self._shape, TopAbs_EDGE, _cast_edge, Edge)
+
+    @property
+    def Vertexes(self):
+        return _iter_subshapes(self._shape, TopAbs_VERTEX, _cast_vertex, Vertex)
+
+    @property
+    def Volume(self):
+        if self.isNull():
+            return 0.0
+        props = GProp_GProps()
+        BRepGProp.VolumeProperties_s(self._shape, props)
+        return abs(float(props.Mass()))
+
+    @property
+    def Area(self):
+        if self.isNull():
+            return 0.0
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(self._shape, props)
+        return abs(float(props.Mass()))
+
+    @property
+    def Length(self):
+        if self.isNull():
+            return 0.0
+        props = GProp_GProps()
+        BRepGProp.LinearProperties_s(self._shape, props)
+        return abs(float(props.Mass()))
+
+    @property
+    def CenterOfMass(self):
+        props = GProp_GProps()
+        st = self._shape.ShapeType()
+        if st == TopAbs_VERTEX:
+            p = BRep_Tool.Pnt_s(_cast_vertex(self._shape))
+            return Vector(p.X(), p.Y(), p.Z())
+        if st in (TopAbs_EDGE, TopAbs_WIRE):
+            BRepGProp.LinearProperties_s(self._shape, props)
+        elif st in (TopAbs_FACE, TopAbs_SHELL):
+            BRepGProp.SurfaceProperties_s(self._shape, props)
+        else:
+            BRepGProp.VolumeProperties_s(self._shape, props)
+            if abs(props.Mass()) < 1e-12:
+                BRepGProp.SurfaceProperties_s(self._shape, props)
+        p = props.CentreOfMass()
+        return Vector(p.X(), p.Y(), p.Z())
+
+    def copy(self):
+        c = BRepBuilderAPI_Copy(self._shape, True, False)
+        return self.__class__(c.Shape())
+
+    def translate(self, vec):
+        trsf = gp_Trsf()
+        trsf.SetTranslation(gp_Vec(vec.x, vec.y, vec.z))
+        self._shape = self._shape.Moved(TopLoc_Location(trsf))
+        self._bb_cache = None
+        return self
+
+    def extrude(self, vec):
+        prism = BRepPrimAPI_MakePrism(self._shape, gp_Vec(vec.x, vec.y, vec.z))
+        prism.Build()
+        return Shape(prism.Shape())
+
+    def common(self, other):
+        op = BRepAlgoAPI_Common(self._shape, other._shape)
+        op.Build()
+        if not op.IsDone():
+            return Shape(TopoDS_Compound())
+        return Shape(op.Shape())
+
+    def cut(self, other):
+        op = BRepAlgoAPI_Cut(self._shape, other._shape)
+        op.Build()
+        if not op.IsDone():
+            return Shape(TopoDS_Compound())
+        return Shape(op.Shape())
+
+    def fuse(self, other):
+        op = BRepAlgoAPI_Fuse(self._shape, other._shape)
+        op.Build()
+        if not op.IsDone():
+            return Shape(TopoDS_Compound())
+        return Shape(op.Shape())
+
+    def distToShape(self, other):
+        ext = BRepExtrema_DistShapeShape(self._shape, other._shape)
+        ext.Perform()
+        if not ext.IsDone() or ext.NbSolution() < 1:
+            return (float("inf"), [], [])
+        d = float(ext.Value())
+        pts = []
+        for k in range(1, ext.NbSolution() + 1):
+            p1 = ext.PointOnShape1(k)
+            p2 = ext.PointOnShape2(k)
+            pts.append((Vector(p1.X(), p1.Y(), p1.Z()), Vector(p2.X(), p2.Y(), p2.Z())))
+        return (d, pts, [])
+
+    def isInside(self, pt, tol=1e-4, check_on_face=False):
+        target = self._shape
+        if target.ShapeType() != TopAbs_SOLID:
+            sols = self.Solids
+            if not sols:
+                return False
+            for s in sols:
+                if s.isInside(pt, tol, check_on_face):
+                    return True
+            return False
+        clf = BRepClass3d_SolidClassifier(_cast_solid(target), gp_Pnt(pt.x, pt.y, pt.z), float(tol))
+        st = clf.State()
+        if st == TopAbs_IN:
+            return True
+        if check_on_face and st == TopAbs_ON:
+            return True
+        return False
+
+    def tessellate(self, deflection=0.25):
+        # Ensure clean mesh on a lightweight copy or directly on shape
+        BRepMesh_IncrementalMesh(self._shape, float(deflection), False, 0.5, True)
+        verts = []
+        tris = []
+        exp = TopExp_Explorer(self._shape, TopAbs_FACE)
+        while exp.More():
+            face = _cast_face(exp.Current())
+            loc = TopLoc_Location()
+            tri = BRep_Tool.Triangulation_s(face, loc)
+            if tri is not None:
+                trsf = loc.Transformation()
+                base_idx = len(verts)
+                n_nodes = tri.NbNodes()
+                for i in range(1, n_nodes + 1):
+                    p = tri.Node(i).Transformed(trsf)
+                    verts.append(Vector(p.X(), p.Y(), p.Z()))
+                is_rev = face.Orientation() == TopAbs_REVERSED
+                n_tris = tri.NbTriangles()
+                for j in range(1, n_tris + 1):
+                    t = tri.Triangle(j)
+                    n1, n2, n3 = t.Get()
+                    i1 = base_idx + n1 - 1
+                    i2 = base_idx + n2 - 1
+                    i3 = base_idx + n3 - 1
+                    if is_rev:
+                        tris.append((i1, i3, i2))
+                    else:
+                        tris.append((i1, i2, i3))
+            exp.Next()
+        return verts, tris
+
+
+class Solid(Shape):
+    pass
+
+
+class Shell(Shape):
+    pass
+
+
+class Face(Shape):
+    def __init__(self, face_occt):
+        super().__init__(face_occt)
+        self._face = _cast_face(face_occt)
+        self._surf_cache = None
+        self._adaptor_cache = None
+
+    @property
+    def Surface(self):
+        if self._surf_cache is None:
+            self._surf_cache = _wrap_surface(self._face)
+        return self._surf_cache
+
+    @property
+    def ParameterRange(self):
+        u0, u1, v0, v1 = BRepTools.UVBounds_s(self._face)
+        return (float(u0), float(u1), float(v0), float(v1))
+
+    @property
+    def OuterWire(self):
+        return Wire(BRepTools.OuterWire_s(self._face))
+
+    def valueAt(self, u, v):
+        if self._adaptor_cache is None:
+            self._adaptor_cache = BRepAdaptor_Surface(self._face, True)
+        p = self._adaptor_cache.Value(float(u), float(v))
+        return Vector(p.X(), p.Y(), p.Z())
+
+    def normalAt(self, u, v):
+        gface = BRepGProp_Face(self._face)
+        p = gp_Pnt()
+        vn = gp_Vec()
+        gface.Normal(float(u), float(v), p, vn)
+        n = Vector(vn.X(), vn.Y(), vn.Z())
+        if n.Length > 1e-12:
+            n.normalize()
+        return n
+
+
+class Wire(Shape):
+    pass
+
+
+class Edge(Shape):
+    def __init__(self, edge_occt):
+        super().__init__(edge_occt)
+        self._edge = _cast_edge(edge_occt)
+        self._adaptor = None
+        self._curve_cache = None
+
+    def _get_adaptor(self):
+        if self._adaptor is None:
+            self._adaptor = BRepAdaptor_Curve(self._edge)
+        return self._adaptor
+
+    @property
+    def FirstParameter(self):
+        return float(self._get_adaptor().FirstParameter())
+
+    @property
+    def LastParameter(self):
+        return float(self._get_adaptor().LastParameter())
+
+    @property
+    def Curve(self):
+        if self._curve_cache is None:
+            self._curve_cache = _wrap_curve(self._edge)
+        return self._curve_cache
+
+    def valueAt(self, t):
+        p = self._get_adaptor().Value(float(t))
+        return Vector(p.X(), p.Y(), p.Z())
+
+
+class Vertex(Shape):
+    def __init__(self, vert_occt):
+        super().__init__(vert_occt)
+        self._vert = _cast_vertex(vert_occt)
+
+    @property
+    def Point(self):
+        p = BRep_Tool.Pnt_s(self._vert)
+        return Vector(p.X(), p.Y(), p.Z())
+
+
+# ---------------------------------------------------------------------------
+# Module-level namespaces mirroring minimal App / Part API
+# ---------------------------------------------------------------------------
+
+class _AppNamespace:
+    Vector = Vector
+
+
+class _PartNamespace:
+    Plane = Plane
+    Cylinder = Cylinder
+    Cone = Cone
+    BSplineSurface = BSplineSurface
+    Sphere = Sphere
+    Toroid = Toroid
+
+    @staticmethod
+    def read(path):
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"STEP file not found: {path}")
+        reader = STEPControl_Reader()
+        status = reader.ReadFile(str(path))
+        if status != IFSelect_RetDone:
+            raise RuntimeError(f"OCCT STEPControl_Reader failed ({status}) on {path}")
+        reader.TransferRoots()
+        shp = reader.OneShape()
+        return Shape(shp)
+
+    @staticmethod
+    def Vertex(pt):
+        v = BRepBuilderAPI_MakeVertex(gp_Pnt(pt.x, pt.y, pt.z)).Vertex()
+        return Vertex(v)
+
+    @staticmethod
+    def makeCylinder(radius, height, pnt=None, direction=None):
+        if pnt is None:
+            pnt = Vector(0, 0, 0)
+        if direction is None:
+            direction = Vector(0, 0, 1)
+        ax2 = gp_Ax2(
+            gp_Pnt(pnt.x, pnt.y, pnt.z),
+            gp_Dir(direction.x, direction.y, direction.z),
+        )
+        cyl = BRepPrimAPI_MakeCylinder(ax2, float(radius), float(height))
+        cyl.Build()
+        return Solid(cyl.Solid())
+
+    @staticmethod
+    def makePolygon(pts):
+        poly = BRepBuilderAPI_MakePolygon()
+        for pt in pts:
+            poly.Add(gp_Pnt(pt.x, pt.y, pt.z))
+        poly.Build()
+        return Wire(poly.Wire())
+
+    @staticmethod
+    def Face(wire):
+        f = BRepBuilderAPI_MakeFace(_cast_wire(wire._shape))
+        f.Build()
+        return Face(f.Face())
+
+    @staticmethod
+    def makeCompound(shapes):
+        comp = TopoDS_Compound()
+        builder = BRep_Builder()
+        builder.MakeCompound(comp)
+        for s in shapes:
+            if s is not None and not s.isNull():
+                builder.Add(comp, s._shape)
+        return Shape(comp)
+
+
+App = _AppNamespace
+FreeCAD = _AppNamespace
+Part = _PartNamespace

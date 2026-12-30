@@ -48,8 +48,16 @@ import os
 import sys
 from collections import defaultdict
 
-import FreeCAD
-import Part
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+try:
+    from occt_backend import FreeCAD, Part  # Pure Python OpenCASCADE (OCP, zero FreeCAD)
+    OCCT_BACKEND_NAME = "pure-OCP"
+except ImportError:
+    import FreeCAD
+    import Part
+    OCCT_BACKEND_NAME = "FreeCAD-OCCT"
 import numpy as np
 
 
