@@ -755,7 +755,7 @@ class Shape:
         sh_a, sh_b = self._shape, other._shape
         if self._shape.ShapeType() == TopAbs_SOLID and other._shape.ShapeType() == TopAbs_SOLID:
             fa, fb = len(self.Faces), len(other.Faces)
-            if min(fa, fb) >= 25 and max(fa, fb) >= 250:
+            if min(fa, fb) >= 3 and max(fa, fb) >= 250:
                 ibb = BoundBox(
                     max(bba.XMin, bbb.XMin), max(bba.YMin, bbb.YMin), max(bba.ZMin, bbb.ZMin),
                     min(bba.XMax, bbb.XMax), min(bba.YMax, bbb.YMax), min(bba.ZMax, bbb.ZMax),

@@ -559,8 +559,22 @@ def audit_assembly_all_pairs(asm, base_dir, shape_cache):
     blocking ANY real structural or mechanism clipping (> tol_mm3)."""
     aid = asm["id"]
     errors = []
+    warnings = []
     tol_mm3 = float(asm.get("tol_mm3", 0.05))
-    allow_thread_names = [tuple(p) for p in asm.get("allow_thread_pairs", [])]
+    known_asm_keys = {
+        "id", "tol_mm3", "step", "components", "check_self_pairs",
+        "allow_thread_pairs", "allow_contact_pairs", "exclude_pairs", "ignore_pairs",
+        "pair_shard_index", "pair_shard_count", "notes", "description",
+    }
+    unknown_keys = sorted(k for k in asm.keys() if k not in known_asm_keys)
+    if unknown_keys:
+        warnings.append(f"UNKNOWN_MANIFEST_KEYS: {', '.join(unknown_keys)} (clé ignorée — vérifiez le schéma !)")
+
+    allow_thread_names = []
+    for key in ("allow_thread_pairs", "allow_contact_pairs", "exclude_pairs", "ignore_pairs"):
+        for p in asm.get(key, []) or []:
+            if isinstance(p, (list, tuple)) and len(p) == 2:
+                allow_thread_names.append((str(p[0]), str(p[1])))
 
     def is_allowed_thread(na, nb):
         la, lb = na.lower(), nb.lower()
@@ -590,7 +604,11 @@ def audit_assembly_all_pairs(asm, base_dir, shape_cache):
     checked_pairs = 0
     hits = []
     skipped_threads = 0
+    skipped_pair_labels = set()
     skip_same_comp = ("components" in asm) and not bool(asm.get("check_self_pairs", False))
+    shard_idx = int(asm.get("pair_shard_index", 0) or 0)
+    shard_cnt = max(1, int(asm.get("pair_shard_count", 1) or 1))
+    pair_seq = 0
     for i in range(n):
         na, ga, sa, bba = labeled_solids[i]
         for j in range(i + 1, n):
@@ -599,14 +617,24 @@ def audit_assembly_all_pairs(asm, base_dir, shape_cache):
                 continue
             if not bba.intersect(bbb):
                 continue
-            if is_allowed_thread(ga, gb):
+            if is_allowed_thread(ga, gb) or is_allowed_thread(na, nb):
                 skipped_threads += 1
+                skipped_pair_labels.add(tuple(sorted((ga, gb))))
                 continue
+            if shard_cnt > 1:
+                cur_seq = pair_seq
+                pair_seq += 1
+                if (cur_seq % shard_cnt) != shard_idx:
+                    continue
             checked_pairs += 1
             vol = sa.common(sb).Volume
             if vol > tol_mm3:
                 hits.append({"a": na, "b": nb, "hit_mm3": round(vol, 4)})
                 errors.append(f"ASSEMBLY_COLLISION: {na} x {nb} = {vol:.3f} mm3 (> {tol_mm3} mm3)")
+
+    if skipped_pair_labels and shard_idx == 0:
+        lbls = ", ".join(f"{a} <-> {b}" for a, b in sorted(skipped_pair_labels)[:8])
+        warnings.append(f"ALLOWED_CONTACT_OR_THREAD_PAIRS_SKIPPED ({skipped_threads} pairs): {lbls}")
 
     return {
         "id": aid,
@@ -614,6 +642,7 @@ def audit_assembly_all_pairs(asm, base_dir, shape_cache):
         "solids": n,
         "bbox_overlapping_pairs_checked": checked_pairs,
         "allowed_thread_pairs_skipped": skipped_threads,
+        "warnings": warnings,
         "hits": hits[:20],
         "errors": errors[:20],
     }
@@ -715,6 +744,8 @@ def main():
         if ares["verdict"] != "PASS":
             veto_count += 1
         print(f"  [{tag}] [ALL-PAIRS] {ares['id']} ({ares['solids']} solids, {ares['bbox_overlapping_pairs_checked']} overlapping pairs checked)")
+        for w in ares.get("warnings", []):
+            print(f"        [WARN] {w}")
         for err in ares["errors"]:
             print(f"        -> {err}")
 

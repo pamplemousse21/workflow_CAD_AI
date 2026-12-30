@@ -488,16 +488,37 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
         print(f"  -> GATE 2 VERDICT: PASS ({len(all_items)}/{len(all_items)} PASS, {cached_hits} cache SHA-256)")
         return True, {"status": "PASS", "total": len(all_items), "cached": cached_hits, "audited": 0}
 
-    n_shards = min(10, max(1, int(dfa_jobs)), max(1, len(pending_items) // 2)) if len(pending_items) >= 4 else 1
+    # Expand large assembly_all_pairs items into parallel round-robin pair slices when multi-core jobs >= 2
+    # so a single 500-pair full-drone all-pairs audit runs ~4-6x faster across available CPU cores!
+    max_jobs = min(10, max(1, int(dfa_jobs)))
+    work_units = []
+    expected_sub_counts = {}
+    for kind, item, item_id, ckey in pending_items:
+        if (
+            kind == "assembly_all_pairs"
+            and max_jobs >= 2
+            and len(item.get("components", [])) >= 6
+            and "pair_shard_count" not in item
+        ):
+            k_slices = min(max_jobs, 6)
+            expected_sub_counts[item_id] = k_slices
+            for s_idx in range(k_slices):
+                sliced = {**item, "pair_shard_index": s_idx, "pair_shard_count": k_slices}
+                work_units.append((kind, sliced, item_id, ckey))
+        else:
+            expected_sub_counts[item_id] = 1
+            work_units.append((kind, item, item_id, ckey))
+
+    n_shards = min(max_jobs, len(work_units)) if len(work_units) >= 2 else 1
     shards = [{"joints": [], "subassembly_sweeps": [], "mechanism_chains": [], "assembly_all_pairs": [], **({"assembly_hardware_steps": default_hw_steps} if default_hw_steps else {})} for _ in range(n_shards)]
     shard_meta = [[] for _ in range(n_shards)]
-    for idx, (kind, item, item_id, ckey) in enumerate(pending_items):
+    for idx, (kind, item, item_id, ckey) in enumerate(work_units):
         si = idx % n_shards
         shards[si][kind].append(item)
         shard_meta[si].append((item_id, ckey))
 
     if n_shards > 1:
-        print(f"  [PARALLEL DFA] {len(pending_items)} contrôle(s) répartis sur {n_shards} workers OCCT ({'pure-OCP' if _use_pure_occt() else 'fallback'})")
+        print(f"  [PARALLEL DFA] {len(pending_items)} contrôle(s) ({len(work_units)} tranches) répartis sur {n_shards} workers OCCT ({'pure-OCP' if _use_pure_occt() else 'fallback'})")
 
     def _run_shard(si, sdata):
         sp_path = os.path.join(project_dir, f".tmp_dfa_shard_{si}_{os.getpid()}.json")
@@ -540,18 +561,26 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
     shard_res.sort(key=lambda x: x[0])
     ok = True
     cache_dirty = False
+    pass_counts = {}
+    ckey_by_id = {}
     for si, rc, out, err_s, passed_ids in shard_res:
         for ln in out.splitlines():
             print("  " + ln)
         if use_cache:
             for item_id, ckey in shard_meta[si]:
                 if ckey and (rc == 0 or item_id in passed_ids):
-                    dfa_cache[item_id] = ckey
-                    cache_dirty = True
+                    pass_counts[item_id] = pass_counts.get(item_id, 0) + 1
+                    ckey_by_id[item_id] = ckey
         if rc != 0:
             ok = False
             if err_s.strip():
                 print(f"  STDERR[shard {si}]:", err_s.strip()[:600])
+
+    if use_cache:
+        for item_id, cnt in pass_counts.items():
+            if cnt >= expected_sub_counts.get(item_id, 1):
+                dfa_cache[item_id] = ckey_by_id[item_id]
+                cache_dirty = True
 
     if use_cache and cache_dirty:
         try:
