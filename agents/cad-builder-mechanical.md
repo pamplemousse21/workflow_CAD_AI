@@ -38,6 +38,7 @@ Tu construis les **structures mécaniques, cadres, baies techniques, brides, fû
   - *Zone chaude `> 120 °C`* : écrous tout-métal `DIN 980` / rondelles `Nord-Lock`, jamais de Nylstop.
   - *Trappe entre baie sèche et veine fluide* : fentes d'écrous côté baie sèche + perçages borgnes (`0` fuite trappe retirée).
 - **Loi #0 (Racine d'Abord)** : toute correction édite les paramètres/esquisses maîtresses, jamais un `.fuse()`/`.cut()` de rattrapage en fin de timeline.
+- **Guérison Native SMLib (STEP hérité refusé en booléen)** : si un corps importé bloque les booléens sur `SmBrep::Test #59 / #82` (*edge/vertex tolerance*) malgré `body.repair` seul, appliquer la séquence 100 % SolidCraft Natif : `surface.unstitch` sur l'unique micro-face coupable → `body.repair {"gap": 0.004, "patch_holes": false}` (resserre les tolérances à `0` test SMLib en échec) → `surface.stitch {"bodies": ["<Corps>", "<Face>"], "tolerance": 0.01}` → solide fermé propre prêt pour tous les booléens (`0` FreeCAD).
 
 ## Auto-Contrôles Obligatoires (*Test-Driven CAD*)
 - `inspect_design` (`0` erreur) + `measure` + `inspect.thickness` + `inspect.holes` + `inspect.interference` (`0,000 mm³`) + `inspect.parameter_sweep` (`±10 %` sans cassure).

@@ -868,7 +868,11 @@ def cli_status(ws_dir):
 
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] == "--status":
-        ws = sys.argv[2] if len(sys.argv) >= 3 else os.getcwd()
+        ws = os.getcwd()
+        if len(sys.argv) >= 4 and sys.argv[2] == "--workspace":
+            ws = sys.argv[3]
+        elif len(sys.argv) >= 3 and not sys.argv[2].startswith("--"):
+            ws = sys.argv[2]
         cli_status(ws)
         sys.exit(0)
 

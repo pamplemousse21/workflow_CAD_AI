@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality & 6-DOF Retention Auditor v1.5.1
+DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality & 6-DOF Retention Auditor v1.5.2
 ======================================================================================
 Generic executable OCCT B-Rep auditor (FreeCAD 1.1.4 Python) for CAD Engineering Studio.
 Closes the 3 real-world mechanical assembly failure modes that static 0.000 mm3 checks miss:
@@ -101,12 +101,19 @@ def make_screw_shank_solid(head_pos, screw_axis, dia_mm=3.0, length_mm=12.0):
     return Part.makeCylinder(dia_mm / 2.0, length_mm, App.Vector(*head_pos), a)
 
 
-def load_compound(paths):
-    shapes = []
-    for p in paths:
-        if not os.path.exists(p):
-            raise FileNotFoundError(f"STEP file not found: {p}")
-        shapes.append(Part.read(p))
+def load_step_cached(path, single_cache):
+    norm = os.path.normpath(os.path.abspath(path))
+    if norm not in single_cache:
+        if not os.path.exists(norm):
+            raise FileNotFoundError(f"STEP file not found: {norm}")
+        single_cache[norm] = Part.read(norm)
+    return single_cache[norm]
+
+
+def load_compound(paths, single_cache=None):
+    if single_cache is None:
+        single_cache = {}
+    shapes = [load_step_cached(p, single_cache) for p in paths]
     return shapes[0] if len(shapes) == 1 else Part.makeCompound(shapes)
 
 
@@ -152,10 +159,7 @@ def audit_joint(joint, base_dir, shape_cache):
 
     def get_shape(rel_or_abs_list):
         paths = [p if os.path.isabs(p) else os.path.normpath(os.path.join(base_dir, p)) for p in rel_or_abs_list]
-        key = tuple(paths)
-        if key not in shape_cache:
-            shape_cache[key] = load_compound(paths)
-        return shape_cache[key]
+        return load_compound(paths, shape_cache)
 
     host_shape = get_shape(joint["host_steps"])
     # Optional assembly-level context: all parts ALREADY installed when this fastener/nut is mounted at Step k!
@@ -377,10 +381,7 @@ def audit_subassembly_sweep(sw, base_dir, shape_cache):
 
     def get_shape(rel_or_abs_list):
         paths = [p if os.path.isabs(p) else os.path.normpath(os.path.join(base_dir, p)) for p in rel_or_abs_list]
-        key = tuple(paths)
-        if key not in shape_cache:
-            shape_cache[key] = load_compound(paths)
-        return shape_cache[key]
+        return load_compound(paths, shape_cache)
 
     moving = get_shape(sw["moving_steps"])
     obstacles = get_shape(sw["already_installed_steps"])
@@ -424,10 +425,7 @@ def audit_mechanism_chain(chain, base_dir, shape_cache):
 
     def get_shape(rel_or_abs_list):
         paths = [p if os.path.isabs(p) else os.path.normpath(os.path.join(base_dir, p)) for p in rel_or_abs_list]
-        key = tuple(paths)
-        if key not in shape_cache:
-            shape_cache[key] = load_compound(paths)
-        return shape_cache[key]
+        return load_compound(paths, shape_cache)
 
     tol_mm3 = float(chain.get("tol_mm3", 0.10))
     pair_reports = []
@@ -476,18 +474,14 @@ def audit_assembly_all_pairs(asm, base_dir, shape_cache):
     if "components" in asm:
         for comp in asm["components"]:
             sp = comp["step"] if os.path.isabs(comp["step"]) else os.path.normpath(os.path.join(base_dir, comp["step"]))
-            if sp not in shape_cache:
-                shape_cache[sp] = Part.read(sp)
-            sh = shape_cache[sp]
+            sh = load_step_cached(sp, shape_cache)
             sols = sh.Solids if sh.Solids else [sh]
             for idx, sol in enumerate(sols):
                 nm = comp["name"] if len(sols) == 1 else f"{comp['name']}[{idx}]"
                 labeled_solids.append((nm, comp["name"], sol, sol.BoundBox))
     else:
         sp = asm["step"] if os.path.isabs(asm["step"]) else os.path.normpath(os.path.join(base_dir, asm["step"]))
-        if sp not in shape_cache:
-            shape_cache[sp] = Part.read(sp)
-        sh = shape_cache[sp]
+        sh = load_step_cached(sp, shape_cache)
         for idx, sol in enumerate(sh.Solids):
             nm = f"Solid_{idx}"
             labeled_solids.append((nm, nm, sol, sol.BoundBox))
@@ -522,9 +516,17 @@ def audit_assembly_all_pairs(asm, base_dir, shape_cache):
     }
 
 
+def _matches_filter(item, patterns):
+    if not patterns:
+        return True
+    blob = (str(item.get("id", "")) + " " + json.dumps(item, ensure_ascii=False)).lower()
+    return any(p in blob for p in patterns)
+
+
 def main():
-    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision & 6-DOF Auditor v1.5.1")
+    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision & 6-DOF Auditor v1.5.2")
     parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints, subassembly_sweeps, mechanism_chains, and assembly_all_pairs")
+    parser.add_argument("--filter", default=None, help="Optional comma-separated case-insensitive ID/path filter for fast targeted checks (not for full certification)")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON output report path")
     args = parser.parse_args()
 
@@ -533,6 +535,7 @@ def main():
     with open(manifest_path, "r", encoding="utf-8") as f:
         manifest = json.load(f)
 
+    filter_patterns = [p.strip().lower() for p in (args.filter or "").split(",") if p.strip()]
     shape_cache = {}
     results = []
     sweep_results = []
@@ -540,11 +543,12 @@ def main():
     asm_results = []
     veto_count = 0
 
-    joints = manifest.get("joints", [])
-    sweeps = manifest.get("subassembly_sweeps", [])
-    mechs = manifest.get("mechanism_chains", [])
-    asms = manifest.get("assembly_all_pairs", [])
-    print("=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS COLLISION & 6-DOF AUDITOR v1.5.1 ===")
+    joints = [j for j in manifest.get("joints", []) if _matches_filter(j, filter_patterns)]
+    sweeps = [s for s in manifest.get("subassembly_sweeps", []) if _matches_filter(s, filter_patterns)]
+    mechs = [m for m in manifest.get("mechanism_chains", []) if _matches_filter(m, filter_patterns)]
+    asms = [a for a in manifest.get("assembly_all_pairs", []) if _matches_filter(a, filter_patterns)]
+    filt_tag = f" [FILTERED: {','.join(filter_patterns)}]" if filter_patterns else ""
+    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS COLLISION & 6-DOF AUDITOR v1.5.2{filt_tag} ===")
     print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s))")
     for joint in joints:
         try:
@@ -601,8 +605,11 @@ def main():
     total_checks = len(results) + len(sweep_results) + len(mech_results) + len(asm_results)
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.5.1",
+        "version": "1.5.2",
         "manifest": manifest_path,
+        "filtered": bool(filter_patterns),
+        "filter_patterns": filter_patterns,
+        "unique_steps_loaded": len(shape_cache),
         "total_checks": total_checks,
         "total_joints": len(results),
         "total_sweeps": len(sweep_results),

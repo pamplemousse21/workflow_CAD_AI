@@ -40,6 +40,7 @@ Tu construis les **peaux aérodynamiques, conduits fluides, carénages, ailes, t
 
 5. **Loi #0 (Racine d'Abord & Non-Régression)**
    - Toute modification édite les paramètres/esquisses maîtresses (jamais de `.fuse()`/`.cut()` de rattrapage en fin de timeline) et préserve 100 % des acquis validés de la révision précédente.
+   - *Guérison native SMLib* : si un STEP hérité échoue sur `SmBrep::Test #59/#82` (*loose edge tolerance*), utiliser `surface.unstitch` (face coupable) → `body.repair {"gap": 0.004, "patch_holes": false}` → `surface.stitch {"tolerance": 0.01}` (`0` FreeCAD).
 
 ## Livrables
 - `.sc` paramétrique natif propre (`0` erreur, budget features respecté) + `.step` AP242 + `.3mf` taggué
