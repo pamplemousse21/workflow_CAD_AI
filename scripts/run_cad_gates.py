@@ -446,7 +446,11 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
         ]
         if missing_hw_joints:
             sample = ", ".join(missing_hw_joints[:5]) + (f" (+{len(missing_hw_joints) - 5})" if len(missing_hw_joints) > 5 else "")
-            if not joint_filter:
+            total_manifest_joints = len(data.get("joints", []))
+            is_full_delivery = (not joint_filter) or (
+                total_manifest_joints >= 2 and len(filtered_data["joints"]) >= total_manifest_joints
+            )
+            if is_full_delivery:
                 print(
                     f"  [VETO] MISSING_ASSEMBLY_HARDWARE_COVERAGE: {len(missing_hw_joints)}/{len(filtered_data['joints'])} "
                     f"joint(s) sans vérification 3D des vis/écrous dans l'assemblage ({sample}) !"
