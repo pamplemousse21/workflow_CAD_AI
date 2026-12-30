@@ -15,7 +15,7 @@ Tu valides de manière **strictement indépendante du bâtisseur** qu'un humain 
 
 1. **Audit Exécutable `dfa_fastener_access_auditor.py v1.5.0` (`EXIT 0` STRICT)**
    - Vérifier `<projet>/dfa_joints_manifest.json` (100 % des pièces vissées couvertes, zéro chemin `scratch/`) et exécuter `run_cad_gates.py --project <proj> --parts <ids> --require-dfa` :
-     - **Zéro écrou oublié** (écrou présent dans le STEP ou `direct_tap_metal: true`) ;
+     - **Zéro écrou/vis oublié dans l'assemblage final** : déclarer `assembly_hardware_steps` (au niveau manifeste ou joint) pour prouver par `OCCT` que **chaque vis ET chaque écrou** du manifeste (ainsi que les axes/roulements) sont physiquement présents dans l'assemblage maître `.sc`/`.step` — jamais de puits ou trous vides visuellement ! ;
      - **Zéro « bateau dans la bouteille »** : balayage 3D continu jusqu'à l'air libre (`+25 mm`) avec `already_installed_steps` + couloir doigt/pince (`Ø 10–14 × 25 mm`) ;
      - **Couloir tournevis/clé Allen jusqu'à l'air libre extérieur** (`Ø 6 × max(80 mm, BBox + 25 mm) = 0,000 mm³`) ;
      - **Coaxialité vis↔écrou (`≤ 0,5°` & `≤ 0,15 mm`) & engagement complet dans la bague Nylstop** (`SCREW_NUT_MISALIGNED_ANGLE`, `SCREW_NUT_OFF_AXIS`, `SCREW_TOO_SHORT_FOR_NUT`) ;

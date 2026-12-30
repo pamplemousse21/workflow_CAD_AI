@@ -468,6 +468,7 @@ def load_state(state_path):
         "dirty_steps": {},
         "certified_hashes": {},
         "invoked_reviewers": {},
+        "reviewed_hashes": {},
         "active_cad_convs": [],
         "conv_state": {},
         "waiting_for_subagent": False,
@@ -767,11 +768,13 @@ def load_json_safe(path):
 
 def lookup_plan_flags(project_dir, step_path):
     plan = load_json_safe(os.path.join(project_dir, PLAN_FILENAME))
-    if not isinstance(plan, dict):
-        return False, False, None
+    if not isinstance(plan, dict) or not isinstance(plan.get("parts"), list):
+        return False, False, None, False
     ap = os.path.abspath(step_path)
     bn = os.path.basename(ap)
-    for part in plan.get("parts", []):
+    for part in plan["parts"]:
+        if not isinstance(part, dict):
+            continue
         sf = part.get("step_file", "")
         cand = os.path.abspath(os.path.join(project_dir, sf)) if sf else ""
         if cand == ap or os.path.basename(sf) == bn:
@@ -779,8 +782,9 @@ def lookup_plan_flags(project_dir, step_path):
                 bool(part.get("internal_hidden", False)),
                 bool(part.get("fastener_free", False)),
                 part.get("part_id"),
+                True,
             )
-    return False, False, None
+    return False, False, None, True
 
 
 def reconcile_dirty_steps(state, roots, now):
@@ -816,11 +820,10 @@ def reconcile_dirty_steps(state, roots, now):
 
         mod_ts = float(info.get("modified_at", 0.0))
         proj_dir = find_project_dir_for_step(ap, roots)
-        plan_exists = os.path.exists(os.path.join(proj_dir, PLAN_FILENAME))
-        internal_hidden, _fastener_free, part_id = lookup_plan_flags(proj_dir, ap)
-        # If the project has a print_manufacturing_plan.json, only enforce on registered manufactured parts
-        # (ignores auxiliary pose/fastener/assembly helper STEP exports while still catching unregistered projects).
-        if plan_exists and part_id is None:
+        internal_hidden, _fastener_free, part_id, plan_valid = lookup_plan_flags(proj_dir, ap)
+        # If the project has a valid print_manufacturing_plan.json list, only enforce on registered manufactured parts
+        # (ignores auxiliary pose/fastener/assembly helper STEP exports while still catching malformed/unregistered projects).
+        if plan_valid and part_id is None:
             to_delete.append(ap)
             continue
 
@@ -848,14 +851,18 @@ def reconcile_dirty_steps(state, roots, now):
                 f"run_cad_gates.py PASS sur SHA-256 {cur_sha[:10]} (absent/obsolète dans {os.path.basename(proj_dir)}/{CERT_FILENAME})"
             )
 
-        # Proof B: Runtime anti-self-approval proof (real subagent invocations AFTER mod_ts)
+        # Proof B: Runtime anti-self-approval proof (real subagent invocations AFTER mod_ts
+        # OR matching exact reviewed SHA-256 so untouched re-copies never trigger redundant re-audits)
+        rev_hashes = state.get("reviewed_hashes") or {}
         if not internal_hidden:
             z_ts = float(invoked.get("cad-expert-zebra-surface", 0.0))
-            if z_ts < mod_ts:
+            z_sha = (rev_hashes.get("cad-expert-zebra-surface") or {}).get(ap)
+            if z_ts < mod_ts and z_sha != cur_sha:
                 missing.append("agent indépendant `cad-expert-zebra-surface` non invoqué après modification")
 
         r_ts = float(invoked.get("cad-workflow-retrospective", 0.0))
-        if r_ts < mod_ts:
+        r_sha = (rev_hashes.get("cad-workflow-retrospective") or {}).get(ap)
+        if r_ts < mod_ts and r_sha != cur_sha:
             missing.append("Agent #17 `cad-workflow-retrospective` non invoqué après modification")
 
         if not missing:
@@ -1149,6 +1156,17 @@ def handle_post_tool_use(payload, state, state_path, roots, now):
             sub_type = str(args.get("TypeName") or "").strip()
             if sub_type:
                 state.setdefault("invoked_reviewers", {})[sub_type] = now
+                if sub_type in ("cad-expert-zebra-surface", "cad-workflow-retrospective"):
+                    r_map = state.setdefault("reviewed_hashes", {}).setdefault(sub_type, {})
+                    for ap, dinfo in (state.get("dirty_steps") or {}).items():
+                        sha = dinfo.get("sha256")
+                        if not sha and os.path.exists(ap):
+                            try:
+                                sha = sha256_file(ap)
+                            except OSError:
+                                sha = None
+                        if sha:
+                            r_map[ap] = sha
                 if sub_type.startswith("cad-") and not is_sub:
                     mark_cad_active_conv(state, conv_id)
             set_conv_waiting(state, conv_id, True)

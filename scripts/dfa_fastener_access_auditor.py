@@ -192,7 +192,7 @@ def check_sweep_segment(moving_solid, obstacle_shape, start_offset, delta_vec, s
     return None
 
 
-def audit_joint(joint, base_dir, shape_cache):
+def audit_joint(joint, base_dir, shape_cache, default_hw_steps=None):
     jid = joint["id"]
     errors = []
     details = {"id": jid, "checks": {}}
@@ -210,9 +210,12 @@ def audit_joint(joint, base_dir, shape_cache):
     shear_retainers = get_shape(joint["shear_retainer_steps"]) if joint.get("shear_retainer_steps") else None
     retainer_compound = host_shape if shear_retainers is None else Part.makeCompound([host_shape, shear_retainers])
 
-    # Optional explicit hardware STEP check (proves the nut is actually modeled in the assembly!)
-    if joint.get("assembly_hardware_steps"):
-        hw_shape = get_shape(joint["assembly_hardware_steps"])
+    # Explicit hardware STEP check (proves BOTH nut AND screw are actually modeled in the master assembly!)
+    hw_steps = joint.get("assembly_hardware_steps")
+    if hw_steps is None and default_hw_steps:
+        hw_steps = default_hw_steps
+    if hw_steps:
+        hw_shape = get_shape(hw_steps)
     else:
         hw_shape = None
 
@@ -322,6 +325,19 @@ def audit_joint(joint, base_dir, shape_cache):
         s_dia = float(screw_cfg.get("shank_dia_mm", 3.0))
         s_len = float(screw_cfg.get("length_mm", 12.0))
         screw_solid = make_screw_shank_solid(s_head, s_axis, s_dia, s_len)
+
+        if hw_shape is not None and not screw_cfg.get("skip_hw_presence", False):
+            sw_overlap = 0.0
+            sbb = screw_solid.BoundBox
+            for sol in hw_shape.Solids:
+                if sbb.intersect(sol.BoundBox):
+                    sw_overlap += screw_solid.common(sol).Volume
+            min_sw_vol = float(screw_cfg.get("min_hw_vol_mm3", 15.0))
+            details["checks"]["screw_present_in_hw_mm3"] = round(sw_overlap, 2)
+            if sw_overlap < min_sw_vol:
+                errors.append(
+                    f"MISSING_SCREW_IN_ASSEMBLY_STEP: Expected modeled screw at {s_head}, found only {sw_overlap:.2f} mm3 (< {min_sw_vol} mm3) in assembly hardware STEP!"
+                )
 
         if screw_cfg.get("check_driver_corridor", True):
             drv_dir = unit_vec(s_axis) * (-1.0)
@@ -613,9 +629,10 @@ def main():
     filt_tag = f" [FILTERED: {','.join(filter_patterns)}]" if filter_patterns else ""
     print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS COLLISION & 6-DOF AUDITOR v1.5.3{filt_tag} ===")
     print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s))")
+    default_hw_steps = manifest.get("assembly_hardware_steps") or None
     for joint in joints:
         try:
-            res = audit_joint(joint, base_dir, shape_cache)
+            res = audit_joint(joint, base_dir, shape_cache, default_hw_steps=default_hw_steps)
         except FileNotFoundError as exc:
             res = {"id": joint.get("id", "<unknown>"), "verdict": "VETO", "checks": {}, "errors": [f"MISSING_STEP_FILE: {exc}"]}
         except (KeyError, ValueError) as exc:

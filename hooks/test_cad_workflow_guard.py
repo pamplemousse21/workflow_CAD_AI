@@ -628,7 +628,41 @@ def main():
         assert out_t25d == {"decision": "allow"}, f"T25d overrode explicit timeout: {out_t25d}"
         print("[PASS] T25 Anti-hang Watchdog OK (auto 180s/600s timeout injected, preserves explicit & daemon)")
 
-        print("\n=== ALL 25/25 ADVERSARIAL, ROUTING, ANTI-HANG & CONTEXT-GUARD TESTS PASSED ===")
+        # 26. Malformed plan dict safety + SHA-256-bound reviewed_hashes (no false re-trigger on untouched .step re-copy)
+        ws26 = os.path.join(tmp, "ws26")
+        os.makedirs(ws26, exist_ok=True)
+        base26 = {"workspacePaths": [ws26], "cwd": ws26, "conversationId": "conv-t26"}
+        step26 = os.path.join(ws26, "Housing_V1.step")
+        with open(step26, "w") as f:
+            f.write("STEP_T26_V1")
+        # Malformed plan where "parts" is a dict (must NOT crash or silently drop dirty step!)
+        with open(os.path.join(ws26, "print_manufacturing_plan.json"), "w") as f:
+            json.dump({"parts": {"Housing_V1": {"step_file": "Housing_V1.step"}}}, f)
+        run_hook({**base26, "hookEventName": "PostToolUse", "toolCall": {"id": "p26", "name": "run_command", "args": {"CommandLine": "python3 export.py"}}}, pdata)
+        # Invoke Zebra + Agent #17 while step26 has sha V1
+        run_hook({**base26, "hookEventName": "PostToolUse", "toolCall": {"id": "z26", "name": "invoke_subagent", "args": {"TypeName": "cad-expert-zebra-surface"}}}, pdata)
+        run_hook({**base26, "hookEventName": "PostToolUse", "toolCall": {"id": "r26", "name": "invoke_subagent", "args": {"TypeName": "cad-workflow-retrospective"}}}, pdata)
+        # Fix plan to list AND simulate untouched re-copy (same content/SHA-256, newer mtime!) + cert receipt
+        with open(os.path.join(ws26, "print_manufacturing_plan.json"), "w") as f:
+            json.dump({"parts": [{"part_id": "Housing_V1", "step_file": "Housing_V1.step", "process": "fdm", "build_axis": "+Z"}]}, f)
+        time.sleep(0.05)
+        with open(step26, "w") as f:
+            f.write("STEP_T26_V1")
+        sha26 = hashlib.sha256(b"STEP_T26_V1").hexdigest()
+        with open(os.path.join(ws26, ".cad_gates_certified.json"), "w") as f:
+            json.dump({"parts": {step26: {"part_id": "Housing_V1", "sha256": sha26, "verdict": "PASS"}}}, f)
+        out_t26_ok, _ = run_hook({**base26, "hookEventName": "PreToolUse", "toolCall": {"id": "g26", "name": "run_command", "args": {"CommandLine": "solidcraft Housing_V1.sc"}}}, pdata)
+        assert out_t26_ok.get("decision") == "allow", f"T26 false re-trigger on untouched SHA-256: {out_t26_ok}"
+        # Now genuinely modify step26 by 1 byte -> MUST block!
+        time.sleep(0.05)
+        with open(step26, "w") as f:
+            f.write("STEP_T26_V2_MODIFIED")
+        run_hook({**base26, "hookEventName": "PostToolUse", "toolCall": {"id": "p26b", "name": "run_command", "args": {"CommandLine": "python3 export2.py"}}}, pdata)
+        out_t26_blk, _ = run_hook({**base26, "hookEventName": "PreToolUse", "toolCall": {"id": "g26b", "name": "run_command", "args": {"CommandLine": "solidcraft Housing_V1.sc"}}}, pdata)
+        assert out_t26_blk.get("decision") == "deny", f"T26 failed to block modified SHA-256: {out_t26_blk}"
+        print("[PASS] T26 Malformed plan safety & SHA-256-bound reviewed_hashes OK (zero redundant Zebra re-trigger, blocks real edits)")
+
+        print("\n=== ALL 26/26 ADVERSARIAL, ROUTING, ANTI-HANG & CONTEXT-GUARD TESTS PASSED ===")
 
 
 if __name__ == "__main__":

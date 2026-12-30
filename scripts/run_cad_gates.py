@@ -425,12 +425,16 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
     if os.path.exists(OCCT_BACKEND):
         dfa_code_sha += ":" + sha256_file(OCCT_BACKEND)
 
+    default_hw_steps = data.get("assembly_hardware_steps") or []
     file_sha_memo = {}
     pending_items = []
     cached_hits = 0
     for kind, item in all_items:
         item_id = f"{kind}:{item.get('id', '')}"
-        ckey = _dfa_item_cache_key(project_dir, kind, item, dfa_code_sha, file_sha_memo) if use_cache else None
+        cache_item = item
+        if kind == "joints" and default_hw_steps and item.get("assembly_hardware_steps") is None:
+            cache_item = {**item, "assembly_hardware_steps": default_hw_steps}
+        ckey = _dfa_item_cache_key(project_dir, kind, cache_item, dfa_code_sha, file_sha_memo) if use_cache else None
         if use_cache and ckey and dfa_cache.get(item_id) == ckey:
             cached_hits += 1
         else:
@@ -444,7 +448,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
         return True, {"status": "PASS", "total": len(all_items), "cached": cached_hits, "audited": 0}
 
     n_shards = min(10, max(1, int(dfa_jobs)), max(1, len(pending_items) // 2)) if len(pending_items) >= 4 else 1
-    shards = [{"joints": [], "subassembly_sweeps": [], "mechanism_chains": [], "assembly_all_pairs": []} for _ in range(n_shards)]
+    shards = [{"joints": [], "subassembly_sweeps": [], "mechanism_chains": [], "assembly_all_pairs": [], **({"assembly_hardware_steps": default_hw_steps} if default_hw_steps else {})} for _ in range(n_shards)]
     shard_meta = [[] for _ in range(n_shards)]
     for idx, (kind, item, item_id, ckey) in enumerate(pending_items):
         si = idx % n_shards
