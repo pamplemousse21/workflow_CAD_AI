@@ -301,7 +301,71 @@ def main():
         assert out_ro == {"decision": "allow"} and out_wr.get("decision") == "deny", f"T14 failed: {out_ro} / {out_wr}"
         print("[PASS] T14 Anti-tamper precision OK (allows read-only '>' comparison, denies shell write)")
 
-        print("\n=== ALL 14/14 ADVERSARIAL & LIFECYCLE TESTS PASSED ===")
+        # 15. GUI launch precision: python3 -c containing `doc.open` / `open(...)` + `.sc` / `.step`
+        #     MUST be ALLOWED (zero false positive!), while real `xdg-open` / `bash -c 'solidcraft ...'` MUST be DENIED!
+        out_py_docopen, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {
+                "id": "t15a",
+                "name": "run_command",
+                "args": {"CommandLine": "python3 -c 'cmds=[{\"command\":\"doc.open\",\"params\":{\"path\":\"Cover_V1.sc\"}}]; print(open(\"Cover_V1.step\").read())'"},
+            },
+        }, pdata)
+        out_xdg, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t15b", "name": "run_command", "args": {"CommandLine": "cd 01_Module && xdg-open Cover_V1.sc"}},
+        }, pdata)
+        out_bash_sc, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t15c", "name": "run_command", "args": {"CommandLine": "bash -c 'DISPLAY=:0 /opt/bin/solidcraft --new-instance Cover_V1.sc'"}},
+        }, pdata)
+        assert out_py_docopen == {"decision": "allow"}, f"T15a false positive on doc.open/open(): {out_py_docopen}"
+        assert out_xdg.get("decision") == "deny", f"T15b missed xdg-open: {out_xdg}"
+        assert out_bash_sc.get("decision") == "deny", f"T15c missed bash -c solidcraft: {out_bash_sc}"
+        print("[PASS] T15 GUI launch precision OK (allows python doc.open/open, denies xdg-open & bash -c solidcraft)")
+
+        # 16. Multi-conversation workspace isolation:
+        #     A sibling non-CAD conversation in the SAME workspace must NOT corrupt the builder's
+        #     waiting_for_subagent flag, must NOT receive circuit-breaker spam or Stop blocks,
+        #     yet STILL remains hard-blocked from launching SolidCraft GUI on uncertified workspace .step files!
+        sibling = {**base, "conversationId": "conv-sibling-auditor"}
+        run_hook({
+            **base,
+            "hookEventName": "PostToolUse",
+            "toolCall": {"id": "t16a", "name": "invoke_subagent", "args": {"TypeName": "cad-builder-mechanical", "Role": "Builder"}},
+        }, pdata)
+        out_sib_pre, _ = run_hook({**sibling, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert out_sib_pre == {}, f"T16a sibling got spurious PreInvocation injection: {out_sib_pre}"
+        out_sib_stop, _ = run_hook({
+            **sibling,
+            "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": True,
+            "continuationActive": False,
+        }, pdata)
+        assert out_sib_stop == {}, f"T16b sibling falsely blocked on Stop: {out_sib_stop}"
+        # Builder's waiting_for_subagent MUST still be True despite sibling's PreInvocation!
+        out_bld_wait, _ = run_hook({
+            **base,
+            "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": True,
+            "continuationActive": False,
+        }, pdata)
+        assert out_bld_wait == {}, f"T16c sibling corrupted builder's waiting_for_subagent: {out_bld_wait}"
+        # Sibling still CANNOT bypass SolidCraft GUI delivery lock on dirty workspace .step!
+        out_sib_gui, _ = run_hook({
+            **sibling,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t16d", "name": "run_command", "args": {"CommandLine": "solidcraft Cover_V1.sc"}},
+        }, pdata)
+        assert out_sib_gui.get("decision") == "deny", f"T16d sibling bypassed GUI delivery lock: {out_sib_gui}"
+        print("[PASS] T16 Multi-conversation isolation OK (zero cross-talk, zero Stop spam, workspace GUI lock preserved)")
+
+        print("\n=== ALL 16/16 ADVERSARIAL & LIFECYCLE TESTS PASSED ===")
 
 
 if __name__ == "__main__":

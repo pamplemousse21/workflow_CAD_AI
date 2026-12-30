@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Non-Bypassable Runtime Workflow Guard (v3.1.0)
+CAD Engineering Studio — Non-Bypassable Runtime Workflow Guard (v3.2.2)
 =======================================================================
 100 % domain-agnostic Antigravity lifecycle hook (`hooks.json`) that makes
 short-circuiting CAD quality gates technically impossible:
@@ -13,23 +13,29 @@ short-circuiting CAD quality gates technically impossible:
        (`cad-expert-zebra-surface`, `cad-workflow-retrospective`,
         `cad-architecture-change-gate`, `cad-expert-dfa-assembly-bom`) so the
        main agent CANNOT forge `cad_review_ledger.json` without calling them.
+     - Isolates per-conversation transient flags (`waiting_for_subagent`,
+       `pre_cmd_ts`) and tracks `active_cad_convs` so sibling non-CAD
+       conversations in the same workspace never corrupt the builder's state.
      - Reconciles dirty `.step` files against `<project>/.cad_gates_certified.json`
        (written ONLY by `run_cad_gates.py EXIT 0`) + runtime reviewer timestamps.
 
   2. PreToolUse (`run_command`, `write_file`, `edit_file`):
      - ANTI-TAMPER: Hard-denies any direct write/edit/delete of
        `.cad_gates_certified.json` or `guard_state/`.
-     - DELIVERY BLOCKER: Hard-denies launching SolidCraft GUI or packaging final
-       delivery archives (`.zip`/`.pdf`) while ANY modified `.step` file in the
-       workspace remains uncertified.
+     - DELIVERY BLOCKER (workspace-wide): Hard-denies launching SolidCraft GUI
+       (real shell command invocation — zero false positive on `doc.open` or
+       Python `open(...)` scripts!) or packaging final delivery archives
+       (`.zip`/`.pdf`) while ANY modified `.step` file remains uncertified.
 
-  3. Stop (main agent only — never blocks subagents or `continuationActive: true`):
+  3. Stop (CAD-active main agent only — never blocks subagents, non-CAD sibling
+     conversations, or `continuationActive: true`):
      - Hard-blocks ending a turn (`{"decision": "continue"}`) if modified `.step`
        files remain uncertified and the agent is not waiting on a background subagent.
 
   4. PreInvocation (`invocationNum == 0`):
-     - Resets the `waiting_for_subagent` flag on each new turn/wakeup and injects
-       a single concise reminder if uncertified `.step` files are pending.
+     - Resets this conversation's `waiting_for_subagent` flag on each new
+       turn/wakeup and injects a single concise reminder (or anti-tunnel
+       circuit-breaker) for CAD-active conversations / subagents.
 
 Strict protojson contract: ALWAYS exits 0 and writes valid camelCase JSON to stdout.
 """
@@ -38,6 +44,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -77,14 +84,10 @@ REVIEWER_SUBAGENTS = {
     "cad-expert-materials-dfm",
 }
 
-DELIVERY_GUI_RE = re.compile(
-    r"(?:^|[\s;|&(/])solidcraft(?:\s|$)(?!.*(?:--cli|--headless|--version|--help|\bmcp\b|\bserve\b))",
-    re.IGNORECASE,
-)
-DELIVERY_GUI_XDG_RE = re.compile(
-    r"\b(?:xdg-open|open)\b[^\n]*\.(?:sc|step|stp)\b",
-    re.IGNORECASE,
-)
+ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+CAD_EXT_RE = re.compile(r"\.(?:sc|step|stp)(?:$|['\"\s])", re.IGNORECASE)
+SOLIDCRAFT_HEADLESS_TOKS = {"--cli", "--headless", "--version", "--help", "mcp", "serve"}
+SHELL_WRAPPERS = {"nohup", "env", "setsid", "nice", "ionice", "sudo", "exec", "command"}
 DELIVERY_PACKAGE_RE = re.compile(
     r"(?:\bzip\b|\bzipfile\b|Pack_Complet[^\s'\"]*\.zip|Dossier_[^\s'\"]*\.pdf|Livraison[^\s'\"]*\.(?:zip|pdf))",
     re.IGNORECASE,
@@ -97,6 +100,110 @@ WRITE_OP_RE = re.compile(
     r"(?:(?:>>|(?<![=!<>2-])>(?!=))\s*['\"]?[^\s'\"]*(?:\.cad_gates_certified\.json|guard_state)|\b(?:rm|mv|cp|tee|touch|truncate)\b|\bsed\s+-i|open\s*\([^)]*['\"][wa]|write_text|write_bytes|json\.dump|os\.remove|unlink|shutil\.)",
     re.IGNORECASE,
 )
+
+
+def split_shell_segments(cmd):
+    """Split a shell command into top-level command segments respecting quotes/escapes."""
+    segs = []
+    buf = []
+    in_sq = False
+    in_dq = False
+    esc = False
+    i = 0
+    n = len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if esc:
+            buf.append(ch)
+            esc = False
+            i += 1
+            continue
+        if ch == "\\" and not in_sq:
+            buf.append(ch)
+            esc = True
+            i += 1
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_sq:
+            in_dq = not in_dq
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_sq and not in_dq:
+            if ch in (";", "\n"):
+                segs.append("".join(buf))
+                buf = []
+                i += 1
+                continue
+            if ch in ("&", "|"):
+                if i + 1 < n and cmd[i + 1] == ch:
+                    segs.append("".join(buf))
+                    buf = []
+                    i += 2
+                    continue
+                segs.append("".join(buf))
+                buf = []
+                i += 1
+                continue
+        buf.append(ch)
+        i += 1
+    if buf:
+        segs.append("".join(buf))
+    return segs
+
+
+def is_gui_launch_command(cmd, _depth=0):
+    """
+    Detect actual shell launches of SolidCraft GUI or `xdg-open`/`open` on CAD files.
+    Zero false positives on Python/inline scripts containing `doc.open`, `open(...)`,
+    or string literals mentioning `solidcraft` or `.sc`/`.step`.
+    """
+    if not cmd or _depth > 2:
+        return False
+    for raw_seg in split_shell_segments(cmd):
+        seg = raw_seg.strip().lstrip("(").strip()
+        if not seg:
+            continue
+        try:
+            tokens = shlex.split(seg, posix=True)
+        except ValueError:
+            tokens = seg.split()
+        idx = 0
+        while idx < len(tokens):
+            tok = tokens[idx]
+            if ENV_ASSIGN_RE.match(tok):
+                idx += 1
+                continue
+            base = os.path.basename(tok).lower()
+            if base in SHELL_WRAPPERS:
+                idx += 1
+                continue
+            if base == "timeout" and idx + 1 < len(tokens):
+                idx += 2
+                continue
+            break
+        if idx >= len(tokens):
+            continue
+        exe_base = os.path.basename(tokens[idx]).lower()
+        rest = tokens[idx + 1:]
+
+        if exe_base == "solidcraft":
+            rest_low = {t.lower() for t in rest}
+            if not (rest_low & SOLIDCRAFT_HEADLESS_TOKS):
+                return True
+        elif exe_base in ("xdg-open", "open"):
+            if any(CAD_EXT_RE.search(t) for t in rest):
+                return True
+        elif exe_base in ("sh", "bash", "zsh", "dash"):
+            for j, arg in enumerate(rest):
+                if arg in ("-c", "-lc", "-ic") and j + 1 < len(rest):
+                    if is_gui_launch_command(rest[j + 1], _depth + 1):
+                        return True
+    return False
 
 
 def emit(obj):
@@ -126,7 +233,13 @@ def get_workspace_roots(payload):
 def get_state_path(roots):
     base_dir = os.environ.get("PLUGIN_DATA")
     if not base_dir:
-        base_dir = os.path.join(os.path.expanduser("~"), ".cache", "cad-engineering-studio")
+        ag_data = os.path.join(
+            os.path.expanduser("~"), ".gemini", "antigravity", "plugin_data", "cad-engineering-studio"
+        )
+        if os.path.isdir(ag_data):
+            base_dir = ag_data
+        else:
+            base_dir = os.path.join(os.path.expanduser("~"), ".cache", "cad-engineering-studio")
     state_dir = os.path.join(base_dir, "guard_state")
     os.makedirs(state_dir, exist_ok=True)
     key_src = "|".join(sorted(roots)) if roots else "global"
@@ -134,11 +247,68 @@ def get_state_path(roots):
     return os.path.join(state_dir, f"{ws_hash}.json")
 
 
+def get_conv_id(payload):
+    cid = str(payload.get("conversationId") or "").strip()
+    return cid if cid else "_default"
+
+
+def get_conv_entry(state, conv_id):
+    return state.setdefault("conv_state", {}).setdefault(conv_id, {})
+
+
+def is_conv_waiting(state, conv_id):
+    cs = state.get("conv_state")
+    if isinstance(cs, dict) and conv_id in cs:
+        return bool(cs[conv_id].get("waiting_for_subagent", False))
+    if not cs:
+        return bool(state.get("waiting_for_subagent", False))
+    return False
+
+
+def set_conv_waiting(state, conv_id, waiting):
+    entry = get_conv_entry(state, conv_id)
+    entry["waiting_for_subagent"] = bool(waiting)
+    # Keep legacy top-level field cleared so other conversations never inherit it
+    state["waiting_for_subagent"] = False
+
+
+def get_conv_pre_cmd_ts(state, conv_id):
+    cs = state.get("conv_state")
+    if isinstance(cs, dict) and conv_id in cs:
+        return float(cs[conv_id].get("pre_cmd_ts") or 0.0)
+    if not cs:
+        return float(state.get("pre_cmd_ts") or 0.0)
+    return 0.0
+
+
+def set_conv_pre_cmd_ts(state, conv_id, ts):
+    entry = get_conv_entry(state, conv_id)
+    entry["pre_cmd_ts"] = float(ts)
+
+
+def mark_cad_active_conv(state, conv_id):
+    if not conv_id or conv_id == "_default":
+        return
+    active = state.setdefault("active_cad_convs", [])
+    if conv_id not in active:
+        active.append(conv_id)
+
+
+def is_cad_active_conv(state, conv_id):
+    active = state.get("active_cad_convs") or []
+    if not active:
+        # Backward-compatible fallback for pre-v3.2.2 state files without active_cad_convs
+        return True
+    return conv_id in active
+
+
 def load_state(state_path):
     default = {
-        "version": "3.1.0",
+        "version": "3.2.2",
         "dirty_steps": {},
         "invoked_reviewers": {},
+        "active_cad_convs": [],
+        "conv_state": {},
         "waiting_for_subagent": False,
         "pre_cmd_ts": 0.0,
         "last_scan_ts": 0.0,
@@ -418,9 +588,10 @@ def format_block_reason(context_label, uncertified):
     return "\n".join(lines)
 
 
-def ingest_recent_steps(state, roots, now, since_ts):
+def ingest_recent_steps(state, roots, now, since_ts, conv_id=None):
     modified = scan_modified_steps(roots, since_ts)
     dirty = state.setdefault("dirty_steps", {})
+    found_new = 0
     for ap, _mtime in modified:
         if is_ignored_step_path(ap, roots):
             continue
@@ -430,13 +601,18 @@ def ingest_recent_steps(state, roots, now, since_ts):
             continue
         prev = dirty.get(ap)
         if not prev or prev.get("sha256") != cur_sha:
-            dirty[ap] = {
+            entry = {
                 "sha256": cur_sha,
                 "modified_at": now,
                 "first_seen_at": prev.get("first_seen_at", now) if prev else now,
                 "edit_count": (int(prev.get("edit_count", 1)) + 1) if prev else 1,
             }
+            if conv_id and conv_id != "_default":
+                entry["modified_by_conv"] = conv_id
+            dirty[ap] = entry
+            found_new += 1
     state["last_scan_ts"] = now
+    return found_new
 
 
 def handle_pre_invocation(payload, state, state_path, roots, now):
@@ -444,9 +620,11 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
     if inv_num != 0:
         return {}
 
+    conv_id = get_conv_id(payload)
+    is_sub = is_subagent_session(payload)
     changed = False
-    if state.get("waiting_for_subagent"):
-        state["waiting_for_subagent"] = False
+    if is_conv_waiting(state, conv_id):
+        set_conv_waiting(state, conv_id, False)
         changed = True
 
     # Catch any .step files written by subagents or background tasks while parent was idle!
@@ -459,7 +637,11 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
     if changed or state.get("dirty_steps"):
         save_state(state_path, state)
 
-    # Anti-tunnel circuit-breaker: fires in BOTH parent and subagent if any .step is re-exported >= 4 times!
+    # Do not spam unrelated non-CAD sibling main conversations sharing the same workspace
+    if not is_sub and not is_cad_active_conv(state, conv_id):
+        return {}
+
+    # Anti-tunnel circuit-breaker: fires in BOTH CAD-active parent and subagent if any .step is re-exported >= 4 times!
     dirty = state.get("dirty_steps", {})
     thrashing = [
         f"{os.path.basename(p)} ({int(info.get('edit_count', 1))} éditions)"
@@ -474,7 +656,7 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
         )
         return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
 
-    if uncertified and not is_subagent_session(payload):
+    if uncertified and not is_sub:
         names = ", ".join(u["name"] for u in uncertified[:4])
         msg = (
             f"[CAD Workflow Guard actif] {len(uncertified)} fichier(s) .step modifié(s) en attente de certification "
@@ -489,6 +671,7 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
     tc = payload.get("toolCall") or {}
     tname = tc.get("name", "")
     args = tc.get("args") or {}
+    conv_id = get_conv_id(payload)
 
     # 1. Anti-tampering on write_file / edit_file
     if tname in ("write_file", "edit_file"):
@@ -522,12 +705,12 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
     if is_readonly_command(cmd):
         return {"decision": "allow"}
 
-    # Record start timestamp before potentially mutating commands
-    state["pre_cmd_ts"] = now
+    # Record start timestamp before potentially mutating commands (per conversation)
+    set_conv_pre_cmd_ts(state, conv_id, now)
     save_state(state_path, state)
 
-    # 3. Check if command attempts SolidCraft GUI launch or final delivery packaging
-    is_gui_launch = bool(DELIVERY_GUI_RE.search(cmd) or DELIVERY_GUI_XDG_RE.search(cmd))
+    # 3. Check if command attempts SolidCraft GUI launch or final delivery packaging (ALWAYS workspace-wide!)
+    is_gui_launch = is_gui_launch_command(cmd)
     is_delivery_pkg = bool(DELIVERY_PACKAGE_RE.search(cmd)) and not cmd.strip().startswith(("unzip -l", "ls ", "pdfinfo"))
 
     if is_gui_launch or is_delivery_pkg:
@@ -550,6 +733,8 @@ def handle_post_tool_use(payload, state, state_path, roots, now):
     tname = tc.get("name", "")
     args = tc.get("args") or {}
     err = payload.get("error")
+    conv_id = get_conv_id(payload)
+    is_sub = is_subagent_session(payload)
 
     # 1. Track real subagent invocations (anti-self-approval proof)
     if tname == "invoke_subagent":
@@ -557,18 +742,21 @@ def handle_post_tool_use(payload, state, state_path, roots, now):
             sub_type = str(args.get("TypeName") or "").strip()
             if sub_type:
                 state.setdefault("invoked_reviewers", {})[sub_type] = now
-            state["waiting_for_subagent"] = True
+                if sub_type.startswith("cad-") and not is_sub:
+                    mark_cad_active_conv(state, conv_id)
+            set_conv_waiting(state, conv_id, True)
             save_state(state_path, state)
         return {}
 
     if tname == "send_message":
         if not err:
-            state["waiting_for_subagent"] = True
+            set_conv_waiting(state, conv_id, True)
             save_state(state_path, state)
         return {}
 
     # 2. Detect newly created/modified `.step` files after run_command or SolidCraft MCP
     should_scan = False
+    is_solidcraft_mcp = False
     if tname == "run_command":
         cmd = str(args.get("CommandLine") or args.get("command") or "")
         if not is_readonly_command(cmd):
@@ -576,13 +764,19 @@ def handle_post_tool_use(payload, state, state_path, roots, now):
     elif tname == "call_mcp_tool":
         srv = str(args.get("ServerName") or "").lower()
         mcp_tool = str(args.get("ToolName") or "").lower()
-        if "solidcraft" in srv and mcp_tool in ("call_command", "batch"):
-            should_scan = True
+        if "solidcraft" in srv:
+            is_solidcraft_mcp = True
+            if not is_sub:
+                mark_cad_active_conv(state, conv_id)
+            if mcp_tool in ("call_command", "batch"):
+                should_scan = True
 
     if not should_scan:
+        if is_solidcraft_mcp:
+            save_state(state_path, state)
         return {}
 
-    pre_ts = float(state.get("pre_cmd_ts") or 0.0)
+    pre_ts = get_conv_pre_cmd_ts(state, conv_id)
     last_scan = float(state.get("last_scan_ts") or 0.0)
     candidates = [now - 10.0]
     if pre_ts > 0 and (now - pre_ts) < 600.0:
@@ -590,7 +784,9 @@ def handle_post_tool_use(payload, state, state_path, roots, now):
     if last_scan > 0 and (now - last_scan) < 3600.0:
         candidates.append(last_scan - 2.0)
     since_ts = min(candidates)
-    ingest_recent_steps(state, roots, now, since_ts)
+    found_new = ingest_recent_steps(state, roots, now, since_ts, conv_id=conv_id)
+    if found_new > 0 and not is_sub:
+        mark_cad_active_conv(state, conv_id)
     # Always reconcile (clears dirty steps right after a successful run_cad_gates.py!)
     reconcile_dirty_steps(state, roots, now)
     save_state(state_path, state)
@@ -610,8 +806,14 @@ def handle_stop(payload, state, state_path, roots, now):
     if payload.get("terminationReason") != "NO_TOOL_CALL":
         return {}
 
-    # Allow clean pause when background tasks / subagents are still running!
-    if payload.get("fullyIdle") is False or state.get("waiting_for_subagent"):
+    conv_id = get_conv_id(payload)
+
+    # Allow clean pause when background tasks / subagents are still running for THIS conversation!
+    if payload.get("fullyIdle") is False or is_conv_waiting(state, conv_id):
+        return {}
+
+    # Do not block unrelated sibling non-CAD conversations sharing the same workspace
+    if not is_cad_active_conv(state, conv_id):
         return {}
 
     # Respect explicit human user override in lastUserInput
@@ -637,8 +839,9 @@ def cli_status(ws_dir):
         "state_path": sp,
         "uncertified_count": len(uncertified),
         "uncertified": uncertified,
+        "active_cad_convs": state.get("active_cad_convs", []),
         "invoked_reviewers": state.get("invoked_reviewers", {}),
-        "waiting_for_subagent": state.get("waiting_for_subagent", False),
+        "conv_state": state.get("conv_state", {}),
     }, indent=2, ensure_ascii=False))
 
 
