@@ -1680,10 +1680,23 @@ def main(argv=None):
     if sealed_voids:
         veto_reasons.append(f"{len(sealed_voids)} solid(s) with sealed internal hollow void(s) (un-drainable SLA resin trap!)")
 
+    # Generic Mass Budget Gate (v1.8.3): catches un-hollowed solid bricks against target_mass_g_max in plan!
+    mass_budget = None
+    if plan_entry and plan_entry.get("target_mass_g_max") is not None:
+        rho = float(plan_entry.get("density_g_cm3", 1.19))
+        est_mass_g = round((total_vol / 1000.0) * rho, 2)
+        max_mass_g = float(plan_entry["target_mass_g_max"])
+        mass_budget = {"density_g_cm3": rho, "mass_g": est_mass_g, "target_mass_g_max": max_mass_g, "pass": est_mass_g <= max_mass_g}
+        if est_mass_g > max_mass_g:
+            veto_reasons.append(
+                f"MASS BUDGET EXCEEDED: {est_mass_g:.1f} g > target_mass_g_max {max_mass_g:.1f} g "
+                f"(vol={total_vol/1000.0:.1f} cm³ @ {rho} g/cm³ — design internal structural ribs/hollowing + drainage!)"
+            )
+
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.8.2",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.8.3",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
         "build_axis": args.build_axis,
@@ -1694,6 +1707,7 @@ def main(argv=None):
         "solid_count": len(solids),
         "face_count": total_faces,
         "volume_cm3": round(total_vol / 1000.0, 2),
+        "mass_budget": mass_budget,
         "verdict": verdict,
         "veto_reasons": veto_reasons,
         "sealed_internal_voids": sealed_voids,
@@ -1707,7 +1721,7 @@ def main(argv=None):
         "abrupt_planar_overhangs": abrupt_overhangs,
     }
 
-    print(f"=== DFM GEOMETRY AUDITOR v1.8.2 — {os.path.basename(args.step_file)} ===")
+    print(f"=== DFM GEOMETRY AUDITOR v1.8.3 — {os.path.basename(args.step_file)} ===")
     print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
     if veto_reasons:
