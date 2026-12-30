@@ -50,6 +50,14 @@ Pour éviter les tunnels d'itérations DFM (`parois papier`, `micro-fentes`, `co
 
 ---
 
+## Loi Mécanique #4 — « Supprimer Avant de Découper » (*Delete-the-Wall First*) & Ancrage Réel des Rampes `45°`
+
+1. **La meilleure paroi est celle qu'on supprime** : avant de tronçonner un fond ou une cloison interne pour dégager un servo, une tringlerie, un connecteur ou un faisceau, se poser obligatoirement la question : *« Cette paroi/cavité fermée est-elle structuralement ou fonctionnellement indispensable (étanchéité, rigidité, guidage) ? »*. Si non, **supprimer le mur ou relever le fond proprement au Master Sketch** (zéro mur inutile = zéro support d'impression, zéro escalier, zéro collision, gain de masse immédiat).
+2. **Ancrage réel des rampes `45°` (zéro biseau dans le vide)** : un chanfrein/biseau `45°` ne corrige un départ plat `90°` **QUE si son arête basse s'ancre directement dans une paroi verticale descendant sous lui** (`z_wall < z_ramp_min`). Coller un biseau sur le bord libre d'une face horizontale flottante laisse le démarrage dans le vide → bloqué par `dfm_geometry_auditor.py v1.9.0` (`UNANCHORED_BEVEL_IN_MIDAIR` / `FLOATING_FLAT_ISLAND`).
+3. **Zéro dérive silencieuse du Master Sketch** : toute modification qui abaisse un fond, ajoute un bloc de rattrapage en fin d'arbre ou déroge au Master Sketch CP1 déclenche **STOP & DEMANDER** à l'utilisateur — jamais de bricolage silencieux.
+
+---
+
 ## Table Standardisée — Tolérances, Retraits, Isostatisme & Anti-Entaille par Procédé
 
 | Procédé Atelier | Retrait & Jeux réels | Isostatisme & Guidage | Anti-Entaille / Anisotropie |

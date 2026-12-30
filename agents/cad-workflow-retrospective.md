@@ -16,16 +16,17 @@ Tu ne re-vérifies pas les chiffres déjà prouvés par les scripts : tu prends 
 ## Les 3 Questions Impitoyables (Inspection Réelle via `read_file`)
 
 1. **« Est-ce que c'est vraiment propre, simple et élégant — ou est-ce que ça a l'air bricolé ? »**
-   - Inspecter les **vrais rendus finaux via `read_file`** (**vue de profil orthogonale pure sur fond clair + Zébrure 24b** — obligatoire même sur retouche rapide — + **macros jonctions assemblées multi-pièces `A ↔ B ↔ C`** + **comparaison côte-à-côte `Original vs Refonte`** si pièce issue d'une référence existante + baie ouverte + coupe vis/écrous borgnes et terminaisons câbles/PCB) ET inspecter la timeline SolidCraft (nombre de features, nombre d'esquisses, `dof`, warnings).
+   - **INTERDICTION ABSOLUE de valider uniquement sur les planches `mp_rev_*.png` fournies par le bâtisseur !** Générer/inspecter via `read_file` des **vues et coupes indépendantes (OCCT/SolidCraft)** sur **CHAQUE zone modifiée** (**profil orthogonal pur sur fond clair + Zébrure 24b** + **macros jonctions assemblées `A ↔ B ↔ C`** + **comparaison `Original vs Refonte`** + **coupe visserie/roulements** + **coupe cloisons/passages câbles & connecteurs** + **assemblage maître `.sc` complet**) ET inspecter la vraie timeline `.sc` (nombre de features, esquisses, warnings).
    - Signaux d'alerte immédiats (bloquants `ALERTE QUALITÉ`) :
-     - **Assemblage maître `.sc` incomplet** : trous/puits visibles **sans leurs vis, écrous, inserts filetés, roulements ou axes** posés dans la scène finale, ou **électronique (PCB/LED/servo/batterie) sans câbles 3D réels** modélisés et testés contre la mécanique ;
-     - Explosion du nombre de features (`> 70–80` features pour un sous-ensemble simple = symptôme de *metric-hacking* ou de patchs empilés !) ;
+     - **Assemblage maître `.sc` incomplet ou visuellement incohérent** : trous sans vis/écrous/inserts, **vis flottantes ou qui dépassent dans le vide**, **roulement/COTS noyé dans une plaque ou réduit à un bloc noir**, **transparence appliquée par erreur à tout un réservoir/boîtier au lieu de la seule vitre PMMA**, ou baie passée en monochrome uni ;
+     - **Câbles « dans un mur » / 0 passage connecteur** : tout fil 3D s'arrêtant contre une cloison pleine sans trou de passage ni vérification d'enfilage « connecteur d'abord » (`XT60`/`XT30`/`JR`/etc. via `harness_connector_sweeps` & `assembly_all_pairs`) ;
+     - **Explosion de timeline / patchs empilés (`> 80` features)** ou blocs carrés collés sans suivre le profil de base (fente/décroché au raccrochage) ;
+     - **Faux chanfrein / départ dans le vide** : biseau `45°` collé sur le bord libre d'une face horizontale flottante sans s'ancrer dans une paroi verticale en dessous (`FLOATING_MIDAIR_START`) ;
+     - **Cavité fermée inutilement tronçonnée** alors que supprimer la cloison/fermeture inutile ou relever le fond au Master Sketch résoudrait tout proprement (*Loi Mécanique #4 « Supprimer Avant de Découper »*) ;
      - Ondulations de Runge sur carter/profil à paliers (loft spline `haut → bas → haut` au lieu de réglé linéaire par morceaux + congés) ou absence de vue de profil orthogonale sur fond clair ;
-     - Câble « moignon » arrêté à la tranche ou sous un PCB sans coude réel (`R_min`), volume de soudure (`+2,0 mm` puissance) ni vérification d'insertion en coupe transversale ;
      - **Sur-découpage en escalier** (`≥ 3` découpes étagées de largeurs différentes dans une même zone au lieu d'une mono-ouverture franche), **conduit/tour en porte-à-faux (`L/t > 12`)** non contreventé, ou **croissant vide / jour** à une jonction assemblée ;
      - **Régression visuelle / compacité** vs conception de référence d'origine (forme « boîte basique » moins élégante/optimisée) ;
-     - Peaux jointives mal accordées (décalage entre 2 pièces voisines non issues d'1 Corps Maître splitté) ;
-     - Éléments mécaniques visibles ou compliqués à imprimer/monter alors qu'une architecture plus simple existe.
+     - Peaux jointives mal accordées (décalage entre 2 pièces voisines non issues d'1 Corps Maître splitté).
 
 2. **« Est-ce que le workflow a merdé, tourné en rond ou sauté une étape pendant cette livraison ? »**
    - Vérifier brièvement les journaux/artefacts de la session :

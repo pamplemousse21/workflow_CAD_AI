@@ -55,6 +55,7 @@ import os
 import subprocess
 import sys
 import time
+import zipfile
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DFM_SCRIPT = os.path.join(SCRIPT_DIR, "dfm_geometry_auditor.py")
@@ -393,7 +394,15 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
                 for tok in joint_filter
             )
         ]
-        if not sub_joints and not sub_sweeps and not sub_mechs and not sub_asms:
+        sub_hconns = [
+            h for h in data.get("harness_connector_sweeps", [])
+            if any(
+                tok in h["id"]
+                or any(tok in s for s in (h.get("host_steps", []) + h.get("cable_steps", [])))
+                for tok in joint_filter
+            )
+        ]
+        if not sub_joints and not sub_sweeps and not sub_mechs and not sub_asms and not sub_hconns:
             if require_dfa:
                 print(f"  [VETO] Aucun joint/sweep/mécanisme DFA ne correspond au filtre {joint_filter} avec --require-dfa !")
                 return False, {"status": "VETO", "reason": "0 matching DFA entries for --parts filter"}
@@ -404,6 +413,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
             "subassembly_sweeps": sub_sweeps,
             "mechanism_chains": sub_mechs,
             "assembly_all_pairs": sub_asms,
+            "harness_connector_sweeps": sub_hconns,
         }
 
     all_items = (
@@ -411,7 +421,32 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
         + [("subassembly_sweeps", x) for x in filtered_data.get("subassembly_sweeps", [])]
         + [("mechanism_chains", x) for x in filtered_data.get("mechanism_chains", [])]
         + [("assembly_all_pairs", x) for x in filtered_data.get("assembly_all_pairs", [])]
+        + [("harness_connector_sweeps", x) for x in filtered_data.get("harness_connector_sweeps", [])]
     )
+    # Anti-blindness multi-part assembly all-pairs check (runs BEFORE empty-manifest early return!):
+    # Prevents certifying a multi-part assembly with assembly_all_pairs == [] (which lets cables stab
+    # into solid bulkheads, bearings collide with plates, and added screws float/clash undetected!).
+    total_manifest_joints = len(data.get("joints", []))
+    is_full_asm_delivery = (not joint_filter) or (
+        total_manifest_joints >= 2 and len(filtered_data.get("joints", [])) >= total_manifest_joints
+    )
+    if (
+        require_dfa
+        and is_full_asm_delivery
+        and len(audited_parts or []) >= 2
+        and not data.get("single_parts_only", False)
+        and not data.get("assembly_all_pairs")
+    ):
+        print(
+            f"  [VETO] MISSING_ASSEMBLY_ALL_PAIRS: projet multi-pièces ({len(audited_parts)} pièces) sans aucun "
+            "contrôle `assembly_all_pairs` dans `dfa_joints_manifest.json` !"
+        )
+        print(
+            "         Ajoutez `assembly_all_pairs` (incluant pièces structurelles, câbles 3D, roulements/axes et visserie) "
+            "(ou `\"single_parts_only\": true` si pièces indépendantes sans assemblage)."
+        )
+        return False, {"status": "VETO", "reason": "missing_assembly_all_pairs"}
+
     if not all_items:
         print("  [INFO] Manifeste DFA vide (0 contrôle).")
         return True, {"status": "PASS", "total": 0, "cached": 0}
@@ -514,7 +549,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
             work_units.append((kind, item, item_id, ckey))
 
     n_shards = min(max_jobs, len(work_units)) if len(work_units) >= 2 else 1
-    shards = [{"joints": [], "subassembly_sweeps": [], "mechanism_chains": [], "assembly_all_pairs": [], **({"assembly_hardware_steps": default_hw_steps} if default_hw_steps else {})} for _ in range(n_shards)]
+    shards = [{"joints": [], "subassembly_sweeps": [], "mechanism_chains": [], "assembly_all_pairs": [], "harness_connector_sweeps": [], **({"assembly_hardware_steps": default_hw_steps} if default_hw_steps else {})} for _ in range(n_shards)]
     shard_meta = [[] for _ in range(n_shards)]
     for idx, (kind, item, item_id, ckey) in enumerate(work_units):
         si = idx % n_shards
@@ -541,6 +576,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
                         ("subassembly_sweeps", "subassembly_sweeps"),
                         ("mechanism_chains", "mechanism_chains"),
                         ("assembly_all_pairs", "assembly_all_pairs"),
+                        ("harness_connector_sweeps", "harness_connector_sweeps"),
                     ):
                         for entry in rep.get(rkey, []):
                             if entry.get("verdict") == "PASS":
@@ -634,6 +670,38 @@ def run_cots_gate(project_dir):
     return ok, {"status": "PASS" if ok else "VETO", "rc": p.returncode, "veto_count": len(veto_lines)}
 
 
+def inspect_sc_feature_count(sc_path):
+    """Count active timeline features in a native SolidCraft `.sc` file (JSON or ZIP) in < 50 ms."""
+    if not sc_path or not os.path.exists(sc_path):
+        return None
+    try:
+        data = None
+        if zipfile.is_zipfile(sc_path):
+            with zipfile.ZipFile(sc_path, "r") as zf:
+                for nm in zf.namelist():
+                    if nm.endswith(".json") and ("timeline" in nm.lower() or "design" in nm.lower() or "document" in nm.lower() or nm == "model.json"):
+                        try:
+                            data = json.loads(zf.read(nm).decode("utf-8", errors="ignore"))
+                            if isinstance(data, dict) and any(k in data for k in ("timeline", "features", "operations")):
+                                break
+                        except Exception:
+                            continue
+        else:
+            with open(sc_path, "r", encoding="utf-8", errors="ignore") as f:
+                raw = f.read()
+            data, _ = json.JSONDecoder().raw_decode(raw.lstrip())
+        if isinstance(data, dict):
+            for k in ("timeline", "features", "operations"):
+                v = data.get(k)
+                if isinstance(v, list):
+                    return len([x for x in v if not (isinstance(x, dict) and x.get("suppressed"))])
+                if isinstance(v, dict) and isinstance(v.get("entries"), list):
+                    return len([x for x in v["entries"] if not (isinstance(x, dict) and x.get("suppressed"))])
+    except Exception:
+        return None
+    return None
+
+
 def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fast_track=False):
     ledger_path = os.path.join(project_dir, "cad_review_ledger.json")
     mode_label = "FAST-TRACK RETOUCHE" if fast_track else "FULL"
@@ -677,6 +745,15 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
                         errs.append("CHANGE_GATE_NOT_REBUILT_FROM_BASE")
                     if cg.get("kinematic_axis_aligned") is False and not cg.get("skew_justification"):
                         errs.append("UNJUSTIFIED_KINEMATIC_SKEW")
+
+                # 1b. Executable `.sc` Timeline Simplicity / Anti-Bloat Audit (catches 200+ feature patch piles!)
+                sc_rel = part.get("sc_file") or (rec.get("sc_file") if isinstance(rec, dict) else None)
+                if sc_rel:
+                    sc_abs = sc_rel if os.path.isabs(sc_rel) else os.path.join(project_dir, sc_rel)
+                    feat_cnt = inspect_sc_feature_count(sc_abs)
+                    max_feats = int(part.get("legacy_max_features") or part.get("max_features") or 80)
+                    if feat_cnt is not None and feat_cnt > max_feats:
+                        errs.append(f"TIMELINE_BLOAT_EXCEEDED ({feat_cnt} features > {max_feats} max — refactor cleanly from Master Sketch!)")
 
                 # 2. Visual / Surface Audit (mandatory in BOTH full AND fast-track; skipped ONLY if internal_hidden=true)
                 if not part.get("internal_hidden", False):
@@ -748,7 +825,7 @@ def write_certification_receipt(project_dir, audited_parts, mode):
             }
     payload = {
         "runner": "run_cad_gates.py",
-        "version": "2.2.2",
+        "version": "2.3.0",
         "project": os.path.abspath(project_dir),
         "updated_at": now,
         "parts": parts_map,
@@ -821,7 +898,7 @@ def main():
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.2.2",
+        "version": "2.3.0",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
         "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4},

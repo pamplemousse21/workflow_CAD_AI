@@ -648,6 +648,91 @@ def audit_assembly_all_pairs(asm, base_dir, shape_cache):
     }
 
 
+def audit_harness_connector_sweep(hc, base_dir, shape_cache):
+    """
+    Executable Harness & 'Connector-First' Bulkhead Pass-Through Auditor (v1.5.4):
+      1. Verifies optional 3D `cable_steps` collide by 0.000 mm3 against `host_steps`
+         (immediately catches dead-end cables stabbing straight into solid bulkhead walls!).
+      2. Sweeps every declared rigid connector prism (`size_mm: [lx, wy, hz]`) along its
+         3D `waypoints` polyline through `host_steps` at `step_mm` (default 2.0 mm),
+         proving mathematically that XT60/XT30/JR/ESC plugs thread through every pass-through!
+    """
+    hid = hc["id"]
+    errors = []
+    warnings = []
+    tol_mm3 = float(hc.get("tol_mm3", 0.15))
+    step_mm = float(hc.get("step_mm", 2.0))
+
+    def resolve_list(lst):
+        return [p if os.path.isabs(p) else os.path.normpath(os.path.join(base_dir, p)) for p in (lst or [])]
+
+    host_shape = load_compound(resolve_list(hc.get("host_steps", [])), shape_cache)
+    host_solids = host_shape.Solids if len(host_shape.Solids) > 1 else [host_shape]
+
+    # 1. Static clearance check: 3D cables must NOT stab into solid bulkheads/hosts!
+    cable_hits = []
+    for c_rel in (hc.get("cable_steps") or []):
+        cp = c_rel if os.path.isabs(c_rel) else os.path.normpath(os.path.join(base_dir, c_rel))
+        csh = load_step_cached(cp, shape_cache)
+        for c_idx, csol in enumerate(csh.Solids if csh.Solids else [csh]):
+            cbb = csol.BoundBox
+            for h_idx, hsol in enumerate(host_solids):
+                if cbb.intersect(hsol.BoundBox):
+                    vol = csol.common(hsol).Volume
+                    if vol > tol_mm3:
+                        cable_hits.append({"cable": f"{os.path.basename(cp)}[{c_idx}]", "host_idx": h_idx, "hit_mm3": round(vol, 4)})
+                        errors.append(
+                            f"CABLE_STABS_BULKHEAD: {os.path.basename(cp)}[{c_idx}] collides with host[{h_idx}] by {vol:.3f} mm3 (> {tol_mm3} mm3)!"
+                        )
+
+    # 2. Swept 'Connector-First' pass-through check along 3D polyline waypoints
+    conn_results = []
+    for conn in (hc.get("connectors") or []):
+        cname = str(conn.get("name", "Connector"))
+        sx, sy, sz = [float(x) for x in conn["size_mm"]]
+        wps = [App.Vector(float(p[0]), float(p[1]), float(p[2])) for p in conn["waypoints"]]
+        if len(wps) < 2:
+            errors.append(f"CONNECTOR_INVALID_PATH: {cname} needs >= 2 waypoints")
+            continue
+        # Center the connector box at wps[0]
+        p0 = wps[0]
+        conn_solid = Part.makeBox(sx, sy, sz, App.Vector(p0.x - sx / 2.0, p0.y - sy / 2.0, p0.z - sz / 2.0))
+        # Check initial pose + sweep every leg
+        init_vol = sum(conn_solid.common(h).Volume for h in host_solids if conn_solid.BoundBox.intersect(h.BoundBox))
+        blocked = None
+        if init_vol > tol_mm3:
+            blocked = {"leg_index": -1, "step_dist_mm": 0.0, "hit_vol_mm3": round(init_vol, 4)}
+        else:
+            cur_off = App.Vector(0, 0, 0)
+            for leg_i in range(len(wps) - 1):
+                delta = wps[leg_i + 1] - wps[leg_i]
+                hit = check_sweep_segment(conn_solid, host_shape, cur_off, delta, step_mm=step_mm, tol_mm3=tol_mm3)
+                if hit is not None:
+                    if hit.get("warning_only"):
+                        warnings.append(
+                            f"TIGHT_CONNECTOR_PASSAGE: {cname} leg #{leg_i} grazes bulkhead at d={hit['step_dist_mm']} mm (hit={hit['hit_vol_mm3']} mm3)"
+                        )
+                    else:
+                        blocked = {"leg_index": leg_i, **hit}
+                        break
+                cur_off = cur_off + delta
+        conn_results.append({"name": cname, "size_mm": [sx, sy, sz], "verdict": "PASS" if blocked is None else "VETO", "blocked": blocked})
+        if blocked is not None:
+            errors.append(
+                f"CONNECTOR_CANNOT_PASS_BULKHEAD: {cname} ({sx}x{sy}x{sz} mm) blocked on leg #{blocked['leg_index']} "
+                f"at d={blocked['step_dist_mm']} mm (hit={blocked['hit_vol_mm3']} mm3)!"
+            )
+
+    return {
+        "id": hid,
+        "verdict": "PASS" if not errors else "VETO",
+        "cable_hits": cable_hits[:20],
+        "connectors": conn_results,
+        "warnings": warnings,
+        "errors": errors[:20],
+    }
+
+
 def _matches_filter(item, patterns):
     if not patterns:
         return True
@@ -679,9 +764,10 @@ def main():
     sweeps = [s for s in manifest.get("subassembly_sweeps", []) if _matches_filter(s, filter_patterns)]
     mechs = [m for m in manifest.get("mechanism_chains", []) if _matches_filter(m, filter_patterns)]
     asms = [a for a in manifest.get("assembly_all_pairs", []) if _matches_filter(a, filter_patterns)]
+    hconns = [h for h in manifest.get("harness_connector_sweeps", []) if _matches_filter(h, filter_patterns)]
     filt_tag = f" [FILTERED: {','.join(filter_patterns)}]" if filter_patterns else ""
-    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS COLLISION & 6-DOF AUDITOR v1.5.3{filt_tag} ===")
-    print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s))")
+    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS & CONNECTOR-FIRST AUDITOR v1.5.4{filt_tag} ===")
+    print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s), {len(hconns)} harness/connector sweep(s))")
     default_hw_steps = manifest.get("assembly_hardware_steps") or None
     for joint in joints:
         try:
@@ -749,10 +835,28 @@ def main():
         for err in ares["errors"]:
             print(f"        -> {err}")
 
-    total_checks = len(results) + len(sweep_results) + len(mech_results) + len(asm_results)
+    hconn_results = []
+    for hc in hconns:
+        try:
+            hres = audit_harness_connector_sweep(hc, base_dir, shape_cache)
+        except FileNotFoundError as exc:
+            hres = {"id": hc.get("id", "<unknown>"), "verdict": "VETO", "errors": [f"MISSING_STEP_FILE: {exc}"]}
+        except (KeyError, ValueError) as exc:
+            hres = {"id": hc.get("id", "<unknown>"), "verdict": "VETO", "errors": [f"INVALID_MANIFEST_ITEM: {exc}"]}
+        hconn_results.append(hres)
+        tag = "PASS" if hres["verdict"] == "PASS" else "VETO"
+        if hres["verdict"] != "PASS":
+            veto_count += 1
+        print(f"  [{tag}] [HARNESS-CONNECTOR] {hres['id']} ({len(hres.get('connectors', []))} connector(s))")
+        for w in hres.get("warnings", []):
+            print(f"        [WARN] {w}")
+        for err in hres["errors"]:
+            print(f"        -> {err}")
+
+    total_checks = len(results) + len(sweep_results) + len(mech_results) + len(asm_results) + len(hconn_results)
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.5.3",
+        "version": "1.5.4",
         "manifest": manifest_path,
         "filtered": bool(filter_patterns),
         "filter_patterns": filter_patterns,
@@ -762,6 +866,7 @@ def main():
         "total_sweeps": len(sweep_results),
         "total_mechanisms": len(mech_results),
         "total_all_pairs_assemblies": len(asm_results),
+        "total_harness_connector_sweeps": len(hconn_results),
         "passed": total_checks - veto_count,
         "vetos": veto_count,
         "verdict": "PASS" if veto_count == 0 else "VETO",
@@ -769,6 +874,7 @@ def main():
         "subassembly_sweeps": sweep_results,
         "mechanism_chains": mech_results,
         "assembly_all_pairs": asm_results,
+        "harness_connector_sweeps": hconn_results,
     }
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:

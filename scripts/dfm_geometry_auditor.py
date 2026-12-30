@@ -1090,6 +1090,121 @@ def audit_abrupt_planar_overhangs(
     return findings
 
 
+def audit_floating_midair_starts(shape, build_axis, min_area=4.0, plate_tol=0.6):
+    """
+    Exact OCCT B-Rep Floating Island & Unanchored Mid-Air Bevel Detector (v1.9.0):
+    Catches TWO real-world printability traps missed by angle-only overhang checks:
+      1. FLOATING_FLAT_ISLAND: A downward flat face starting above the build plate whose
+         lowest boundary connects to ZERO faces descending below it (true mid-air island).
+      2. UNANCHORED_BEVEL_IN_MIDAIR: A fake '45 deg chamfer' placed on the free outer edge
+         of a floating overhang whose bottom edge STILL starts in thin air with ZERO solid
+         wall descending below its start height `h_min`!
+    A genuine progressive 45 deg ramp growing out of a vertical wall below it shares vertices
+    with that lower wall (`h_min(wall) < h_min(ramp) - 0.35`) -> 0 false positives!
+    """
+    if build_axis is None:
+        return []
+    u = np.array([build_axis.x, build_axis.y, build_axis.z], dtype=float)
+    u /= np.linalg.norm(u)
+    u_vec = FreeCAD.Vector(float(u[0]), float(u[1]), float(u[2]))
+
+    faces = list(shape.Faces)
+    if not faces:
+        return []
+
+    # 1. Compute global build-plate height z_plate, per-face min height, and vertex adjacency
+    face_hmin = []
+    face_verts = []
+    vkey_to_faces = {}
+    z_plate = float("inf")
+    for f_idx, f in enumerate(faces):
+        pts = []
+        hmin = float("inf")
+        for v in f.Vertexes:
+            p = v.Point
+            h = float(p.x * u[0] + p.y * u[1] + p.z * u[2])
+            if h < hmin:
+                hmin = h
+            if h < z_plate:
+                z_plate = h
+            vk = (round(float(p.x), 2), round(float(p.y), 2), round(float(p.z), 2))
+            pts.append((p, h, vk))
+            vkey_to_faces.setdefault(vk, set()).add(f_idx)
+        face_hmin.append(hmin)
+        face_verts.append(pts)
+
+    if not math.isfinite(z_plate):
+        return []
+
+    solids = shape.Solids if shape.Solids else []
+    findings = []
+    for f_idx, f in enumerate(faces):
+        area = float(f.Area)
+        if area < min_area:
+            continue
+        hmin = face_hmin[f_idx]
+        if not math.isfinite(hmin) or hmin <= z_plate + plate_tol:
+            continue
+        # Outward normal at face midpoint / plane normal
+        try:
+            if isinstance(f.Surface, Part.Plane):
+                n = f.Surface.Axis
+                if f.Orientation == "Reversed":
+                    n = n * (-1.0)
+            else:
+                u0, u1, v0, v1 = f.ParameterRange
+                n = f.normalAt(0.5 * (u0 + u1), 0.5 * (v0 + v1))
+                if f.Orientation == "Reversed":
+                    n = n * (-1.0)
+            dot = float(n.x * u[0] + n.y * u[1] + n.z * u[2])
+        except Exception:
+            continue
+        # Check ALL downward-facing surfaces (> ~15 deg from vertical), INCLUDING 45 deg bevels!
+        if dot > -0.25:
+            continue
+
+        # Check whether ANY vertex along the face's lowest boundary is anchored to material below hmin
+        low_pts = [(p, h, vk) for (p, h, vk) in face_verts[f_idx] if h <= hmin + 0.30]
+        if not low_pts:
+            continue
+        anchored = False
+        for p, _h, vk in low_pts:
+            for nb_idx in vkey_to_faces.get(vk, ()):
+                if nb_idx != f_idx and face_hmin[nb_idx] < hmin - 0.35:
+                    anchored = True
+                    break
+            if anchored:
+                break
+        if not anchored and solids:
+            # Secondary solid-membership probe 0.6 mm below lowest vertices (handles non-shared split edges)
+            for p, _h, _vk in low_pts[:6]:
+                probe = FreeCAD.Vector(p.x - u_vec.x * 0.6, p.y - u_vec.y * 0.6, p.z - u_vec.z * 0.6)
+                try:
+                    if any(s.isInside(probe, 1e-3, True) for s in solids):
+                        anchored = True
+                        break
+                except Exception:
+                    continue
+        if anchored:
+            continue
+
+        oh_deg = 90.0 - math.degrees(math.acos(max(-1.0, min(1.0, -dot))))
+        c = f.CenterOfMass
+        kind = "UNANCHORED_BEVEL_IN_MIDAIR" if oh_deg < 65.0 else "FLOATING_FLAT_ISLAND"
+        findings.append({
+            "face_idx": f_idx,
+            "kind": kind,
+            "overhang_deg": round(oh_deg, 1),
+            "area_mm2": round(area, 2),
+            "height_above_plate_mm": round(hmin - z_plate, 2),
+            "center_3d": [round(float(c.x), 2), round(float(c.y), 2), round(float(c.z), 2)],
+            "severity": "VETO",
+        })
+
+    findings.sort(key=lambda x: (-x["area_mm2"], -x["overhang_deg"]))
+    return findings
+
+
 def audit_cnc_sheetmetal_2d(solid, max_bends=0, max_thickness_mm=3.5):
     """
     Generic B-Rep manufacturability auditor for 2D flat-cut plates (`max_bends=0`)
@@ -1688,8 +1803,9 @@ def main(argv=None):
     oh_report = None
     bed_contact = None
     abrupt_overhangs = []
+    floating_starts = []
     if build_vec is not None:
-        # Run overhang & bed-contact scan on whole shape (all solids)
+        # Run overhang, bed-contact, abrupt-ledge & floating mid-air start scan on whole shape
         oh_report = audit_overhangs(shape, build_vec, max_overhang_deg=args.max_overhang)
         bed_contact = audit_fdm_bed_contact(shape, build_vec)
         abrupt_overhangs = audit_abrupt_planar_overhangs(
@@ -1700,9 +1816,16 @@ def main(argv=None):
             steep_deg=args.abrupt_steep_deg,
             steep_min_area=args.abrupt_steep_area,
         )
+        floating_starts = audit_floating_midair_starts(shape, build_vec, min_area=4.0, plate_tol=0.6)
+        allow_islands = bool(plan_entry.get("allow_floating_islands", False)) if plan_entry else False
         if args.allow_abrupt_overhangs:
             for ab in abrupt_overhangs:
                 ab["severity"] = "WARN"
+            for fs in floating_starts:
+                # Even under SUPPORTS_ALLOWED: fake mid-air bevels (< 65 deg starting in thin air!)
+                # and large unanchored islands (>= 15 mm²) stay VETO unless explicitly opted-in!
+                if allow_islands or (fs["kind"] == "FLOATING_FLAT_ISLAND" and fs["area_mm2"] < 15.0):
+                    fs["severity"] = "WARN"
 
     veto_reasons = []
     if unregistered_in_plan:
@@ -1740,6 +1863,13 @@ def main(argv=None):
             f"{len(veto_abrupt)} abrupt planar overhang ledge(s)/boss-start(s) "
             f"(max = {max(x['overhang_deg'] for x in veto_abrupt):.1f}°, "
             f"total = {sum(x['area_mm2'] for x in veto_abrupt):.1f} mm² — add >=45° chamfer/ramp along build axis!)"
+        )
+    veto_floating = [x for x in floating_starts if x["severity"] == "VETO"]
+    if veto_floating:
+        kinds = sorted({x["kind"] for x in veto_floating})
+        veto_reasons.append(
+            f"{len(veto_floating)} floating mid-air start(s) / unanchored bevel(s) [{', '.join(kinds)}] "
+            f"(max = {max(x['area_mm2'] for x in veto_floating):.1f} mm² — anchor ramp directly into lower vertical wall, never start a bevel/face in thin air!)"
         )
     if sealed_voids:
         veto_reasons.append(f"{len(sealed_voids)} solid(s) with sealed internal hollow void(s) (un-drainable SLA resin trap!)")
@@ -1794,9 +1924,10 @@ def main(argv=None):
         "oblique_bores": all_ob,
         "overhangs": oh_report,
         "abrupt_planar_overhangs": abrupt_overhangs,
+        "floating_midair_starts": floating_starts,
     }
 
-    print(f"=== DFM GEOMETRY AUDITOR v1.8.3 — {os.path.basename(args.step_file)} ===")
+    print(f"=== DFM GEOMETRY AUDITOR v1.9.0 — {os.path.basename(args.step_file)} ===")
     print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
     warn_ledges = [x for x in abrupt_overhangs if x.get("severity") == "WARN" and x.get("area_mm2", 0.0) >= 12.0]
@@ -1841,6 +1972,10 @@ def main(argv=None):
         print(f"--- Abrupt Planar Overhang Ledges ({len(abrupt_overhangs)}) ---")
         for k, ab in enumerate(abrupt_overhangs[:12]):
             print(f"  LEDGE{k+1}: [{ab['severity']}] {ab['kind']} {ab['overhang_deg']}° area={ab['area_mm2']} mm² (z+{ab['height_above_plate_mm']}mm) @ {ab['center_3d']}")
+    if floating_starts:
+        print(f"--- Floating Mid-Air Starts & Unanchored Bevels ({len(floating_starts)}) ---")
+        for k, fs in enumerate(floating_starts[:12]):
+            print(f"  FLOAT{k+1}: [{fs['severity']}] {fs['kind']} {fs['overhang_deg']}° area={fs['area_mm2']} mm² (z+{fs['height_above_plate_mm']}mm) @ {fs['center_3d']}")
 
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fp:

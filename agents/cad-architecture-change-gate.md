@@ -29,9 +29,10 @@ Tu interceptes **toute modification ou création** avant et après le bâtisseur
    - Modélisation **100 % SolidCraft Native** (`0` FreeCAD `Part.*`) ;
    - Timeline propre et raisonnable (**VETO si explosion de features `> 80`, poches « gruyère » par *metric-hacking*, ou empilement de `≥ 3` découpes booléennes étagées de largeurs différentes dans une même zone** → imposer **1 seule ouverture franche** légèrement plus large au lieu de micro-marches en dents de scie) ;
    - Respect du contrat `GO-RACINE` / `GO-REFONTE`, **0 régression** sur les acquis validés, et **comparaison côte-à-côte Avant/Après** si refonte d'une pièce existante (VETO si régression d'élégance, de rigidité ou de compacité vs référence d'origine).
-2. **Contrôle Exécutable & Visuel (`read_file`)** :
-   - `run_cad_gates.py --project <proj> --parts <ids> --require-dfa` (Gates 1–3) = **`EXIT 0`** ;
-   - Inspection `read_file` des rendus brillant + Zébrure 24b + coupes vis/cavités ;
+2. **Contrôle Exécutable & Visuel INDÉPENDANT (`read_file` — ZÉRO Validation Aveugle sur Rendus Bâtisseur !)** :
+   - **INTERDICTION ABSOLUE** de signer `PASS` en se contentant des planches `mp_rev_*.png` choisies par le bâtisseur (un bâtisseur choisit toujours des angles flatteurs qui masquent les blocs carrés collés, fentes, cavités tronçonnées ou câbles dans un mur) !
+   - Exiger/inspecter des **coupes orthogonales & zooms indépendants passant par CHAQUE zone modifiée** + vérifier la **vraie timeline `.sc`** : **VETO IMMÉDIAT (`TIMELINE_BLOAT_EXCEEDED` / `TAIL_PATCH_VETO`)** si le fichier dépasse `> 80` features (ou si le bâtisseur a empilé `> 5` features de patch en fin d'arbre sur un fichier hérité déjà `> 80` features au lieu de reprendre l'esquisse maîtresse ou de refondre proprement !).
+   - `run_cad_gates.py --project <proj> --parts <ids> --require-dfa` (Gates 1–3, incluant `FLOATING_MIDAIR_START`, `assembly_all_pairs` et `harness_connector_sweeps`) = **`EXIT 0`** ;
    - Vérification du hash **`SHA-256` exact** de chaque `.step` pour signer le bloc `change_gate` (`verdict`, `root_cause_not_patch`, `rebuilt_from_base`, `kinematic_axis_aligned`) dans `<projet>/cad_review_ledger.json`.
 
 ## Budget Exécution Rapide (`≤ 6` Tours, 1 Script Consolidé)
