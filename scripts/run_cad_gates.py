@@ -382,11 +382,22 @@ def run_cots_gate(project_dir):
         return True, {"status": "SKIPPED"}
 
     p = subprocess.run([sys.executable, COTS_SCRIPT, cots_dir, "--manifest", cots_manifest, "--check-bbox"], capture_output=True, text=True)
-    for ln in p.stdout.splitlines()[-10:]:
+    lines = p.stdout.splitlines()
+    veto_lines = [ln for ln in lines if any(tok in ln.upper() for tok in ("[VETO]", "[FAIL]", "ERROR", "MISSING", "MISMATCH"))]
+    shown = set()
+    for ln in veto_lines[:30]:
         print("  " + ln)
+        shown.add(ln)
+    if len(veto_lines) > 30:
+        print(f"  ... (+{len(veto_lines) - 30} autre(s) ligne(s) VETO)")
+    for ln in lines[-10:]:
+        if ln not in shown:
+            print("  " + ln)
+    if p.returncode != 0 and p.stderr.strip():
+        print("  STDERR:", p.stderr.strip()[:600])
     ok = p.returncode == 0
     print(f"  -> GATE 3 VERDICT: {'PASS' if ok else 'VETO'}")
-    return ok, {"status": "PASS" if ok else "VETO", "rc": p.returncode}
+    return ok, {"status": "PASS" if ok else "VETO", "rc": p.returncode, "veto_count": len(veto_lines)}
 
 
 def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fast_track=False):
@@ -514,7 +525,7 @@ def write_certification_receipt(project_dir, audited_parts, mode):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.1.1 (DFM + DFA + COTS + Reviews + Fast-Track)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.1.2 (DFM + DFA + COTS + Reviews + Fast-Track)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
     parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
     parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
@@ -576,7 +587,7 @@ def main():
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.1.1",
+        "version": "2.1.2",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
         "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4},
