@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""
+CAD Engineering Studio — Autonomous Zero-Context Conversation Relay (v1.0.0)
+============================================================================
+100 % official, documented Antigravity `ConversationService` helper (HTTP+JSON via
+`$ANTIGRAVITY_LS_ADDRESS` & `$ANTIGRAVITY_CSRF_TOKEN`) that solves autonomous/overnight
+context-window exhaustion when no human is present to type `/compact`.
+
+How it works:
+  1. Reads the caller's metadata (`projectId`, `environmentId`, `title`, `tags`,
+     `conversationGroupId`) via `GetConversation`.
+  2. Spawns a brand-new `0k`-token conversation in the EXACT same project/environment
+     via `CreateConversation`, incrementing `[Relais #N]` in the title and passing a
+     focused initial prompt pointing to `--handoff <handoff.md>`.
+  3. Optionally preserves the sidebar group (`UpdateConversation`) and cleanly hands
+     over `cad_workflow_guard.py` workspace certification state (`active_cad_convs` +
+     `relayed_to`) so dirty `.step` locks remain 100 % intact in the fresh conversation
+     while allowing the old bloated conversation to stop cleanly!
+
+Usage:
+  python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/context_relay.py \\
+    --handoff /path/to/handoff_relay.md \\
+    [--model pro|flash] [--title "..."] [--workspace /path/to/ws] \\
+    [--next-step "Resume milestone X"] [--archive-old] [--dry-run]
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+
+RELAY_TAG_RE = re.compile(r"^\[Relais #(\d+)\]\s*", re.IGNORECASE)
+
+
+def _api_call(addr, csrf, method, body, timeout=15):
+    url = f"http://{addr}/product.v1.ConversationService/{method}"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Connect-Protocol-Version": "1",
+            "x-antigravity-csrf-token": csrf,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _next_relay_title(cur_title):
+    base = (cur_title or "Session Autonome").strip()
+    m = RELAY_TAG_RE.match(base)
+    if m:
+        n = int(m.group(1)) + 1
+        return f"[Relais #{n}] " + base[m.end():].strip()
+    return f"[Relais #2] {base}"
+
+
+def _guard_state_path(ws_roots):
+    base_dir = os.environ.get("PLUGIN_DATA")
+    if not base_dir:
+        ag_data = os.path.join(
+            os.path.expanduser("~"), ".gemini", "antigravity", "plugin_data", "cad-engineering-studio"
+        )
+        base_dir = ag_data if os.path.isdir(ag_data) else os.path.join(
+            os.path.expanduser("~"), ".cache", "cad-engineering-studio"
+        )
+    state_dir = os.path.join(base_dir, "guard_state")
+    os.makedirs(state_dir, exist_ok=True)
+    key_src = "|".join(sorted(os.path.abspath(r) for r in ws_roots if r)) if ws_roots else "global"
+    ws_hash = hashlib.sha256(key_src.encode("utf-8")).hexdigest()[:16]
+    return os.path.join(state_dir, f"{ws_hash}.json")
+
+
+def transfer_guard_state(ws_roots, old_cid, new_cid):
+    """Transfer CAD guard active lock ownership from old_cid to new_cid cleanly."""
+    if not ws_roots or not new_cid:
+        return None
+    sp = _guard_state_path(ws_roots)
+    if not os.path.exists(sp):
+        return None
+    try:
+        with open(sp, "r", encoding="utf-8") as f:
+            state = json.load(f)
+        if not isinstance(state, dict):
+            return None
+        active = state.setdefault("active_cad_convs", [])
+        if old_cid in active and new_cid not in active:
+            active.append(new_cid)
+        if old_cid:
+            c_entry = state.setdefault("conv_state", {}).setdefault(old_cid, {})
+            c_entry["relayed_to"] = new_cid
+            c_entry["relayed_at"] = time.time()
+        fd, tmp = tempfile.mkstemp(prefix=".tmp_relay_", suffix=".json", dir=os.path.dirname(sp))
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, sp)
+        return sp
+    except Exception:
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Autonomous Zero-Context Conversation Relay via Antigravity ConversationService")
+    parser.add_argument("--handoff", required=True, help="Path to self-contained handoff Markdown/JSON file")
+    parser.add_argument("--model", default="pro", help="Model tier alias ('pro', 'flash', 'flash_lite') or explicit model ID (default: pro)")
+    parser.add_argument("--title", default=None, help="Optional explicit title for the fresh relay conversation")
+    parser.add_argument("--next-step", default="", help="Optional 1-line summary of the immediate next step to execute")
+    parser.add_argument("--workspace", action="append", default=[], help="Workspace root(s) for guard_state ownership handover (defaults to cwd)")
+    parser.add_argument("--tag", action="append", default=[], help="Additional tags to attach (repeatable)")
+    parser.add_argument("--archive-old", action="store_true", help="Archive the old bloated conversation after spawning the relay")
+    parser.add_argument("--dry-run", action="store_true", help="Inspect current conversation & print CreateConversation payload without spawning")
+    args = parser.parse_args()
+
+    handoff_abs = os.path.abspath(args.handoff)
+    if not os.path.exists(handoff_abs) or os.path.getsize(handoff_abs) == 0:
+        print(f"ERROR: Handoff file missing or empty: {handoff_abs}", file=sys.stderr)
+        sys.exit(1)
+
+    addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+    csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+    old_cid = os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
+    env_pid = os.environ.get("ANTIGRAVITY_PROJECT_ID", "").strip()
+
+    if not addr or not csrf:
+        print("ERROR: ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN not set in shell environment.", file=sys.stderr)
+        sys.exit(2)
+
+    cur_meta, cur_ann = {}, {}
+    if old_cid:
+        try:
+            cur = _api_call(addr, csrf, "GetConversation", {"conversationId": old_cid})
+            cur_meta = cur.get("metadata") or {}
+            cur_ann = cur.get("annotations") or {}
+        except Exception as exc:
+            print(f"WARN: GetConversation({old_cid[:8]}) failed: {exc}", file=sys.stderr)
+
+    project_id = env_pid or str(cur_meta.get("projectId") or "").strip()
+    environment_id = str(cur_meta.get("environmentId") or "").strip()
+    group_id = str(cur_ann.get("conversationGroupId") or "").strip()
+    cur_title = str(cur_ann.get("title") or "").strip()
+    new_title = args.title.strip() if args.title else _next_relay_title(cur_title)
+
+    tags = sorted(set(["auto-relay"] + [t for t in (cur_ann.get("tags") or []) if isinstance(t, str)] + list(args.tag or [])))
+
+    next_line = f"\nProchaine étape immédiate : {args.next_step.strip()}\n" if args.next_step.strip() else "\n"
+    prompt_text = (
+        f"Relais autonome à contexte neuf (0k tokens) prenant la suite de la conversation `{old_cid or 'précédente'}`.\n"
+        f"Lis intégralement le fichier de handoff `{handoff_abs}` dès ton premier outil (`read_file`), "
+        f"puis reprends immédiatement le travail là où il s'est arrêté sans refaire ce qui est déjà validé."
+        f"{next_line}"
+        f"Rappel : si tu approches à nouveau 300k–360k tokens en mode autonome sans humain, sauvegarde un nouveau handoff "
+        f"et relance `context_relay.py` de la même façon (toujours après fin des sous-agents actifs)."
+    )
+
+    req_body = {
+        "title": new_title,
+        "model": args.model,
+        "tags": tags,
+        "prompt": [{"text": prompt_text}],
+    }
+    if project_id:
+        req_body["projectId"] = project_id
+        if environment_id:
+            req_body["environmentId"] = environment_id
+
+    if args.dry_run:
+        print(json.dumps({
+            "dry_run": True,
+            "old_conversation_id": old_cid,
+            "handoff": handoff_abs,
+            "request": req_body,
+        }, indent=2, ensure_ascii=False))
+        sys.exit(0)
+
+    try:
+        res = _api_call(addr, csrf, "CreateConversation", req_body)
+    except urllib.error.HTTPError as exc:
+        body_err = exc.read().decode("utf-8", errors="ignore")
+        print(f"ERROR: CreateConversation HTTP {exc.code}: {body_err}", file=sys.stderr)
+        sys.exit(3)
+    except Exception as exc:
+        print(f"ERROR: CreateConversation failed: {exc}", file=sys.stderr)
+        sys.exit(3)
+
+    conv = res.get("conversation") or res
+    new_cid = str(conv.get("id") or "").strip()
+    if not new_cid:
+        print(f"ERROR: CreateConversation returned no conversation id: {res}", file=sys.stderr)
+        sys.exit(3)
+
+    # Preserve sidebar group if present
+    if group_id:
+        try:
+            _api_call(addr, csrf, "UpdateConversation", {
+                "conversationId": new_cid,
+                "annotations": {"conversationGroupId": group_id},
+            })
+        except Exception:
+            pass
+
+    if args.archive_old and old_cid:
+        try:
+            _api_call(addr, csrf, "UpdateConversation", {
+                "conversationId": old_cid,
+                "annotations": {"archived": True},
+            })
+        except Exception:
+            pass
+
+    ws_roots = args.workspace if args.workspace else [os.getcwd()]
+    guard_updated = transfer_guard_state(ws_roots, old_cid, new_cid)
+
+    out = {
+        "status": "RELAY_STARTED",
+        "old_conversation_id": old_cid,
+        "new_conversation_id": new_cid,
+        "new_conversation_link": f"[{new_title}](conversation://{new_cid})",
+        "title": new_title,
+        "model": args.model,
+        "handoff": handoff_abs,
+        "guard_state_transferred": bool(guard_updated),
+    }
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

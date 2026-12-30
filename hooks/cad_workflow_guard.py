@@ -120,6 +120,7 @@ PRO_TIER_AGENTS = {
 # Context & Step Budget Thresholds (prevent 5m API stream timeouts & context rot)
 PARENT_CTX_WARN_TOKENS = 200_000
 PARENT_CTX_CRIT_TOKENS = 300_000
+PARENT_CTX_RELAY_TOKENS = 360_000
 PARENT_CTX_RESET_TOKENS = 120_000
 PARENT_MILESTONE_COMPACT_MIN_TOKENS = 120_000
 
@@ -726,9 +727,11 @@ def evaluate_context_guard(payload, state, conv_id, is_sub, inv_num):
                 )
         return messages, changed
 
-    # Parent conversation context guard
+    # Parent conversation context guard (3 tiers: 200k warn -> 300k critical -> 360k mandatory auto-relay)
     tier = 0
-    if ctx_tokens >= PARENT_CTX_CRIT_TOKENS:
+    if ctx_tokens >= PARENT_CTX_RELAY_TOKENS:
+        tier = 3
+    elif ctx_tokens >= PARENT_CTX_CRIT_TOKENS:
         tier = 2
     elif ctx_tokens >= PARENT_CTX_WARN_TOKENS:
         tier = 1
@@ -741,17 +744,28 @@ def evaluate_context_guard(payload, state, conv_id, is_sub, inv_num):
         c_entry["parent_ctx_tier"] = tier
         changed = True
         tok_k = ctx_tokens // 1000
-        if tier == 2:
+        if tier == 3:
+            messages.append(
+                f"[RELAIS AUTONOME OBLIGATOIRE — {tok_k}k tokens] Contexte saturé (> 360k, risque imminent de timeout 5 min) ! "
+                "Ne lance AUCUNE nouvelle tâche ni lecture PNG dans ce parent. "
+                "(1) Si un sous-agent tourne encore, attends sa fin et tue-le proprement ; "
+                "(2) Écris un fichier `handoff_relay.md` concis sur disque ; "
+                "(3) En mode autonome/nuit, exécute `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/context_relay.py --handoff <handoff_relay.md> --model pro` "
+                "(crée une conversation neuve à 0k tokens dans le même projet avec transfert du verrou CAO) puis arrête-toi ! "
+                "En mode interactif, demande `/compact` immédiatement."
+            )
+        elif tier == 2:
             messages.append(
                 f"[ALERTE CONTEXTE CRITIQUE — {tok_k}k tokens] Risque fort de stream idle timeout (5 min) et d'hallucination ! "
-                "STOP : ne lance aucune nouvelle phase ni lecture PNG brute. Clôture proprement l'étape en cours, "
-                "enregistre l'état sur disque et demande immédiatement à l'utilisateur d'exécuter `/compact [prochaine étape]`."
+                "STOP : ne lance aucune nouvelle phase ni lecture PNG brute dans le parent. Clôture proprement l'étape en cours, "
+                "enregistre l'état dans `handoff_relay.md` et : (a) en mode interactif, demande `/compact [prochaine étape]`, "
+                "OU (b) en mode autonome/nuit sans humain, lance `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/context_relay.py --handoff <handoff_relay.md> --model pro` "
+                "(après fin des sous-agents actifs) pour repartir automatiquement à 0k tokens !"
             )
         else:
             messages.append(
-                f"[GARDE CONTEXTE — {tok_k}k tokens] Garde les réponses/sorties shell compactes, délègue les audits "
-                "et lectures visuelles aux sous-agents Flash (auto-routés par hook), et prévois de proposer `/compact` "
-                "à l'utilisateur dès la fin du jalon en cours."
+                f"[GARDE CONTEXTE — {tok_k}k tokens] Mode Parent Ultra-Mince : zéro lecture PNG brute ni gros write_file dans le parent "
+                "(délègue à des sous-agents jetables puis `kill` après un bilan ≤ 10 lignes). Prévois `/compact` (ou `context_relay.py` en mode autonome) dès la fin du jalon."
             )
 
     # Post-milestone compaction nudge (once per cleared certification milestone when context >= 120k)
@@ -1357,6 +1371,12 @@ def handle_stop(payload, state, state_path, roots, now):
 
     # Do not block unrelated sibling non-CAD conversations sharing the same workspace
     if not is_cad_active_conv(state, conv_id):
+        return {}
+
+    # Allow clean exit when this conversation just handed off to a fresh 0k-token relay via context_relay.py
+    # (the new relay conversation is already registered in active_cad_convs and owns all dirty .step locks!)
+    cs = state.get("conv_state") or {}
+    if isinstance(cs.get(conv_id), dict) and cs[conv_id].get("relayed_to"):
         return {}
 
     # Respect explicit human user override in lastUserInput

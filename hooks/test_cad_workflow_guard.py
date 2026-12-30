@@ -766,7 +766,45 @@ def main():
         assert out_t30b.get("decision") == "continue", f"T30b allowed spurious /compact bypass at 60k: {out_t30b}"
         print("[PASS] T30 Critical 300k /compact pause OK (allows >=300k handoff, blocks <300k loophole)")
 
-        print("\n=== ALL 30/30 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT & ZERO-FREECAD TESTS PASSED ===")
+        # 31. Autonomous Zero-Context Relay (Tier 3 >= 360k alert + context_relay.py guard_state handover)
+        relay_tr = os.path.join(tmp, "relay_360k_transcript.jsonl")
+        make_transcript(relay_tr, is_subagent=False)
+        with open(relay_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 80, "type": "PLANNER_RESPONSE",
+                "input_tokens": 5000, "cache_read_tokens": 365000,
+            }) + "\n")
+        out_t31_alert, _ = run_hook({
+            **base26, "transcriptPath": relay_tr, "hookEventName": "PreInvocation", "invocationNum": 0,
+        }, pdata)
+        assert "RELAIS AUTONOME OBLIGATOIRE" in json.dumps(out_t31_alert, ensure_ascii=False), f"T31a missed 360k tier-3 alert: {out_t31_alert}"
+        # Transfer guard_state from conv-t26 -> conv-t31-new (simulating context_relay.py)
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+        import context_relay
+        old_pd = os.environ.get("PLUGIN_DATA")
+        os.environ["PLUGIN_DATA"] = pdata
+        try:
+            sp_tr = context_relay.transfer_guard_state([ws26], "conv-t26", "conv-t31-new")
+            assert sp_tr is not None, "T31b transfer_guard_state returned None"
+        finally:
+            if old_pd is None:
+                os.environ.pop("PLUGIN_DATA", None)
+            else:
+                os.environ["PLUGIN_DATA"] = old_pd
+        # Old relayed conversation MUST now be allowed to Stop cleanly; NEW 0k relay conversation MUST inherit dirty .step Stop lock!
+        out_t31_old_stop, _ = run_hook({
+            **base26, "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "continuationActive": False,
+        }, pdata)
+        out_t31_new_stop, _ = run_hook({
+            **base26, "conversationId": "conv-t31-new", "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "continuationActive": False,
+        }, pdata)
+        assert out_t31_old_stop == {}, f"T31c old relayed conv still blocked on Stop: {out_t31_old_stop}"
+        assert out_t31_new_stop.get("decision") == "continue", f"T31d new relay conv did NOT inherit dirty .step lock: {out_t31_new_stop}"
+        print("[PASS] T31 Autonomous 360k Zero-Context Relay OK (tier-3 alert, old Stop unlocked, new 0k relay inherits dirty lock)")
+
+        print("\n=== ALL 31/31 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD & AUTO-RELAY TESTS PASSED ===")
 
 
 if __name__ == "__main__":
