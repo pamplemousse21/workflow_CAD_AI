@@ -111,6 +111,7 @@ def transfer_guard_state(ws_roots, old_cid, new_cid):
 def main():
     parser = argparse.ArgumentParser(description="Autonomous Zero-Context Conversation Relay via Antigravity ConversationService")
     parser.add_argument("--handoff", required=True, help="Path to self-contained handoff Markdown/JSON file")
+    parser.add_argument("--fil-directeur", default=None, help="Optional persistent North-Star file (e.g. 00_FIL_DIRECTEUR.md) read alongside handoff")
     parser.add_argument("--model", default="pro", help="Model tier alias ('pro', 'flash', 'flash_lite') or explicit model ID (default: pro)")
     parser.add_argument("--title", default=None, help="Optional explicit title for the fresh relay conversation")
     parser.add_argument("--next-step", default="", help="Optional 1-line summary of the immediate next step to execute")
@@ -152,13 +153,17 @@ def main():
     tags = sorted(set(["auto-relay"] + [t for t in (cur_ann.get("tags") or []) if isinstance(t, str)] + list(args.tag or [])))
 
     next_line = f"\nProchaine étape immédiate : {args.next_step.strip()}\n" if args.next_step.strip() else "\n"
+    fil_line = ""
+    if args.fil_directeur and os.path.exists(os.path.abspath(args.fil_directeur)):
+        fil_line = f" et le fil directeur persistant `{os.path.abspath(args.fil_directeur)}`"
     prompt_text = (
         f"Relais autonome à contexte neuf (0k tokens) prenant la suite de la conversation `{old_cid or 'précédente'}`.\n"
-        f"Lis intégralement le fichier de handoff `{handoff_abs}` dès ton premier outil (`read_file`), "
+        f"Lis intégralement le fichier de handoff `{handoff_abs}`{fil_line} dès ton premier outil (`read_file`), "
         f"puis reprends immédiatement le travail là où il s'est arrêté sans refaire ce qui est déjà validé."
         f"{next_line}"
-        f"Rappel : si tu approches à nouveau 300k–360k tokens en mode autonome sans humain, sauvegarde un nouveau handoff "
-        f"et relance `context_relay.py` de la même façon (toujours après fin des sous-agents actifs)."
+        f"Rappel : travaille en mode Parent Ultra-Mince (délègue lectures PNG / gros builds à des sous-agents jetables). "
+        f"Si tu approches 280k–360k tokens en mode autonome sans humain, mets à jour le handoff, annule tes crons locaux actifs "
+        f"et relance `context_relay.py` (toujours après fin des sous-agents actifs)."
     )
 
     req_body = {
@@ -218,6 +223,22 @@ def main():
 
     ws_roots = args.workspace if args.workspace else [os.getcwd()]
     guard_updated = transfer_guard_state(ws_roots, old_cid, new_cid)
+
+    # Append lineage entry to relay_chain.jsonl next to handoff for full traceability across relays
+    try:
+        chain_path = os.path.join(os.path.dirname(handoff_abs), "relay_chain.jsonl")
+        with open(chain_path, "a", encoding="utf-8") as cf:
+            cf.write(json.dumps({
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "from": old_cid,
+                "to": new_cid,
+                "title": new_title,
+                "model": args.model,
+                "handoff": handoff_abs,
+                "fil_directeur": os.path.abspath(args.fil_directeur) if args.fil_directeur else None,
+            }, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
 
     out = {
         "status": "RELAY_STARTED",
