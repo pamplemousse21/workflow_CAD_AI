@@ -456,14 +456,32 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
 
     def _run_shard(si, sdata):
         sp_path = os.path.join(project_dir, f".tmp_dfa_shard_{si}_{os.getpid()}.json")
+        out_path = os.path.join(project_dir, f".tmp_dfa_out_{si}_{os.getpid()}.json")
         with open(sp_path, "w", encoding="utf-8") as f:
             json.dump(sdata, f)
         try:
-            p = subprocess.run(occt_cmd(DFA_SCRIPT, "--manifest", sp_path), env=occt_env(), capture_output=True, text=True)
-            return si, p.returncode, p.stdout, p.stderr
+            p = subprocess.run(occt_cmd(DFA_SCRIPT, "--manifest", sp_path, "--json", out_path), env=occt_env(), capture_output=True, text=True)
+            passed_ids = set()
+            if os.path.exists(out_path):
+                try:
+                    with open(out_path, "r", encoding="utf-8") as rf:
+                        rep = json.load(rf)
+                    for rkey, kind in (
+                        ("results", "joints"),
+                        ("subassembly_sweeps", "subassembly_sweeps"),
+                        ("mechanism_chains", "mechanism_chains"),
+                        ("assembly_all_pairs", "assembly_all_pairs"),
+                    ):
+                        for entry in rep.get(rkey, []):
+                            if entry.get("verdict") == "PASS":
+                                passed_ids.add(f"{kind}:{entry.get('id', '')}")
+                except Exception:
+                    pass
+            return si, p.returncode, p.stdout, p.stderr, passed_ids
         finally:
-            if os.path.exists(sp_path):
-                os.remove(sp_path)
+            for tp in (sp_path, out_path):
+                if os.path.exists(tp):
+                    os.remove(tp)
 
     shard_res = []
     if n_shards == 1:
@@ -477,16 +495,15 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
     shard_res.sort(key=lambda x: x[0])
     ok = True
     cache_dirty = False
-    for si, rc, out, err_s in shard_res:
+    for si, rc, out, err_s, passed_ids in shard_res:
         for ln in out.splitlines():
             print("  " + ln)
-        if rc == 0:
-            if use_cache:
-                for item_id, ckey in shard_meta[si]:
-                    if ckey:
-                        dfa_cache[item_id] = ckey
-                        cache_dirty = True
-        else:
+        if use_cache:
+            for item_id, ckey in shard_meta[si]:
+                if ckey and (rc == 0 or item_id in passed_ids):
+                    dfa_cache[item_id] = ckey
+                    cache_dirty = True
+        if rc != 0:
             ok = False
             if err_s.strip():
                 print(f"  STDERR[shard {si}]:", err_s.strip()[:600])
