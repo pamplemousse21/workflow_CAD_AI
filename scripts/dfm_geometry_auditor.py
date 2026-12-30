@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v1.8.2)
+CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v1.9.1)
 =================================================================
 100% generic, part-agnostic B-Rep + mesh geometric auditor runnable directly via
 FreeCAD Python (`AppRun python dfm_geometry_auditor.py <part.step> ...`).
@@ -1205,6 +1205,150 @@ def audit_floating_midair_starts(shape, build_axis, min_area=4.0, plate_tol=0.6)
     return findings
 
 
+def audit_horizontal_midair_edges(
+    shape,
+    build_axis,
+    min_ridge_len=6.0,
+    min_flat_len=8.0,
+    min_face_area=4.0,
+    plate_tol=0.8,
+):
+    """
+    Fast Exact OCCT B-Rep Horizontal Mid-Air Start Edge & Bevel-Ridge Detector (v1.9.1):
+    Closes the exact loophole missed by face-vertex anchoring checks:
+      - Even if ONE corner of a downward bevel/ledge touches a vertical wall, a long
+        horizontal bottom ridge (L >= min_ridge_len) lying in a SINGLE print slice
+        (h_max - h_min <= 0.45 mm) with pure air underneath its interior STILL starts
+        all at once in mid-air in SLA/FDM!
+      - HORIZONTAL_BEVEL_START_RIDGE: L >= min_ridge_len, BOTH incident faces face downward
+        (dot < -0.25) with area >= min_face_area, NEITHER descends below h_min - 0.35, and
+        interior points (25%/50%/75%) have pure air 0.65 mm below along -build_axis.
+      - HORIZONTAL_FLAT_START_EDGE: L >= min_flat_len, at least one incident face is a flat
+        overhang (dot < -0.70, area >= 6.0 mm²), NEITHER descends below h_min - 0.35, and
+        interior points have pure air 0.65 mm below along -build_axis.
+    Zero false positives on genuine <= 45 deg progressive ramps anchored to a lower wall
+    (whose shared wall face descends below h_min and whose side edges slope upward)!
+    """
+    if build_axis is None:
+        return []
+    u = np.array([build_axis.x, build_axis.y, build_axis.z], dtype=float)
+    u /= np.linalg.norm(u)
+
+    faces = list(shape.Faces)
+    solids = shape.Solids if shape.Solids else []
+    if not faces or not solids:
+        return []
+
+    verts, _ = shape.tessellate(0.5)
+    if not verts:
+        return []
+    z_plate = min(float(p.x * u[0] + p.y * u[1] + p.z * u[2]) for p in verts)
+
+    fdots = []
+    fareas = []
+    fhmin = []
+    for f in faces:
+        fareas.append(float(f.Area))
+        vs = f.Vertexes
+        fhmin.append(
+            min(float(v.Point.x * u[0] + v.Point.y * u[1] + v.Point.z * u[2]) for v in vs)
+            if vs else float("inf")
+        )
+        try:
+            if isinstance(f.Surface, Part.Plane):
+                n = f.Surface.Axis
+                if f.Orientation == "Reversed":
+                    n = n * (-1.0)
+            else:
+                u0, u1, v0, v1 = f.ParameterRange
+                n = f.normalAt(0.5 * (u0 + u1), 0.5 * (v0 + v1))
+                if f.Orientation == "Reversed":
+                    n = n * (-1.0)
+            fdots.append(float(n.x * u[0] + n.y * u[1] + n.z * u[2]))
+        except Exception:
+            fdots.append(0.0)
+
+    e2f = {}
+    eobjs = {}
+    min_len = min(min_ridge_len, min_flat_len)
+    for fi, f in enumerate(faces):
+        for e in f.Edges:
+            L = float(e.Length)
+            if L < min_len:
+                continue
+            c = e.CenterOfMass
+            ek = (round(c.x, 2), round(c.y, 2), round(c.z, 2), round(L, 2))
+            flist = e2f.setdefault(ek, [])
+            if fi not in flist:
+                flist.append(fi)
+            if ek not in eobjs:
+                eobjs[ek] = e
+
+    findings = []
+    for ek, flist in e2f.items():
+        if len(flist) < 2:
+            continue
+        dots = [fdots[fi] for fi in flist]
+        areas = [fareas[fi] for fi in flist]
+        if min(dots) > -0.25 or max(dots) > 0.35:
+            continue
+
+        e = eobjs[ek]
+        L = float(e.Length)
+        is_ridge = (
+            L >= min_ridge_len
+            and all(d < -0.25 for d in dots)
+            and min(areas) >= min_face_area
+        )
+        is_flat = (
+            L >= min_flat_len
+            and any(d < -0.70 and a >= 6.0 for d, a in zip(dots, areas))
+            and min(areas) >= min_face_area
+        )
+        if not (is_ridge or is_flat):
+            continue
+
+        try:
+            a0, a1 = e.FirstParameter, e.LastParameter
+            pts = [e.valueAt(a0 + (a1 - a0) * frac) for frac in (0.0, 0.25, 0.5, 0.75, 1.0)]
+        except Exception:
+            continue
+        hs = [float(p.x * u[0] + p.y * u[1] + p.z * u[2]) for p in pts]
+        h_min, h_max = min(hs), max(hs)
+        if h_min <= z_plate + plate_tol or (h_max - h_min) > 0.45:
+            continue
+        if any(fhmin[fi] < h_min - 0.35 for fi in flist):
+            continue
+
+        air_hits = 0
+        for p in pts[1:4]:
+            q = FreeCAD.Vector(p.x - 0.65 * u[0], p.y - 0.65 * u[1], p.z - 0.65 * u[2])
+            try:
+                if not any(s.isInside(q, 1e-3, True) for s in solids):
+                    air_hits += 1
+            except Exception:
+                continue
+        if air_hits < 2:
+            continue
+
+        c = e.CenterOfMass
+        max_oh = max(90.0 - math.degrees(math.acos(max(-1.0, min(1.0, -d)))) for d in dots if d < 0)
+        kind = "HORIZONTAL_BEVEL_START_RIDGE" if is_ridge else "HORIZONTAL_FLAT_START_EDGE"
+        findings.append({
+            "kind": kind,
+            "edge_length_mm": round(L, 2),
+            "max_overhang_deg": round(max_oh, 1),
+            "height_above_plate_mm": round(h_min - z_plate, 2),
+            "center_3d": [round(float(c.x), 2), round(float(c.y), 2), round(float(c.z), 2)],
+            "face_dots": [round(d, 2) for d in dots],
+            "face_areas_mm2": [round(a, 1) for a in areas],
+            "severity": "VETO",
+        })
+
+    findings.sort(key=lambda x: (-x["edge_length_mm"], -x["max_overhang_deg"]))
+    return findings
+
+
 def audit_cnc_sheetmetal_2d(solid, max_bends=0, max_thickness_mm=3.5):
     """
     Generic B-Rep manufacturability auditor for 2D flat-cut plates (`max_bends=0`)
@@ -1549,7 +1693,7 @@ def render_diagnostic_png(solid, report, png_path):
     verdict = report["verdict"]
     vcol = "#2ecc71" if verdict == "PASS" else "#ff4d4f"
     fig.suptitle(
-        f"DFM GEOMETRY AUDITOR v1.8.1 — {os.path.basename(report['file'])} | "
+        f"DFM GEOMETRY AUDITOR v1.9.1 — {os.path.basename(report['file'])} | "
         f"Process={report['process'].upper()} (t_min={report['t_min_mm']} mm) | VERDICT: {verdict}",
         color=vcol, fontsize=13, fontweight="bold", y=0.98
     )
@@ -1617,6 +1761,13 @@ def render_diagnostic_png(solid, report, png_path):
             for k, cl in enumerate([c for c in report["overhangs"]["clusters"] if c.get("is_flat_ceiling")][:5]):
                 c = cl["center_3d"]
                 ax.scatter([c[i0]], [c[i1]], s=100, marker="s", c="#ffd32a", edgecolors="black", linewidths=0.9, zorder=11)
+        # Overlay floating mid-air starts & horizontal mid-air ridges (v1.9.1)
+        for k, fs in enumerate(report.get("floating_midair_starts", [])[:6]):
+            c = fs["center_3d"]
+            ax.scatter([c[i0]], [c[i1]], s=115, marker="*", c="#ff3838", edgecolors="yellow", linewidths=0.9, zorder=13)
+        for k, he in enumerate(report.get("horizontal_midair_edges", [])[:6]):
+            c = he["center_3d"]
+            ax.scatter([c[i0]], [c[i1]], s=95, marker="P", c="#ff6b35", edgecolors="white", linewidths=0.9, zorder=13)
         ax.set_title(title, color="white", fontsize=10, fontweight="bold")
         ax.set_xlabel(labels[i0], color="#c8d6e5", fontsize=9)
         ax.set_ylabel(labels[i1], color="#c8d6e5", fontsize=9)
@@ -1657,6 +1808,11 @@ def render_diagnostic_png(solid, report, png_path):
             lines.append(f"  - LEDGE{k+1}: {ab['area_mm2']} mm² ({ab['overhang_deg']}°) @ {ab['center_3d']}")
         for k, cl in enumerate([c for c in oh["clusters"] if c.get("is_flat_ceiling")][:2]):
             lines.append(f"  - FLAT{k+1}: {cl['area_mm2']} mm² ({cl['max_overhang_deg']}°) @ {cl['center_3d']}")
+        fls = report.get("floating_midair_starts", [])
+        hedges = report.get("horizontal_midair_edges", [])
+        lines.append(f"[6] MID-AIR FLOATING STARTS: {len(fls)} face(s) | HORIZ. RIDGES/EDGES: {len(hedges)}")
+        for k, he in enumerate(hedges[:3]):
+            lines.append(f"  - HEDGE{k+1}: [{he['severity']}] {he['kind'][:16]} L={he['edge_length_mm']}mm @ {he['center_3d']}")
     ax4.text(
         0.03, 0.96, "\n".join(lines),
         transform=ax4.transAxes, va="top", ha="left",
@@ -1669,7 +1825,7 @@ def render_diagnostic_png(solid, report, png_path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v1.8.1 (Thin Walls, Slits, Knives, Half-Moon Bores, Overhangs & Abrupt Ledges SLA/FDM)")
+    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v1.9.1 (Thin Walls, Slits, Knives, Half-Moon Bores, Overhangs, Abrupt Ledges & Mid-Air Horizontal Starts SLA/FDM)")
     parser.add_argument("step_file", help="Path to .step / .stp / .brep file")
     parser.add_argument("--plan", type=str, default=None, help="Path to print_manufacturing_plan.json (Single Source of Truth for process, build_axis & supports_policy)")
     parser.add_argument("--process", choices=["fdm", "sla", "cnc"], default=None, help="Manufacturing process (sets default t_min; auto-resolved if --plan is given)")
@@ -1804,8 +1960,9 @@ def main(argv=None):
     bed_contact = None
     abrupt_overhangs = []
     floating_starts = []
+    horiz_midair_edges = []
     if build_vec is not None:
-        # Run overhang, bed-contact, abrupt-ledge & floating mid-air start scan on whole shape
+        # Run overhang, bed-contact, abrupt-ledge, floating-start & horizontal mid-air edge scan on whole shape
         oh_report = audit_overhangs(shape, build_vec, max_overhang_deg=args.max_overhang)
         bed_contact = audit_fdm_bed_contact(shape, build_vec)
         abrupt_overhangs = audit_abrupt_planar_overhangs(
@@ -1817,6 +1974,7 @@ def main(argv=None):
             steep_min_area=args.abrupt_steep_area,
         )
         floating_starts = audit_floating_midair_starts(shape, build_vec, min_area=4.0, plate_tol=0.6)
+        horiz_midair_edges = audit_horizontal_midair_edges(shape, build_vec, min_ridge_len=6.0, min_flat_len=8.0, min_face_area=4.0, plate_tol=0.8)
         allow_islands = bool(plan_entry.get("allow_floating_islands", False)) if plan_entry else False
         if args.allow_abrupt_overhangs:
             for ab in abrupt_overhangs:
@@ -1826,6 +1984,11 @@ def main(argv=None):
                 # and large unanchored islands (>= 15 mm²) stay VETO unless explicitly opted-in!
                 if allow_islands or (fs["kind"] == "FLOATING_FLAT_ISLAND" and fs["area_mm2"] < 15.0):
                     fs["severity"] = "WARN"
+            for he in horiz_midair_edges:
+                # Under SUPPORTS_ALLOWED: flat cavity ledges downgrade to WARN (tracked for reduction),
+                # while fake mid-air horizontal bevel ridges stay VETO unless allow_floating_islands!
+                if allow_islands or he["kind"] == "HORIZONTAL_FLAT_START_EDGE":
+                    he["severity"] = "WARN"
 
     veto_reasons = []
     if unregistered_in_plan:
@@ -1871,6 +2034,13 @@ def main(argv=None):
             f"{len(veto_floating)} floating mid-air start(s) / unanchored bevel(s) [{', '.join(kinds)}] "
             f"(max = {max(x['area_mm2'] for x in veto_floating):.1f} mm² — anchor ramp directly into lower vertical wall, never start a bevel/face in thin air!)"
         )
+    veto_hedges = [x for x in horiz_midair_edges if x["severity"] == "VETO"]
+    if veto_hedges:
+        kinds = sorted({x["kind"] for x in veto_hedges})
+        veto_reasons.append(
+            f"{len(veto_hedges)} horizontal mid-air start ridge(s)/edge(s) [{', '.join(kinds)}] "
+            f"(max L = {max(x['edge_length_mm'] for x in veto_hedges):.1f} mm — grow ribs/bosses progressively <= 45° from printed walls, never start a horizontal ridge in one single slice!)"
+        )
     if sealed_voids:
         veto_reasons.append(f"{len(sealed_voids)} solid(s) with sealed internal hollow void(s) (un-drainable SLA resin trap!)")
     if args.process == "fdm" and bed_contact is not None:
@@ -1900,7 +2070,7 @@ def main(argv=None):
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.8.4",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.9.1",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
         "build_axis": args.build_axis,
@@ -1925,9 +2095,10 @@ def main(argv=None):
         "overhangs": oh_report,
         "abrupt_planar_overhangs": abrupt_overhangs,
         "floating_midair_starts": floating_starts,
+        "horizontal_midair_edges": horiz_midair_edges,
     }
 
-    print(f"=== DFM GEOMETRY AUDITOR v1.9.0 — {os.path.basename(args.step_file)} ===")
+    print(f"=== DFM GEOMETRY AUDITOR v1.9.1 — {os.path.basename(args.step_file)} ===")
     print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
     warn_ledges = [x for x in abrupt_overhangs if x.get("severity") == "WARN" and x.get("area_mm2", 0.0) >= 12.0]
@@ -1976,6 +2147,10 @@ def main(argv=None):
         print(f"--- Floating Mid-Air Starts & Unanchored Bevels ({len(floating_starts)}) ---")
         for k, fs in enumerate(floating_starts[:12]):
             print(f"  FLOAT{k+1}: [{fs['severity']}] {fs['kind']} {fs['overhang_deg']}° area={fs['area_mm2']} mm² (z+{fs['height_above_plate_mm']}mm) @ {fs['center_3d']}")
+    if horiz_midair_edges:
+        print(f"--- Horizontal Mid-Air Start Ridges & Flat Edges ({len(horiz_midair_edges)}) ---")
+        for k, he in enumerate(horiz_midair_edges[:12]):
+            print(f"  HEDGE{k+1}: [{he['severity']}] {he['kind']} L={he['edge_length_mm']} mm {he['max_overhang_deg']}° (z+{he['height_above_plate_mm']}mm) @ {he['center_3d']}")
 
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fp:
