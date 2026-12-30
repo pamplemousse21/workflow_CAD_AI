@@ -21,6 +21,35 @@ description: Playbook générique d'ingénierie mécanique « Atelier-First » &
 
 ---
 
+## Loi Mécanique #1 — *Load-Path & Pré-Dimensionnement RDM 1D First* (Avant la 3D)
+
+Ne **JAMAIS** placer des nervures/cloisons « au jugé » pour découvrir un VETO FEM 4 heures plus tard :
+1. **Alignement coaxial des chemins d'effort** : toute âme/nervure structurale doit être **strictement alignée** sur l'axe réel des charges (longeron, appui moteur, axe d'articulation, vis de reprise — jamais décalée à côté d'un tube/axe).
+2. **Colliers fermés `360°`** autour de tout longeron, tube ou axe chargé (jamais de demi-berceau ouvert sur une peau mince).
+3. **Anti-voilement de peau mince** : limiter la portée libre entre nervures à **`L_bay ≤ 20–25 × t_peau`** sur les panneaux chargés ; valider un calcul analytique RDM 1D (`M = F·L`, `σ = M·y/I`, `b/t`) en 2 minutes avant le CP1.
+
+---
+
+## Loi Mécanique #2 — Séquence Booléenne Universelle de Plasturgie en 4 Temps (Anti-Parois Papier)
+
+Pour rendre géométriquement **impossibles** les parois fines `< t_min`, micro-fentes capillaires et trous en demi-lune, construire **toujours** dans cet ordre exact :
+1. **Peau externe pure** (loft/extrusion propre, congés 2D intégrés dans les esquisses avant extrusion pour garder des fichiers `.sc` légers `< 20 Mo`) ;
+2. **Évidement par coque / offset constant** depuis la peau avec marge de garde (`t_nominal = t_min + 0,4 mm`, jamais de cavité calculée à la main en `(X, Y)` face à une peau courbe) ;
+3. **Ajout des nervures + bossages/colliers PLEINS** de rayon **`R_trou + t_min + 0,5 mm`** *AVANT* tout perçage ;
+4. **Perçages, poches écrous et gorges de joint EN DERNIER** (aucune cavité ne doit plus recouper un trou ou une gorge après coup).
+
+---
+
+## Table Standardisée — Tolérances, Retraits, Isostatisme & Anti-Entaille par Procédé
+
+| Procédé Atelier | Retrait & Jeux réels | Isostatisme & Guidage | Anti-Entaille / Anisotropie |
+| :--- | :--- | :--- | :--- |
+| **SLA Résine** (`GK3 Ultra`) | Retrait UV **`0,3–0,8 %`** ; glissant **`+0,15 mm/face`** ; trappe/capot **`+0,25 mm/face`** ; passage vis `Ø + 0,30 mm`. | Sur toute interface longue **`> 80 mm`** : **`1` trou/pion rond + `1` trou oblong** dans l'axe de l'entraxe (compense le retrait, zéro hyperstatisme). | Résine très sensible à l'entaille : **congé `R_pied ≥ 0,5 × t` (`min 1,5–2,0 mm`)** obligatoire à la base de toute nervure, bossage, tenon et angle interne de fenêtre. |
+| **FDM** (`ABS / PETG / PPA-CF`) | Retrait ABS **`0,6–1,0 %`** ; emmanchement **`+0,20 à +0,30 mm/face`** ; **chanfrein `0,5 mm × 45°` anti-pied d'éléphant** obligatoire sur toute arête d'emboîtement posée à `Z = 0`. | `1` rond + `1` oblong sur jonctions longues ; privilégier surfaces planes d'appui franches. | **Anisotropie inter-couches `Z`** (`σ_Z ≈ 45 %` de `σ_XY`) : interdiction d'orienter un tenon/patte chargé en traction/flexion selon `Z`. |
+| **CNC 2D / Laser** (`Alu / Carbone / PMMA`) | Tolérance `±0,10 mm` ; jeu vis `Ø + 0,20 à +0,30 mm`. | Trous ronds côté fixe + oblongs côté fermeture/bridage. | **Rayon interne fraise obligatoire** (`R_int ≥ R_fraise + 0,2 mm`, ex. `R ≥ 1,2–1,7 mm` ou dégagement *dog-bone*) — **zéro angle rentrant vif `90°`**. |
+
+---
+
 ## Matrice Générique par Typologie de Problème Technique
 
 Avant de dessiner la moindre géométrie, identifier la **typologie** du besoin et appliquer la **hiérarchie de Niveau 1** compatible avec les capacités réelles de l'atelier (Impression 3D FDM/SLA + CNC 2D plaques planes + quincaillerie standard en stock — sauf mention explicite d'une fraiseuse 3–5 axes dans le PRD) :

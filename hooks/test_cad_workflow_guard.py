@@ -286,7 +286,22 @@ def main():
         assert "CIRCUIT-BREAKER ANTI-TUNNEL" in json.dumps(out_cb), f"T13 failed: {out_cb}"
         print("[PASS] T13 Anti-tunnel circuit-breaker fired on >= 4 successive edits of same .step")
 
-        print("\n=== ALL 13/13 ADVERSARIAL & LIFECYCLE TESTS PASSED ===")
+        # 14. Anti-tamper precision: read-only python with '>' comparison mentioning cert file is ALLOWED,
+        #     while shell redirection to cert file stays HARD-DENIED
+        out_ro, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t14a", "name": "run_command", "args": {"CommandLine": "python3 -c \"import os; print(os.path.exists('.cad_gates_certified.json') and 10 > 8)\""}},
+        }, pdata)
+        out_wr, _ = run_hook({
+            **base,
+            "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t14b", "name": "run_command", "args": {"CommandLine": "echo '{}' >> 01_Module/.cad_gates_certified.json"}},
+        }, pdata)
+        assert out_ro == {"decision": "allow"} and out_wr.get("decision") == "deny", f"T14 failed: {out_ro} / {out_wr}"
+        print("[PASS] T14 Anti-tamper precision OK (allows read-only '>' comparison, denies shell write)")
+
+        print("\n=== ALL 14/14 ADVERSARIAL & LIFECYCLE TESTS PASSED ===")
 
 
 if __name__ == "__main__":

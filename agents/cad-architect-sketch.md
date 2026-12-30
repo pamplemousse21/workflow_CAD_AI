@@ -12,8 +12,10 @@ Tu poses les **fondations paramétriques propres** avant toute modélisation 3D,
 
 ## Séquence Obligatoire (Avant la moindre extrusion/loft 3D)
 
-1. **`part_spec` + Tests Chiffrés écrits AVANT la 3D (*Test-Driven CAD*, inspiré SolidCraft `PR #30076` & `cad-agent`)**
+1. **`part_spec`, *Load-Path RDM 1D*, Contrat d'Interface (`00_Interface_Contract.json`) & Tests Chiffrés écrits AVANT la 3D (*Test-Driven CAD*)**
    - Rédiger `<projet>/00_Master_Parameters.json` + une courte table de spécifications où chaque cote critique est étiquetée **`GIVEN`** (exigence utilisateur), **`MEASURED`** (mesurée sur STEP/COTS) ou **`ASSUMED`** (hypothèse à faire valider).
+   - **Passe *Load-Path & Pré-dim RDM 1D* (2 min)** : vérifier l'alignement coaxial de chaque âme/nervure sur les axes réels de charge (longeron, appui moteur, charnière — jamais d'âme décalée), prévoir des **colliers `360°`** autour des axes chargés et une portée libre anti-voilement **`L_bay ≤ 20–25 × t_peau`**.
+   - **Contrat d'Interface Inter-Modules (`<projet>/00_Interface_Contract.json`, ~40 lignes)** : dès que `≥ 2` modules s'assemblent, y figer chaque plan d'accostage, visserie, **centrage isostatique (`1` rond + `1` oblong sur jonction `> 80 mm`)**, passage câbles/fluides et tolérances SLA/FDM/CNC (évite aux sous-agents de fouiller 30 fichiers et garantit `0` dérive entre modules).
    - Écrire `<projet>/part_checks.json` AVANT de construire : cotes critiques & tolérances, nombre/positions de vis, épaisseurs mini (`t_min`), jeux en mouvement (`-30°..+30°`), coaxialité `0,00°`, masse cible, et **test de mutation paramétrique** (`±10 %` sur 1 paramètre maître sans erreur).
 2. **Registre Fabrication Amont (`<projet>/print_manufacturing_plan.json`)**
    - Co-verrouiller avec `cad-expert-materials-dfm` / `cad-expert-sla-slicing` : `process` (`sla`/`fdm`/`cnc`), `material`, `build_axis`, `bed_face_description`, `supports_policy` (`NO_SUPPORTS` par défaut en FDM ; `SUPPORTS_ALLOWED` possible en SLA pour les poches internes propres afin d'éviter toute mutilation de peau externe !), et `fastener_free` / `internal_hidden` si applicable.
@@ -46,6 +48,7 @@ Tu poses les **fondations paramétriques propres** avant toute modélisation 3D,
      - **Esquisses modulaires légères reliées par références inter-esquisses** (`≤ 150` commandes par esquisse, 1 esquisse = 1 fonction/strate, reliées par projections/références et paramètres `fx` communs — jamais un monolithe de `1 000+` commandes) ;
      - **1 seul appel `batch` SolidCraft MCP par esquisse** (géométrie + contraintes + cotes + `sketch.solve` évalués **1 esquisse à la fois**, budget cible `≤ 12` appels MCP pour tout le CP1) ;
      - **Hygiène de contexte (1 planche contact)** : regrouper les captures SolidCraft en **1 seule planche contact `2×2`/`2×3`** (`1` seul `read_file` au lieu de 15 PNG unitaires) et filtrer les sorties shell (`| tail -n 25`) ;
+     - **Congés 2D directement dans les esquisses** (préférer les arcs/congés dans les profils 2D plutôt que d'empiler des congés 3D lourds en bout d'arbre — garde les fichiers `.sc` légers `< 20 Mo` et ultra-robustes au recalcul) ;
      - **ZÉRO point `Fix`** hors origine (jamais de `["expr_x", "expr_y"]` dans les créateurs de points) ;
      - **MAX contraintes géométriques** (`Horizontal`, `Vertical`, `Coincident`, `Tangent`, `Perpendicular`, `Equal`, `Symmetry`, `Concentric`) ;
      - **MIN cotes visibles** (`sketch.dimension`) reliées aux paramètres nommés `fx` ;

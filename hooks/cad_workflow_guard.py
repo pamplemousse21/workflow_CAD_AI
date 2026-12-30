@@ -94,7 +94,7 @@ TAMPER_CMD_RE = re.compile(
     re.IGNORECASE,
 )
 WRITE_OP_RE = re.compile(
-    r"(?:(?<![=!<>2-])>(?!=)(?!\s*/dev/null)|>>|\brm\b|\bmv\b|\bcp\b|\btee\b|\btouch\b|\bsed\s+-i|\btruncate\b|open\s*\([^)]*['\"][wa]|write_text|write_bytes|json\.dump|os\.remove|unlink|shutil\.)",
+    r"(?:(?:>>|(?<![=!<>2-])>(?!=))\s*['\"]?[^\s'\"]*(?:\.cad_gates_certified\.json|guard_state)|\b(?:rm|mv|cp|tee|touch|truncate)\b|\bsed\s+-i|open\s*\([^)]*['\"][wa]|write_text|write_bytes|json\.dump|os\.remove|unlink|shutil\.)",
     re.IGNORECASE,
 )
 

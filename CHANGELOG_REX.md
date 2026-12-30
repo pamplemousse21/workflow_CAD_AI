@@ -4,6 +4,24 @@ Ce journal consolide les **retours d'expérience (REX) terrain réels** transfor
 
 ---
 
+## v3.2.0 (2026-12-30) — Méthode BE Mécanique (*Load-Path First*, Plasturgie 4 Temps, Tolérances SLA/FDM/CNC, ICD) & Concurrence MCP
+
+### REX #11 — 7 améliorations issues de l'autopsie forensique d'une session multi-modules complète (12h live)
+- **Symptômes vécus en production :**
+  1. Un bâtisseur a passé `1 149` steps (`3h45`) et `10` runs DFM avant qu'un calcul FEM de `29 min` n'émette un VETO bloquant (âme interne décalée de `8 mm` à côté du longeron + portée libre excessive).
+  2. Trois bâtisseurs ont passé ~50 % de leur temps à corriger `17` parois fines, `5` fentes et `30` demi-lunes créées par des cavités creusées en coordonnées absolues et des perçages dans le désordre.
+  3. Deux bâtisseurs SolidCraft MCP lancés en parallèle se sont bloqués mutuellement sur le serveur mono-document pendant plusieurs heures.
+  4. Des fichiers `.sc` ont gonflé à `53 Mo` par empilement de congés 3D en bout d'arbre, et les sous-agents relisaient `30+` fichiers pour retrouver les cotes d'interface des modules voisins.
+- **Corrections génériques gravées (`skills/cad-mechanical-patterns/SKILL.md`, `agents/cad-architect-sketch.md`, `agents/cad-builder-*.md`, `agents/cad-master-orchestrator.md`, `hooks/cad_workflow_guard.py`) :**
+  1. **Loi Méca #1 (*Load-Path & Pré-dim RDM 1D First*)** : alignement coaxial des âmes sur les axes de charge, colliers `360°` autour des longerons/axes chargés, portée libre `L_bay ≤ 20–25 × t_peau` avant le CP1.
+  2. **Loi Méca #2 (Séquence Plasturgie Universelle en 4 Temps)** : `1. Peau externe (congés 2D en esquisse, .sc < 20 Mo) → 2. Évidement offset constant (t_min + 0,4 mm) → 3. Ajout nervures + bossages/colliers pleins (R_trou + t_min + 0,5 mm) → 4. Perçages, poches & gorges EN DERNIER`.
+  3. **Table Standardisée Tolérances, Retraits, Isostatisme & Anti-Entaille** (`SLA` : retrait `0,3–0,8 %`, `1` rond + `1` oblong sur jonction `> 80 mm`, congés de pied `R_pied ≥ 0,5 × t` min `1,5 mm` ; `FDM` : anisotropie `Z` + chanfrein `0,5 × 45°` anti-pied d'éléphant en `Z = 0` ; `CNC 2D` : rayon interne fraise / *dog-bone*).
+  4. **Contrat d'Interface Inter-Modules (`00_Interface_Contract.json` / ICD)** en Phase 1 (~40 lignes) pour supprimer les dérives d'interface et la fouille de 30 fichiers.
+  5. **Règle de Concurrence SolidCraft MCP** : `max 1` bâtisseur SolidCraft MCP actif à la fois (paralléliser uniquement avec FEM, CFD, Sourcing/BOM, DFM/DFA et Zébrure sur STEP exportés).
+  6. **Précision anti-tamper dans `cad_workflow_guard.py`** (`14/14 PASS`) : autorise les comparaisons Python `>` en lecture seule tout en bloquant toute redirection/écriture sur `.cad_gates_certified.json` ou `guard_state/`.
+
+---
+
 ## v3.1.0 (2026-12-29) — Verrou Runtime Non-Contournable Anti-Court-Circuit (`hooks.json` + `--fast-track`)
 
 ### REX #10 — Remplacer la discipline en prose par un verrou exécutable runtime (`hooks.json`) impossible à court-circuiter
