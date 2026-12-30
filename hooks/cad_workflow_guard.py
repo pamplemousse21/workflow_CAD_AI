@@ -1365,8 +1365,17 @@ def handle_stop(payload, state, state_path, roots, now):
 
     # Allow genuine user checkpoints (CP1/CP2/Option A vs B architecture validation) without forcing bypass!
     # SolidCraft GUI launch & delivery ZIP/PDF remain strictly locked in PreToolUse until full certification.
-    if is_user_checkpoint_pause(read_last_assistant_text(payload.get("transcriptPath"))):
+    tp = payload.get("transcriptPath")
+    last_txt = read_last_assistant_text(tp)
+    if is_user_checkpoint_pause(last_txt):
         return {}
+
+    # Never fight our own [ALERTE CONTEXTE CRITIQUE >= 300k] guard when the parent saves a handoff
+    # and asks the user to run `/compact` (dirty .step stays locked in guard_state across compaction!).
+    if last_txt and "/compact" in last_txt.lower() and not DELIVERY_CLAIM_RE.search(last_txt):
+        ctx_tokens, _ = read_transcript_metrics(tp, payload.get("initialNumSteps", 0))
+        if ctx_tokens >= PARENT_CTX_CRIT_TOKENS:
+            return {}
 
     uncertified = reconcile_dirty_steps(state, roots, now)
     save_state(state_path, state)

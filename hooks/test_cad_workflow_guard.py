@@ -736,7 +736,37 @@ def main():
         else:
             print("[SKIP] T29 (pure-OCCT venv not installed on this host)")
 
-        print("\n=== ALL 29/29 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT & ZERO-FREECAD TESTS PASSED ===")
+        # 30. Stop hook MUST allow emergency `/compact` handoff pause when parent context >= 300k tokens
+        #     (never fight our own ALERTE CONTEXTE CRITIQUE!), while STILL blocking `/compact` below 300k!
+        crit_tr = os.path.join(tmp, "crit_compact_transcript.jsonl")
+        make_transcript(crit_tr, is_subagent=False)
+        with open(crit_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 20, "type": "PLANNER_RESPONSE",
+                "input_tokens": 5000, "cache_read_tokens": 307000,
+                "content": "Pause propre avant le Lot B pour respecter l'alerte contexte (312k). Exécute `/compact` maintenant.",
+            }) + "\n")
+        out_t30a, _ = run_hook({
+            **base26, "transcriptPath": crit_tr, "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "continuationActive": False,
+        }, pdata)
+        low_tr = os.path.join(tmp, "low_compact_transcript.jsonl")
+        make_transcript(low_tr, is_subagent=False)
+        with open(low_tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 5, "type": "PLANNER_RESPONSE",
+                "input_tokens": 5000, "cache_read_tokens": 55000,
+                "content": "Tu peux lancer `/compact` si tu veux.",
+            }) + "\n")
+        out_t30b, _ = run_hook({
+            **base26, "transcriptPath": low_tr, "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "continuationActive": False,
+        }, pdata)
+        assert out_t30a == {}, f"T30a wrongly blocked 312k critical /compact pause: {out_t30a}"
+        assert out_t30b.get("decision") == "continue", f"T30b allowed spurious /compact bypass at 60k: {out_t30b}"
+        print("[PASS] T30 Critical 300k /compact pause OK (allows >=300k handoff, blocks <300k loophole)")
+
+        print("\n=== ALL 30/30 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT & ZERO-FREECAD TESTS PASSED ===")
 
 
 if __name__ == "__main__":
