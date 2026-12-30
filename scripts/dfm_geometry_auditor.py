@@ -286,13 +286,18 @@ def audit_thin_walls_and_slits(solid, t_min, slit_max=0.80, t_veto_hard=None, mi
 
     raw_thin = []
     raw_slits = []
-    # Precompute surface class names so we skip slow BSpline-vs-BSpline OCCT distToShape
-    # (those curved NURBS pairs are audited 100x faster & more densely by the 5-point mesh ray-cast below!)
+    # Precompute surface class names & BSpline trim flags so we skip slow BSpline/NURBS-trimmed
+    # OCCT distToShape pairs (audited 100x faster & densely by the 5-point mesh ray-cast below!)
     s_types = [f.Surface.__class__.__name__ for f in faces]
+    has_bspline_trim = [
+        (s_types[k] == "BSplineSurface")
+        or any(e.Curve.__class__.__name__ == "BSplineCurve" for e in faces[k].Edges)
+        for k in range(n)
+    ]
     for i, j in zip(ii.tolist(), jj.tolist()):
         if j in adj[i]:
             continue
-        if s_types[i] == "BSplineSurface" or s_types[j] == "BSplineSurface":
+        if has_bspline_trim[i] or has_bspline_trim[j]:
             continue
         try:
             dist, pts, _ = faces[i].distToShape(faces[j])
@@ -393,8 +398,8 @@ def audit_thin_walls_and_slits(solid, t_min, slit_max=0.80, t_veto_hard=None, mi
                 u0, u1, v0, v1 = f.ParameterRange
                 if not all(math.isfinite(x) for x in (u0, u1, v0, v1)):
                     continue
-                # 5-point interior sampling on BSplines/large faces, 1-point center on small analytic faces
-                if s_types[idx] == "BSplineSurface" or areas[idx] > 40.0:
+                # 5-point interior sampling on BSplines/BSpline-trimmed/large faces, 1-point center on small analytic faces
+                if has_bspline_trim[idx] or areas[idx] > 40.0:
                     uv_list = [
                         (0.5 * (u0 + u1), 0.5 * (v0 + v1)),
                         (0.25 * u0 + 0.75 * u1, 0.25 * v0 + 0.75 * v1),

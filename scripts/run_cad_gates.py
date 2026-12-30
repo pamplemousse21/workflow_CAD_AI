@@ -88,6 +88,29 @@ def occt_env():
     return env
 
 
+def smart_default_jobs():
+    """
+    Compute intelligent parallel worker count from CPU cores + live MemAvailable:
+    uses up to 75% of logical cores (max 12) while reserving >= 4 GiB RAM headroom
+    (~1 GiB per OCCT worker) so heavy audits use the machine without swapping.
+    """
+    cpus = os.cpu_count() or 4
+    cpu_cap = max(2, min(12, int(round(cpus * 0.75))))
+    avail_mb = None
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    avail_mb = int(line.split()[1]) // 1024
+                    break
+    except Exception:
+        pass
+    if avail_mb is not None:
+        ram_cap = max(2, (avail_mb - 4096) // 1024)
+        return max(2, min(cpu_cap, ram_cap))
+    return cpu_cap
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -399,7 +422,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
         print(f"  -> GATE 2 VERDICT: PASS ({len(all_items)}/{len(all_items)} PASS, {cached_hits} cache SHA-256)")
         return True, {"status": "PASS", "total": len(all_items), "cached": cached_hits, "audited": 0}
 
-    n_shards = min(6, max(1, int(dfa_jobs)), max(1, len(pending_items) // 2)) if len(pending_items) >= 4 else 1
+    n_shards = min(10, max(1, int(dfa_jobs)), max(1, len(pending_items) // 2)) if len(pending_items) >= 4 else 1
     shards = [{"joints": [], "subassembly_sweeps": [], "mechanism_chains": [], "assembly_all_pairs": []} for _ in range(n_shards)]
     shard_meta = [[] for _ in range(n_shards)]
     for idx, (kind, item, item_id, ckey) in enumerate(pending_items):
@@ -626,7 +649,7 @@ def main():
     parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
     parser.add_argument("--require-reviews", action="store_true", help="VETO if cad_review_ledger.json is missing, stale (SHA-256 mismatch), or lacks independent receipts + Agent #17")
     parser.add_argument("--fast-track", action="store_true", help="Fast-Track Retouche Gate (~60 s on modified part(s)): DFM strict + SHA-256 visual_surface + Agent #17 retrospective")
-    parser.add_argument("--jobs", type=int, default=min(8, max(2, (os.cpu_count() or 4) // 2)), help="Parallel workers for Gate 1 DFM & Gate 2 DFA shards (default: min(8, cpu//2))")
+    parser.add_argument("--jobs", type=int, default=smart_default_jobs(), help="Parallel workers for Gate 1 DFM & Gate 2 DFA shards (auto-scaled to CPU & MemAvailable, up to 12)")
     parser.add_argument("--no-cache", action="store_true", help="Disable SHA-256 DFM & DFA caches and force cold re-audit of all parts/joints")
     parser.add_argument("--skip-cots", action="store_true", help="Skip Gate 3 (COTS passport) during rapid non-COTS iterations")
     parser.add_argument("--print-hashes", action="store_true", help="Print current STEP SHA-256 hashes (standalone: print & exit 0; combined with --require-dfa/--require-reviews/--fast-track: run gates AND print hashes)")

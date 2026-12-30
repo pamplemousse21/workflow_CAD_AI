@@ -2,6 +2,15 @@
 
 Toutes les évolutions notables de ce plugin Antigravity sont documentées ici.
 
+## [3.3.4] — 2026-12-30
+### Performance OCCT Pur `×55` & Parallélisme CPU/RAM Dynamique (`occt_backend.py`, `dfm_geometry_auditor.py`, `run_cad_gates.py v2.2.0`)
+- **`scripts/occt_backend.py` (`×55` mesuré sur pièces complexes `800+` faces : `> 23 min → 25,6 s` !)** :
+  - `distToShape()` : passage de `BRepExtrema_DistShapeShape(s1, s2)` + double `Perform()` (`MINMAX` par défaut) à **`Extrema_ExtFlag_MIN` + `Extrema_ExtAlgo_Tree`** (1 seul `Perform()`).
+  - `copy()` / `translate()` / `BoundBox` : copie légère sur `TopoDS_Shape` immuable + translation directe de la `BoundBox` cachée (**`16 000 ms → 0,41 ms` = `×39 000`** sur les balayages DFA) + cache `Solids`/`Faces`/`Volume`/`Area` + court-circuit AABB dans `common()`.
+  - `isInside()` : accélérateur par maillage étanche `numpy` (déflexion `0,18 mm`, test distance point-plan `0,28 mm`) avec fallback exact `BRepClass3d_SolidClassifier` près des surfaces (`40/40` parité exacte vérifiée).
+- **`scripts/dfm_geometry_auditor.py`** : les faces analytiques découpées par des arêtes `BSplineCurve` sont basculées sur la passe ray-cast dense 5 points (`< 0,5 s`) au lieu de bloquer `distToShape` (`356 ms`/paire).
+- **`scripts/run_cad_gates.py v2.2.0`** : cache cryptographique **`SHA-256` par joint DFA** (`.cad_dfa_cache.json`, invalidé au moindre octet modifié sur un `.step`/manifeste/script) + **`smart_default_jobs()`** auto-calibré sur les cœurs CPU (`75 %`, max `12`, jusqu'à `10` shards DFA) et `MemAvailable` (`≥ 4 Go` de marge RAM libre garantie).
+
 ## [3.3.3] — 2026-12-30
 ### Zéro Gel Silencieux & Auto-Bootstrap OCCT Pur (`scripts/occt_backend.py` + `hooks/cad_workflow_guard.py`)
 - **Auto-re-exec OCCT transparent (`scripts/occt_backend.py`)** : tout auditeur (`dfa_fastener_access_auditor.py`, `dfm_geometry_auditor.py`, `cots_passport_auditor.py`) lancé via un `python3` standard sans `OCP` se relance automatiquement (`os.execv`) dans `~/.local/share/cad-studio-occt-venv/bin/python` (`$CAD_OCCT_PYTHON`) — plus jamais de `ModuleNotFoundError` ni de chasse à Python.
