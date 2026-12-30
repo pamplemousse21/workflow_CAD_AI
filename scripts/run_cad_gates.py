@@ -514,7 +514,7 @@ def write_certification_receipt(project_dir, audited_parts, mode):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.1.0 (DFM + DFA + COTS + Reviews + Fast-Track)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.1.1 (DFM + DFA + COTS + Reviews + Fast-Track)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
     parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
     parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
@@ -523,7 +523,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=min(8, max(2, (os.cpu_count() or 4) // 2)), help="Parallel workers for Gate 1 DFM & Gate 2 DFA shards (default: min(8, cpu//2))")
     parser.add_argument("--no-cache", action="store_true", help="Disable SHA-256 DFM cache and force cold re-audit of all parts")
     parser.add_argument("--skip-cots", action="store_true", help="Skip Gate 3 (COTS passport) during rapid non-COTS iterations")
-    parser.add_argument("--print-hashes", action="store_true", help="Print current STEP SHA-256 hashes for audited parts and exit 0")
+    parser.add_argument("--print-hashes", action="store_true", help="Print current STEP SHA-256 hashes (standalone: print & exit 0; combined with --require-dfa/--require-reviews/--fast-track: run gates AND print hashes)")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON summary output path")
     args = parser.parse_args()
 
@@ -531,7 +531,8 @@ def main():
     part_filter = [x.strip() for x in args.parts.split(",") if x.strip()] if args.parts else None
     plan_path, parts, plan_err = load_plan_parts(project_dir, part_filter)
 
-    if args.print_hashes:
+    hashes_only = args.print_hashes and not (args.require_dfa or args.require_reviews or args.fast_track or args.json_out)
+    if hashes_only:
         if plan_err:
             print(f"ERROR: {plan_err}", file=sys.stderr)
             sys.exit(1)
@@ -575,11 +576,19 @@ def main():
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.1.0",
+        "version": "2.1.1",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
         "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4},
     }
+    if args.print_hashes and parts:
+        hashes_out = {}
+        for part in parts:
+            sp = os.path.join(project_dir, part["step_file"])
+            hashes_out[part["part_id"]] = sha256_file(sp) if os.path.exists(sp) else "MISSING"
+        summary["step_sha256"] = hashes_out
+        print("\n=== STEP SHA-256 HASHES ===")
+        print(json.dumps(hashes_out, indent=2))
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2)

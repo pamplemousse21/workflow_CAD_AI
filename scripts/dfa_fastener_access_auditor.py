@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality & 6-DOF Retention Auditor v1.5.2
+DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality & 6-DOF Retention Auditor v1.5.3
 ======================================================================================
 Generic executable OCCT B-Rep auditor (FreeCAD 1.1.4 Python) for CAD Engineering Studio.
 Closes the 3 real-world mechanical assembly failure modes that static 0.000 mm3 checks miss:
@@ -386,7 +386,7 @@ def audit_subassembly_sweep(sw, base_dir, shape_cache):
     moving = get_shape(sw["moving_steps"])
     obstacles = get_shape(sw["already_installed_steps"])
     step_mm = float(sw.get("step_mm", 5.0))
-    tol_mm3 = float(sw.get("tol_mm3", 0.15))
+    tol_mm3 = float(sw.get("tol_mm3", sw.get("max_interf_mm3", 0.15)))
 
     # Seated check (d = 0)
     obs_sols = obstacles.Solids if len(obstacles.Solids) > 1 else [obstacles]
@@ -400,7 +400,11 @@ def audit_subassembly_sweep(sw, base_dir, shape_cache):
     if seated > tol_mm3:
         errors.append(f"SUBASSEMBLY_SEATED_COLLISION: {seated:.3f} mm3 overlap at d=0")
 
-    legs = [App.Vector(*w) for w in sw["extract_path"]]
+    raw_path = sw.get("extract_path") or sw.get("insert_path")
+    if not raw_path:
+        errors.append("MISSING_SWEEP_PATH: subassembly_sweep must declare `extract_path` or `insert_path`")
+        return {"id": sid, "verdict": "VETO", "seated_hit_mm3": round(seated, 4), "sweep": "MISSING_PATH", "errors": errors}
+    legs = [App.Vector(*w) for w in raw_path]
     cur_off = App.Vector(0, 0, 0)
     blocked = None
     for idx, leg in enumerate(legs):
@@ -524,7 +528,7 @@ def _matches_filter(item, patterns):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision & 6-DOF Auditor v1.5.2")
+    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision & 6-DOF Auditor v1.5.3")
     parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints, subassembly_sweeps, mechanism_chains, and assembly_all_pairs")
     parser.add_argument("--filter", default=None, help="Optional comma-separated case-insensitive ID/path filter for fast targeted checks (not for full certification)")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON output report path")
@@ -548,13 +552,15 @@ def main():
     mechs = [m for m in manifest.get("mechanism_chains", []) if _matches_filter(m, filter_patterns)]
     asms = [a for a in manifest.get("assembly_all_pairs", []) if _matches_filter(a, filter_patterns)]
     filt_tag = f" [FILTERED: {','.join(filter_patterns)}]" if filter_patterns else ""
-    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS COLLISION & 6-DOF AUDITOR v1.5.2{filt_tag} ===")
+    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS COLLISION & 6-DOF AUDITOR v1.5.3{filt_tag} ===")
     print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s))")
     for joint in joints:
         try:
             res = audit_joint(joint, base_dir, shape_cache)
         except FileNotFoundError as exc:
             res = {"id": joint.get("id", "<unknown>"), "verdict": "VETO", "checks": {}, "errors": [f"MISSING_STEP_FILE: {exc}"]}
+        except (KeyError, ValueError) as exc:
+            res = {"id": joint.get("id", "<unknown>"), "verdict": "VETO", "checks": {}, "errors": [f"INVALID_MANIFEST_ITEM: {exc}"]}
         results.append(res)
         tag = "PASS" if res["verdict"] == "PASS" else "VETO"
         if res["verdict"] != "PASS":
@@ -568,6 +574,8 @@ def main():
             sres = audit_subassembly_sweep(sw, base_dir, shape_cache)
         except FileNotFoundError as exc:
             sres = {"id": sw.get("id", "<unknown>"), "verdict": "VETO", "errors": [f"MISSING_STEP_FILE: {exc}"]}
+        except (KeyError, ValueError) as exc:
+            sres = {"id": sw.get("id", "<unknown>"), "verdict": "VETO", "errors": [f"INVALID_MANIFEST_ITEM: {exc}"]}
         sweep_results.append(sres)
         tag = "PASS" if sres["verdict"] == "PASS" else "VETO"
         if sres["verdict"] != "PASS":
@@ -581,6 +589,8 @@ def main():
             mres = audit_mechanism_chain(mc, base_dir, shape_cache)
         except FileNotFoundError as exc:
             mres = {"id": mc.get("id", "<unknown>"), "verdict": "VETO", "pairs": [], "errors": [f"MISSING_STEP_FILE: {exc}"]}
+        except (KeyError, ValueError) as exc:
+            mres = {"id": mc.get("id", "<unknown>"), "verdict": "VETO", "pairs": [], "errors": [f"INVALID_MANIFEST_ITEM: {exc}"]}
         mech_results.append(mres)
         tag = "PASS" if mres["verdict"] == "PASS" else "VETO"
         if mres["verdict"] != "PASS":
@@ -594,6 +604,8 @@ def main():
             ares = audit_assembly_all_pairs(asm, base_dir, shape_cache)
         except FileNotFoundError as exc:
             ares = {"id": asm.get("id", "<unknown>"), "verdict": "VETO", "solids": 0, "bbox_overlapping_pairs_checked": 0, "hits": [], "errors": [f"MISSING_STEP_FILE: {exc}"]}
+        except (KeyError, ValueError) as exc:
+            ares = {"id": asm.get("id", "<unknown>"), "verdict": "VETO", "solids": 0, "bbox_overlapping_pairs_checked": 0, "hits": [], "errors": [f"INVALID_MANIFEST_ITEM: {exc}"]}
         asm_results.append(ares)
         tag = "PASS" if ares["verdict"] == "PASS" else "VETO"
         if ares["verdict"] != "PASS":
@@ -605,7 +617,7 @@ def main():
     total_checks = len(results) + len(sweep_results) + len(mech_results) + len(asm_results)
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.5.2",
+        "version": "1.5.3",
         "manifest": manifest_path,
         "filtered": bool(filter_patterns),
         "filter_patterns": filter_patterns,
