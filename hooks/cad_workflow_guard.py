@@ -304,7 +304,7 @@ def is_cad_active_conv(state, conv_id):
 
 def load_state(state_path):
     default = {
-        "version": "3.2.2",
+        "version": "3.2.5",
         "dirty_steps": {},
         "invoked_reviewers": {},
         "active_cad_convs": [],
@@ -601,11 +601,15 @@ def ingest_recent_steps(state, roots, now, since_ts, conv_id=None):
             continue
         prev = dirty.get(ap)
         if not prev or prev.get("sha256") != cur_sha:
+            by_conv = dict(prev.get("edit_counts_by_conv") or {}) if prev else {}
+            if conv_id and conv_id != "_default":
+                by_conv[conv_id] = int(by_conv.get(conv_id, 0)) + 1
             entry = {
                 "sha256": cur_sha,
                 "modified_at": now,
                 "first_seen_at": prev.get("first_seen_at", now) if prev else now,
                 "edit_count": (int(prev.get("edit_count", 1)) + 1) if prev else 1,
+                "edit_counts_by_conv": by_conv,
             }
             if conv_id and conv_id != "_default":
                 entry["modified_by_conv"] = conv_id
@@ -641,20 +645,37 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
     if not is_sub and not is_cad_active_conv(state, conv_id):
         return {}
 
-    # Anti-tunnel circuit-breaker: fires in BOTH CAD-active parent and subagent if any .step is re-exported >= 4 times!
+    # Anti-tunnel circuit-breaker:
+    # - In a subagent: fire ONLY on .step files that THIS subagent itself re-exported >= 4 times
+    #   (never pollute read-only FEM/CFD/Zebra/DFA experts or fresh builders with historical sibling thrashing!).
+    # - In the CAD-active parent: fire once per new workspace thrashing milestone (deduplicated via last_cb_sig).
     dirty = state.get("dirty_steps", {})
-    thrashing = [
-        f"{os.path.basename(p)} ({int(info.get('edit_count', 1))} éditions)"
-        for p, info in dirty.items()
-        if int(info.get("edit_count", 1)) >= 4
-    ]
-    if thrashing:
-        msg = (
-            f"[CIRCUIT-BREAKER ANTI-TUNNEL] Pièce(s) ré-exportée(s) ≥ 4 fois sans converger : {', '.join(thrashing[:4])}. "
-            "STOP aux micro-ajustements essais/erreurs (±1–2 mm) en 3D ! "
-            "Calculez la chaîne de cotes exacte dans `00_Master_Parameters.json` / Master Sketch ou escaladez à `cad-architecture-change-gate`."
-        )
-        return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
+    if is_sub:
+        thrashing_items = [
+            (p, int((info.get("edit_counts_by_conv") or {}).get(conv_id, 0)))
+            for p, info in dirty.items()
+            if int((info.get("edit_counts_by_conv") or {}).get(conv_id, 0)) >= 4
+        ]
+    else:
+        thrashing_items = [
+            (p, int(info.get("edit_count", 1)))
+            for p, info in dirty.items()
+            if int(info.get("edit_count", 1)) >= 4
+        ]
+
+    if thrashing_items:
+        cb_sig = [[p, cnt] for p, cnt in sorted(thrashing_items)]
+        c_entry = get_conv_entry(state, conv_id)
+        if is_sub or c_entry.get("last_cb_sig") != cb_sig:
+            c_entry["last_cb_sig"] = cb_sig
+            save_state(state_path, state)
+            thrashing = [f"{os.path.basename(p)} ({cnt} éditions)" for p, cnt in thrashing_items]
+            msg = (
+                f"[CIRCUIT-BREAKER ANTI-TUNNEL] Pièce(s) ré-exportée(s) ≥ 4 fois sans converger : {', '.join(thrashing[:4])}. "
+                "STOP aux micro-ajustements essais/erreurs (±1–2 mm) en 3D ! "
+                "Calculez la chaîne de cotes exacte dans `00_Master_Parameters.json` / Master Sketch ou escaladez à `cad-architecture-change-gate`."
+            )
+            return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
 
     if uncertified and not is_sub:
         names = ", ".join(u["name"] for u in uncertified[:4])

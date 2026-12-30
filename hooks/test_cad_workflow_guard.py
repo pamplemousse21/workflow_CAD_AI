@@ -365,7 +365,32 @@ def main():
         assert out_sib_gui.get("decision") == "deny", f"T16d sibling bypassed GUI delivery lock: {out_sib_gui}"
         print("[PASS] T16 Multi-conversation isolation OK (zero cross-talk, zero Stop spam, workspace GUI lock preserved)")
 
-        print("\n=== ALL 16/16 ADVERSARIAL & LIFECYCLE TESTS PASSED ===")
+        # 17. Subagent anti-tunnel isolation & parent circuit-breaker deduplication:
+        #     When subagent-A edits a STEP 4 times, subagent-A gets the circuit-breaker,
+        #     a read-only subagent-B (FEM/Zebra) gets ZERO circuit-breaker spam,
+        #     and the parent gets the circuit-breaker ONCE per thrashing milestone (no repeat spam).
+        sub_a = {**base, "conversationId": "sub-builder-a", "parentConversationId": base["conversationId"]}
+        sub_b = {**base, "conversationId": "sub-readonly-b", "parentConversationId": base["conversationId"]}
+        thrash_step = os.path.join(ws, "Thrash_Part_V1.step")
+        for idx in range(4):
+            run_hook({**sub_a, "hookEventName": "PreToolUse", "toolCall": {"id": f"t17p{idx}", "name": "run_command", "args": {"CommandLine": "python3 gen.py"}}}, pdata)
+            with open(thrash_step, "w") as f:
+                f.write(f"ISO-10303-21; /* THRASH_ITER_{idx} */\n")
+            run_hook({**sub_a, "hookEventName": "PostToolUse", "toolCall": {"id": f"t17p{idx}", "name": "run_command", "args": {"CommandLine": "python3 gen.py"}}}, pdata)
+
+        out_suba_cb, _ = run_hook({**sub_a, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert "CIRCUIT-BREAKER ANTI-TUNNEL" in json.dumps(out_suba_cb), f"T17a thrashing subagent missed CB: {out_suba_cb}"
+
+        out_subb_cb, _ = run_hook({**sub_b, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert out_subb_cb == {}, f"T17b read-only subagent got spurious CB spam: {out_subb_cb}"
+
+        out_par_cb1, _ = run_hook({**base, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert "CIRCUIT-BREAKER ANTI-TUNNEL" in json.dumps(out_par_cb1), f"T17c parent missed first CB milestone: {out_par_cb1}"
+        out_par_cb2, _ = run_hook({**base, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
+        assert "CIRCUIT-BREAKER ANTI-TUNNEL" not in json.dumps(out_par_cb2), f"T17d parent got duplicate CB spam: {out_par_cb2}"
+        print("[PASS] T17 Subagent anti-tunnel isolation & parent CB deduplication OK (17/17)")
+
+        print("\n=== ALL 17/17 ADVERSARIAL & LIFECYCLE TESTS PASSED ===")
 
 
 if __name__ == "__main__":
