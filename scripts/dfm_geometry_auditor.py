@@ -1799,6 +1799,16 @@ def main(argv=None):
     print(f"=== DFM GEOMETRY AUDITOR v1.8.3 — {os.path.basename(args.step_file)} ===")
     print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
+    warn_ledges = [x for x in abrupt_overhangs if x.get("severity") == "WARN" and x.get("area_mm2", 0.0) >= 12.0]
+    warn_flat_area = oh_report["flat_ceiling_area_mm2"] if oh_report else 0.0
+    if verdict == "PASS" and (warn_ledges or warn_flat_area > 25.0):
+        max_l = max((x["area_mm2"] for x in warn_ledges), default=0.0)
+        tot_l = sum(x["area_mm2"] for x in warn_ledges)
+        print(
+            f"  [WARN-PRINTABILITY] {len(warn_ledges)} départ(s) plat(s) 90° sur {args.build_axis or 'axe'} "
+            f"(max={max_l:.1f} mm², total={tot_l:.1f} mm², flat70={warn_flat_area:.1f} mm²) — "
+            "ajouter une arrivée progressive/rampe >=45° partout où évitable, ou prévoir supports cassables & accès pince."
+        )
     if veto_reasons:
         for r in veto_reasons:
             print(f"  [VETO] {r}")

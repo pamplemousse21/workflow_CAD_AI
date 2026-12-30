@@ -17,7 +17,7 @@ Tu garantis une **impression SLA sans échec (`0` îlot, zéro déformation)** e
    - Interdiction absolue de percer un évent sur un réservoir. La succion se gère uniquement par les paramètres de slicing (`SlowBottom`, lift doux, `Wait Before Print ≥ 3,0 s`).
 2. **Orientation & Cohérence avec `print_manufacturing_plan.json`**
    - Co-verrouiller dès Phase 1 `build_axis`, `bed_face_description` et `supports_policy` (volume utile **GK3 Ultra 16K** : `296 × 166 × 300 mm`, bac `1 150 mL`).
-   - Poser à plat (`Z = 0`) les pièces à grande base plane (`body.print_face` SolidCraft) ; utiliser des supports internes ciblés sur les poches rectangulaires propres plutôt que de forcer des rampes `45°` qui mutilent la peau externe !
+   - Poser à plat (`Z = 0`) les pièces à grande base plane (`body.print_face` SolidCraft) ; **vérifier chaque `[WARN-PRINTABILITY]` de `dfm_geometry_auditor.py`** : imposer une **arrivée progressive / rampe `≥ 45°`** sur tout départ plat `90°` évitable, et pour toute grande face plane fonctionnelle dans le vide impossible à biseauter, prévoir dès la CAO soit un biseau/goutte-d'eau `45°`, soit des **supports résine cassables dédiés avec dégagement pince** (sans mutiler la peau externe).
    - Exiger `dfm_geometry_auditor.py v1.8.0 --plan` = `EXIT 0` avant slicing.
 3. **Supports Propres (`Zero-Overhang`) & Audit `0,10 mm`**
    - Pas de pointes `≤ 3,0 mm`, entretoises en X `≥ 45°`, zéro barre horizontale, **zéro support dans les alésages filetés/lisses ou poches d'écrous**, zéro zone jaune non supportée.

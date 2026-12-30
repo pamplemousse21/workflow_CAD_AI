@@ -184,11 +184,15 @@ def run_dfm_gate(project_dir, plan_path, parts, err, jobs=4, use_cache=True):
         if not os.path.exists(sp):
             return pid, part, False, None, f"STEP missing: {sp}", False
         ckey = _dfm_cache_key(sp, part, dfm_script_sha)
-        if use_cache and cache.get(pid) == ckey:
-            return pid, part, True, ckey, "CACHE", True
+        cached_val = cache.get(pid) if use_cache else None
+        cached_key = cached_val.get("key") if isinstance(cached_val, dict) else cached_val
+        cached_warn = cached_val.get("warn", "") if isinstance(cached_val, dict) else ""
+        if use_cache and cached_key == ckey:
+            return pid, part, True, ckey, cached_warn, True
         p = subprocess.run(occt_cmd(DFM_SCRIPT, sp, "--plan", plan_path), env=occt_env(), capture_output=True, text=True)
         if p.returncode == 0:
-            return pid, part, True, ckey, "", False
+            warns = [ln.strip() for ln in p.stdout.splitlines() if "[WARN-PRINTABILITY]" in ln]
+            return pid, part, True, ckey, warns[0] if warns else "", False
         tail = " | ".join(ln.strip() for ln in p.stdout.splitlines()[-4:])
         return pid, part, False, None, tail, False
 
@@ -210,14 +214,17 @@ def run_dfm_gate(project_dir, plan_path, parts, err, jobs=4, use_cache=True):
     for pid, part, ok_one, ckey, detail, from_cache in results:
         if ok_one:
             passed += 1
+            warn_line = detail if detail and detail != "CACHE" else ""
             if from_cache:
                 cached_hits += 1
                 print(f"  [PASS] {pid:42s} ({part['process']} {part['build_axis']:>2s}) [CACHE SHA-256]")
             else:
                 if ckey:
-                    cache[pid] = ckey
+                    cache[pid] = {"key": ckey, "warn": warn_line} if warn_line else ckey
                     cache_dirty = True
                 print(f"  [PASS] {pid:42s} ({part['process']} {part['build_axis']:>2s})")
+            if warn_line:
+                print(f"         {warn_line}")
         else:
             failed.append({"part_id": pid, "detail": detail})
             print(f"  [VETO] {pid:42s} ({part['process']} {part['build_axis']:>2s}) | {detail}")
