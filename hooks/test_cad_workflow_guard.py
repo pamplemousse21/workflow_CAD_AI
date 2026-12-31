@@ -1194,7 +1194,7 @@ def main():
         assert "DETACHED_DEBRIS_SOLIDS" in dfm_v22 and "allow_multi_solid" in dfm_v22, "T42i missing DETACHED_DEBRIS_SOLIDS single-solid VETO in DFM v2.2.0"
         print("[PASS] T42 Zero-Legacy & Top-Down Escalation OK (100% 0-DOF sketches, machete VETO, legacy_* forbidden, rubber-stamp VETO, DETACHED_DEBRIS_SOLIDS VETO, Top-Down VETO banners)")
 
-        # 43. v5.0.0 Spec Lock & CR Ticketing (`cad_spec_manager.py`), CR Veto in Gates/Forensic,
+        # 43. v5.0.1 Spec Lock, Decision Rationale (Pourquoi) & CR Ticketing (`cad_spec_manager.py`), CR Veto in Gates/Forensic,
         #     OCCT Extraction Path & Fastener Protrusion Checks (`dfa_fastener_access_auditor v1.6.0`),
         #     AGENTS.md < 4096 bytes & zero project-name leaks
         scripts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
@@ -1209,13 +1209,19 @@ def main():
         p0 = subprocess.run([sys.executable, spec_mgr, "check", "--workspace", ws43, "--json"], capture_output=True, text=True)
         assert p0.returncode == 0 and json.loads(p0.stdout)["status"] == "NO_SPECS", f"T43a retro-compat failed: {p0.returncode} {p0.stdout} {p0.stderr}"
 
-        # 43b. init-spec + add-cr -> check EXIT 2 until VERIFIED_3D / CLOSED
+        # 43b. init-spec + add-cr (with & without --rationale) -> check EXIT 2 until VERIFIED_3D / CLOSED
         p_init = subprocess.run([sys.executable, spec_mgr, "init-spec", "--workspace", ws43, "--part", "CoverPlate", "--version", "v1", "--summary", "Generic cover"], capture_output=True, text=True)
-        assert p_init.returncode == 0 and os.path.isfile(os.path.join(ws43, "specs", "SPEC_CoverPlate.md")), f"T43b init-spec failed: {p_init.stdout} {p_init.stderr}"
-        p_add1 = subprocess.run([sys.executable, spec_mgr, "add-cr", "--workspace", ws43, "--part", "CoverPlate", "--title", "Straight gasket wall", "--impact", "FULL_REBUILD", "--test", "0 deg slope check"], capture_output=True, text=True)
+        spec_cp_path = os.path.join(ws43, "specs", "SPEC_CoverPlate.md")
+        assert p_init.returncode == 0 and os.path.isfile(spec_cp_path), f"T43b init-spec failed: {p_init.stdout} {p_init.stderr}"
+        spec_cp_txt = open(spec_cp_path, encoding="utf-8").read()
+        assert "| Ticket | Exigence Verrouillée | Pourquoi (décision) | Test Déterministe |" in spec_cp_txt, f"T43b missing Pourquoi column in SPEC template: {spec_cp_txt}"
+        p_add1 = subprocess.run([sys.executable, spec_mgr, "add-cr", "--workspace", ws43, "--part", "CoverPlate", "--title", "Straight gasket wall", "--impact", "FULL_REBUILD", "--test", "0 deg slope check", "--rationale", "Slope pushes cord out under clamp"], capture_output=True, text=True)
         assert p_add1.returncode == 0 and "CR-001" in p_add1.stdout, f"T43b add-cr1 failed: {p_add1.stdout} {p_add1.stderr}"
         p_add2 = subprocess.run([sys.executable, spec_mgr, "add-cr", "--workspace", ws43, "--part", "BracketMount", "--title", "Flush bolt head", "--impact", "TARGETED", "--test", "protrusion <= 0.15 mm"], capture_output=True, text=True)
         assert p_add2.returncode == 0 and "CR-002" in p_add2.stdout, f"T43b add-cr2 failed: {p_add2.stdout} {p_add2.stderr}"
+        cr_doc_b = json.load(open(os.path.join(ws43, "specs", "CHANGE_REQUESTS.json"), encoding="utf-8"))
+        assert cr_doc_b["tickets"][0]["rationale"] == "Slope pushes cord out under clamp", f"T43b rationale missing on CR-001: {cr_doc_b}"
+        assert cr_doc_b["tickets"][1]["rationale"] == "", f"T43b default empty rationale missing on CR-002: {cr_doc_b}"
         p_chk_open = subprocess.run([sys.executable, spec_mgr, "check", "--workspace", ws43], capture_output=True, text=True)
         assert p_chk_open.returncode == 2 and "CR-001" in p_chk_open.stdout and "MISSING_SPEC:BracketMount" in p_chk_open.stdout, f"T43b check should veto open CR & missing spec: {p_chk_open.returncode} {p_chk_open.stdout}"
 
@@ -1234,7 +1240,10 @@ def main():
         p_chk_inspec = subprocess.run([sys.executable, spec_mgr, "check", "--workspace", ws43], capture_output=True, text=True)
         assert p_chk_inspec.returncode == 2 and "CR-001" in p_chk_inspec.stdout, f"T43d IN_SPEC must still veto: {p_chk_inspec.stdout}"
         subprocess.run([sys.executable, spec_mgr, "set-cr", "--workspace", ws43, "--id", "CR-001", "--status", "VERIFIED_3D", "--evidence", "step ok"], check=True, capture_output=True, text=True)
-        subprocess.run([sys.executable, spec_mgr, "set-cr", "--workspace", ws43, "--id", "CR-002", "--status", "CLOSED", "--evidence", "protrusion 0.05 mm"], check=True, capture_output=True, text=True)
+        subprocess.run([sys.executable, spec_mgr, "set-cr", "--workspace", ws43, "--id", "CR-002", "--status", "CLOSED", "--evidence", "protrusion 0.05 mm", "--rationale", "Zero aero drag on outer skin"], check=True, capture_output=True, text=True)
+        cr_doc_d = json.load(open(os.path.join(ws43, "specs", "CHANGE_REQUESTS.json"), encoding="utf-8"))
+        assert cr_doc_d["tickets"][0]["rationale"] == "Slope pushes cord out under clamp", f"T43d set-cr accidentally wiped CR-001 rationale: {cr_doc_d}"
+        assert cr_doc_d["tickets"][1]["rationale"] == "Zero aero drag on outer skin", f"T43d set-cr failed to update CR-002 rationale: {cr_doc_d}"
         p_chk_ok = subprocess.run([sys.executable, spec_mgr, "check", "--workspace", ws43], capture_output=True, text=True)
         assert p_chk_ok.returncode == 0 and "PASS" in p_chk_ok.stdout, f"T43d check should pass once verified/closed: {p_chk_ok.returncode} {p_chk_ok.stdout}"
 

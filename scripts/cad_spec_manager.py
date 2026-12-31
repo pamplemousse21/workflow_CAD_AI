@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Spec Lock & Change Request Manager (v5.0.0)
+CAD Engineering Studio — Spec Lock & Change Request Manager (v5.0.1)
 ====================================================================
 100 % project-agnostic Source-of-Truth manager stored inside `<workspace>/specs/`
 (strictly decoupled from the plugin repository):
@@ -127,43 +127,48 @@ def _build_spec_template(part_name, version, summary):
 - **Statut** : `CP0_LOCK`
 - **Résumé fonctionnel** : {summary_line}
 
-## 1. Interfaces COTS
+## 1. Exigences Verrouillées (`CR-*`)
+| Ticket | Exigence Verrouillée | Pourquoi (décision) | Test Déterministe |
+| :--- | :--- | :--- | :--- |
+| `_CR-001_` | `_Exigence non négociable_` | `_Raison du choix / option écartée_` | `_Test OCCT / DFA chiffré_` |
+
+## 2. Interfaces COTS
 | Composant | Référence / STEP vérifié | Cotes d'interface critiques | Jeu fonctionnel | Source (`GIVEN`/`MEASURED`) |
 | :--- | :--- | :--- | :--- | :--- |
 | `_À renseigner_` | `_ex: component.step_` | `_entraxe, L×l×h_` | `_+0,20 mm_` | `MEASURED` |
 
-## 2. Organes Démontables & Axe d'Extraction
+## 3. Organes Démontables & Axe d'Extraction
 | Organe | Axe d'extraction | Course libre (`mm`) | Jeu mini | Dégagement vérifié (`extraction_checks.json`) |
 | :--- | :--- | :--- | :--- | :--- |
 | `_À renseigner_` | `[0, 0, -1]` | `_40 mm_` | `_+0,8 mm_` | `☐` |
 
-## 3. Sens Exact & Affleurement de Chaque Vis
+## 4. Sens Exact & Affleurement de Chaque Vis
 | Fixation | Norme / Longueur | Côté tête (sens) | Affleurement peau externe | Rétention écrou / côté opposé | `fastener_checks.json` |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `_À renseigner_` | `_ISO 10642 M3×12_` | `outer` (tête fraisée dehors) | `≤ 0,15 mm` (`0` tige dépassante) | `DIN 985` dedans / press-fit profondeur ajustée | `☐` |
 
-## 4. Joint & Gorge Droite (`v5.0`)
+## 5. Joint & Gorge Droite (`v5.0`)
 - **Matériau / section libre** : `_ex: cordon mousse Ø 2,0 mm / Viton 1,5 mm_`
 - **Largeur × profondeur rigole** : `_ex: 2,30 × 1,25 mm_` (butée franche rigide)
 - **Parois de gorge** : `100 %` droites et perpendiculaires au plan du joint (`0°` pente dans la rigole ; rampe `45°` SLA exclusivement sous/derrière la feuillure).
 
-## 5. Bridages & Guidages
+## 6. Bridages & Guidages
 - **Arrêts axiaux / isostatisme** : `_ex: 1 pion rond + 1 oblong si > 80 mm_`
 - **Axes longs imprimés** : `_tunnel dégagé +0,8..1,0 mm + 3 courtes bagues en sablier (8–10 mm, début/milieu/fin)_`
 
-## 6. Tolérances & Procédé
+## 7. Tolérances & Procédé
 - **Procédé / matière / `build_axis`** : `_SLA / FDM / CNC — +Z_`
 - **Jeux clés** : `_glissant +0,15 mm/face | trappe +0,25 mm/face | passage vis Ø+0,30 mm_`
 
-## 7. Masse Maximale
+## 8. Masse Maximale
 - **Cible (`g`)** : `_à fixer_` | **Plafond dur (`g`)** : `_à fixer_`
 
-## 8. Waivers Signés (Dérogations Humaines)
+## 9. Waivers Signés (Dérogations Humaines)
 | ID Waiver | Règle concernée | Justification & risque accepté | Date / Signataire |
 | :--- | :--- | :--- | :--- |
 | `_Aucun_` | — | — | — |
 
-## 9. Checklist Tickets `CR`
+## 10. Checklist Tickets `CR`
 - [ ] Tous les tickets `CR-*` de `{part_name}` dans `specs/{CR_FILENAME}` sont en statut `VERIFIED_3D` ou `CLOSED`.
 """
 
@@ -180,7 +185,7 @@ def init_spec(workspace, part_name, version="v1", summary="", force=False):
     return {"created": not force, "updated": bool(force), "path": path, "part": part}
 
 
-def add_cr(workspace, part_name, title, impact, test, details=""):
+def add_cr(workspace, part_name, title, impact, test, details="", rationale=""):
     part = _sanitize_part_name(part_name)
     imp = str(impact or "").strip().upper()
     if imp not in VALID_IMPACTS:
@@ -199,6 +204,7 @@ def add_cr(workspace, part_name, title, impact, test, details=""):
         "impact": imp,
         "test": str(test).strip(),
         "details": str(details or "").strip(),
+        "rationale": str(rationale or "").strip(),
         "status": "OPEN",
         "evidence": "",
         "created_at": now,
@@ -209,7 +215,7 @@ def add_cr(workspace, part_name, title, impact, test, details=""):
     return ticket, path
 
 
-def set_cr(workspace, cr_id, status, evidence=None):
+def set_cr(workspace, cr_id, status, evidence=None, rationale=None):
     st = str(status or "").strip().upper()
     if st not in VALID_STATUSES:
         raise ValueError(f"Invalid status {status!r}; expected one of {VALID_STATUSES}")
@@ -224,6 +230,8 @@ def set_cr(workspace, cr_id, status, evidence=None):
             t["status"] = st
             if evidence is not None:
                 t["evidence"] = str(evidence).strip()
+            if rationale is not None:
+                t["rationale"] = str(rationale).strip()
             t["updated_at"] = _now_iso()
             found = t
             break
@@ -334,7 +342,7 @@ def format_check_summary(res):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CAD Spec Lock & Change Request Manager (v5.0.0)")
+    parser = argparse.ArgumentParser(description="CAD Spec Lock & Change Request Manager (v5.0.1)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_init = sub.add_parser("init-spec", help="Create or update <workspace>/specs/SPEC_<Part>.md")
@@ -351,12 +359,14 @@ def main():
     p_add.add_argument("--impact", required=True, choices=list(VALID_IMPACTS))
     p_add.add_argument("--test", required=True)
     p_add.add_argument("--details", default="")
+    p_add.add_argument("--rationale", default="", help="Why this decision was made / what alternative was rejected")
 
-    p_set = sub.add_parser("set-cr", help="Update CR ticket status and verification evidence")
+    p_set = sub.add_parser("set-cr", help="Update CR ticket status, rationale and verification evidence")
     p_set.add_argument("--workspace", required=True)
     p_set.add_argument("--id", required=True, dest="cr_id")
     p_set.add_argument("--status", required=True, choices=list(VALID_STATUSES))
     p_set.add_argument("--evidence", default=None)
+    p_set.add_argument("--rationale", default=None, help="Optional decision rationale (Pourquoi) to store/update")
 
     p_chk = sub.add_parser("check", help="Check all SPEC_<Part>.md files and CR ticket statuses")
     p_chk.add_argument("--workspace", required=True)
@@ -375,12 +385,12 @@ def main():
             sys.exit(0)
 
         if args.cmd == "add-cr":
-            ticket, path = add_cr(args.workspace, args.part, args.title, args.impact, args.test, details=args.details)
+            ticket, path = add_cr(args.workspace, args.part, args.title, args.impact, args.test, details=args.details, rationale=args.rationale)
             print(f"[ADDED] {ticket['id']} ({ticket['part']} | {ticket['impact']} | {ticket['status']}) -> {path}")
             sys.exit(0)
 
         if args.cmd == "set-cr":
-            ticket, path = set_cr(args.workspace, args.cr_id, args.status, evidence=args.evidence)
+            ticket, path = set_cr(args.workspace, args.cr_id, args.status, evidence=args.evidence, rationale=args.rationale)
             print(f"[UPDATED] {ticket['id']} -> {ticket['status']} ({path})")
             sys.exit(0)
 
