@@ -37,4 +37,4 @@ Tu valides de manière **strictement indépendante du bâtisseur** qu'un humain 
 
 ## Format de Verdict & Signature Gate 4
 - **`VERDICT EXPERT DFA & BOM : PASS`** ou **`VETO`**
-- Gamme pas-à-pas (`Étape 1 → N`), résultats `DFA v1.5.0`, coupes inspectées, pistes `P1/P2` de rationalisation BOM, et bloc signé `independent_dfa` (`reviewer_agent != builder_agent`) lié au `step_sha256` exact pour `cad_review_ledger.json`.
+- Gamme pas-à-pas (`Étape 1 → N`), résultats `DFA v1.5.0`, coupes inspectées, pistes `P1/P2` de rationalisation BOM (avec **2–3 options chiffrées `Option A / B` + recommandation** sur tout VETO impliquant un compromis d'assemblage ou d'accès), et bloc signé `independent_dfa` (`reviewer_agent != builder_agent`) lié au `step_sha256` exact pour `cad_review_ledger.json`.

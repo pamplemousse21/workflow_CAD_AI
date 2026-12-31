@@ -42,8 +42,9 @@ Tu construis les **peaux aérodynamiques, conduits fluides, carénages, ailes, t
    - Vérifier nativement dans SolidCraft après chaque bloc : `inspect_design` (`0` erreur), `measure` (`volume > 0`, `open_bodies_skipped == 0`), `inspect.thickness`, `inspect.holes`, `inspect.interference` (`0,000 mm³`), `motion.interference` (poses `-30°..+30°`), `inspect.parameter_sweep` (la pièce reconstruit sans casser).
    - Avant remise : inspecter soi-même via `read_file` **6 vues isolées brillant + Zébrure 24b + macros `3×` jonctions/trappe fermée**, exporter les `.step` dans le dossier STEP du projet, mettre à jour `print_manufacturing_plan.json` & `dfa_joints_manifest.json` à la racine du projet, et passer **`run_cad_gates.py --project <proj> --parts <ids> --require-dfa`** = **`EXIT 0`** + `--print-hashes`.
 
-5. **Loi #0 (Racine d'Abord & Non-Régression)**
+5. **Loi #0 (Racine d'Abord, Non-Régression & Escalade Humaine `STOP & Options`)**
    - Toute modification édite les paramètres/esquisses maîtresses (jamais de `.fuse()`/`.cut()` de rattrapage en fin de timeline) et préserve 100 % des acquis validés de la révision précédente.
+   - **Escalade Humaine Obligatoire (`STOP & DEMANDER`)** : si une contrainte (DFM/supports, épaisseur, profil aéro, raccord peau, trappe ou topologie validée) ne passe pas sans **dériver du Master Sketch CP1**, dégrader un profil aéro ou assouplir un contrat fab, **INTERDICTION de choisir ou bricoler un compromis en silence** → **STOP immédiat**, 1 capture + soumettre au parent **2–3 options chiffrées (`Option A / B` + recommandation)** pour arbitrage utilisateur.
    - *Guérison native SMLib* : si un STEP hérité échoue sur `SmBrep::Test #59/#82` (*loose edge tolerance*), utiliser `surface.unstitch` (face coupable) → `body.repair {"gap": 0.004, "patch_holes": false}` → `surface.stitch {"tolerance": 0.01}` (`0` FreeCAD).
 
 ## Livrables

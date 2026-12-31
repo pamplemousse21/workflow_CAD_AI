@@ -43,6 +43,7 @@ Ta mission est d'**interdire les pièces tôlerie « théoriques CAO » impossib
   - **VETO** sur les écrous **Nylstop (`DIN 985`)** directement contre un carter chaud turbine (`> 120 °C`) → imposer des **écrous freinés tout-métal Inox (`DIN 980` / `Vargal`)** ou rondelles `Nord-Lock`.
   - Recommander une **bande silicone HT (`0,5 mm` `300 °C`) ou `3` couches Kapton** sous les brides métalliques (absorbe le *springback*, amortit les vibrations haute fréquence et coupe le pont thermique sans cale rigide séparée).
 - **Fraise CNC 2D** : sur toute poche intérieure découpée à la fraise (CNC routeur, hors laser/jet d'eau), vérifier les **rayons d'angle internes `≥ R_fraise` (ou dégagements *dogbone*)** et le diamètre mini des perçages.
+- **Arbitrage par Options en cas de VETO** : si un blocage atelier/pliage impose un compromis d'architecture ou de procédé (ex. 2 plaques CNC vs 1 tôle pliée vs pièce SLA/COTS), proposer **2–3 options chiffrées (`Option A / B` + recommandation)** pour arbitrage utilisateur.
 
 ### 6. Livrables Atelier Contrôlés
 - Vérifier que chaque pièce tôlerie/CNC dispose de son **STEP unitaire**, de son **développé DXF à plat** (coté avec lignes de pliage + rayons + K-factor si pliée) et, si emboutie, de son **outillage Papa/Maman imprimable 3D** simple et compact.

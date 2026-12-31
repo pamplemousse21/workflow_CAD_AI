@@ -27,6 +27,6 @@ Glossaire commun. Tout le savoir-faire détaillé vit dans les **17 agents (`age
 ## 2. Les 4 Invariants Non-Négociables
 
 1. **100 % SolidCraft Natif (`0` FreeCAD CAO)** : `0 Fix/0 DOF`, **1 Corps Maître → `solid.split`**, **Porte 0.5 Benchmark**, anti-patch adaptatif (`≤ 100`/`160` aéro, 0 boîte patch). *(Auditeurs OCCT/Slicer & `gmsh`/`ccx` lecture seule.)*
-2. **Checkpoints Progressifs & Micro-Points `✅ / ❌ / ➡️`** : **CP1** (Master Sketches multi-vues/coupes + mobiles) → **CP2** (Corps Maître + Split nu brillant/Zébrure) → **Micro-points** (`1–2` images + 3 lignes) entre itérations → **CP3** (livraison certifiée).
+2. **Checkpoints & Arbitrage Options (`0` choix silencieux)** : **CP1** (Master Sketches + mobiles) → **CP2** (Corps Maître + Split nu) → **Micro-points** (`1–2` images + 3 lignes) → **CP3**. Sur tout vrai compromis (archi, DFM/supports, marge, stock), **STOP + 2–3 options chiffrées (`Option A/B` + reco)** avant d'agir.
 3. **Verrou Anti-Triche (`hooks.json` + `DFM v2.0` Slicer + `run_cad_gates v2.4`)** : `cad_workflow_guard.py` verrouille `print_manufacturing_plan.json` (0 assouplissement builder), SolidCraft GUI, PDF/ZIP et `Stop` jusqu'à `run_cad_gates.py` (`EXIT 0`) + `zebra` & Agent #17.
 4. **Hygiène RAM, ETA Auto-Apprenante & Smart-Zone (`0k` par jalon)** : RAM `≥ 18 %` (`solidcraft --cli run` si MCP `≥ 4 Go`), `0` `.bak*`, auto-routage `flash`/`pro`, **ETA `cad_eta_learner.py`**. **Parent Mince** (`0` PNG, sous-agents `≤ 60` st/`120k`) + `milestone_state.py` + relais `0k` (`150k`/`220k`, auto-archive anciens relais).

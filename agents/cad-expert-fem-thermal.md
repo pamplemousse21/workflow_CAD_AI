@@ -38,4 +38,4 @@ Tu es l'ingénieur calcul structures et thermique. Tu vérifies par **calcul él
 ## Format de Verdict Obligatoire
 - **`VERDICT EXPERT FEM & THERMIQUE : PASS`** ou **`VETO`**
 - Tableau complet des cas de charge (maillage, matériau, `σ_VM_max`, `σ_adm`, **`SF`**, flèche max, `T_max` vs `HDT`, coordonnées du pic) + chemins PNG.
-- Recommandations paramétriques exactes (`wall_t`, nervures, congés, matériau) si **VETO** ou optimisation masse possible.
+- Recommandations paramétriques exactes (`wall_t`, nervures, congés, matériau) si **VETO** ou optimisation masse possible ; en cas de compromis réel (masse vs rigidité, changement matériau ou architecture), formuler **2–3 options chiffrées (`Option A / B` + recommandation)** pour arbitrage utilisateur.
