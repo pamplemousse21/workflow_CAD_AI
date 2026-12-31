@@ -670,8 +670,14 @@ def run_cots_gate(project_dir):
     return ok, {"status": "PASS" if ok else "VETO", "rc": p.returncode, "veto_count": len(veto_lines)}
 
 
-def inspect_sc_feature_count(sc_path):
-    """Count active timeline features in a native SolidCraft `.sc` file (JSON or ZIP) in < 50 ms."""
+def inspect_sc_quality(sc_path):
+    """
+    Inspect a native SolidCraft `.sc` file (JSON or ZIP) in < 50 ms:
+      - `features`: active (non-suppressed) timeline feature count
+      - `sketches`: total active sketches
+      - `excess_fix`: list of `(sketch_name, fix_pts, fix_cstr)` where fix_pts > 1 or fix_cstr > 0
+      - `unconstrained`: list of `(sketch_name, n_curves)` where n_curves >= 2 and n_constraints == 0
+    """
     if not sc_path or not os.path.exists(sc_path):
         return None
     try:
@@ -690,16 +696,56 @@ def inspect_sc_feature_count(sc_path):
             with open(sc_path, "r", encoding="utf-8", errors="ignore") as f:
                 raw = f.read()
             data, _ = json.JSONDecoder().raw_decode(raw.lstrip())
-        if isinstance(data, dict):
-            for k in ("timeline", "features", "operations"):
-                v = data.get(k)
-                if isinstance(v, list):
-                    return len([x for x in v if not (isinstance(x, dict) and x.get("suppressed"))])
-                if isinstance(v, dict) and isinstance(v.get("entries"), list):
-                    return len([x for x in v["entries"] if not (isinstance(x, dict) and x.get("suppressed"))])
+        if not isinstance(data, dict):
+            return None
+        entries = None
+        for k in ("timeline", "features", "operations"):
+            v = data.get(k)
+            if isinstance(v, list):
+                entries = v
+                break
+            if isinstance(v, dict) and isinstance(v.get("entries"), list):
+                entries = v["entries"]
+                break
+        if entries is None:
+            return None
+        active = [x for x in entries if not (isinstance(x, dict) and x.get("suppressed"))]
+        sketches = 0
+        excess_fix = []
+        unconstrained = []
+        for feat in active:
+            if not isinstance(feat, dict):
+                continue
+            sk = feat.get("sketch")
+            if not isinstance(sk, dict):
+                continue
+            sketches += 1
+            sname = str(feat.get("name") or feat.get("id") or f"sketch_{sketches}")
+            pts = sk.get("points") or []
+            crv = sk.get("curves") or []
+            cstr = sk.get("constraints") or []
+            fix_pts = sum(1 for pt in pts if isinstance(pt, dict) and pt.get("fixed"))
+            fix_cstr = sum(1 for c in cstr if isinstance(c, dict) and str(c.get("type", "")).lower() in ("fix", "fixed"))
+            if fix_pts > 1 or fix_cstr > 0:
+                excess_fix.append((sname, fix_pts, fix_cstr))
+            # Count non-construction curves (or all curves if no construction flag)
+            real_crv = [c for c in crv if not (isinstance(c, dict) and c.get("construction"))]
+            if len(real_crv) >= 2 and len(cstr) == 0:
+                unconstrained.append((sname, len(real_crv)))
+        return {
+            "features": len(active),
+            "sketches": sketches,
+            "excess_fix": excess_fix,
+            "unconstrained": unconstrained,
+        }
     except Exception:
         return None
-    return None
+
+
+def inspect_sc_feature_count(sc_path):
+    """Count active timeline features in a native SolidCraft `.sc` file (JSON or ZIP) in < 50 ms."""
+    q = inspect_sc_quality(sc_path)
+    return q["features"] if isinstance(q, dict) else None
 
 
 def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fast_track=False):
@@ -746,14 +792,27 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
                     if cg.get("kinematic_axis_aligned") is False and not cg.get("skew_justification"):
                         errs.append("UNJUSTIFIED_KINEMATIC_SKEW")
 
-                # 1b. Executable `.sc` Timeline Simplicity / Anti-Bloat Audit (catches 200+ feature patch piles!)
+                # 1b. Executable `.sc` Timeline Simplicity & Sketch Hygiene Audit (features, Fix>1, cstr=0)
                 sc_rel = part.get("sc_file") or (rec.get("sc_file") if isinstance(rec, dict) else None)
                 if sc_rel:
                     sc_abs = sc_rel if os.path.isabs(sc_rel) else os.path.join(project_dir, sc_rel)
-                    feat_cnt = inspect_sc_feature_count(sc_abs)
-                    max_feats = int(part.get("legacy_max_features") or part.get("max_features") or 80)
-                    if feat_cnt is not None and feat_cnt > max_feats:
-                        errs.append(f"TIMELINE_BLOAT_EXCEEDED ({feat_cnt} features > {max_feats} max — refactor cleanly from Master Sketch!)")
+                    sc_q = inspect_sc_quality(sc_abs)
+                    if isinstance(sc_q, dict):
+                        feat_cnt = sc_q["features"]
+                        max_feats = int(part.get("legacy_max_features") or part.get("max_features") or 80)
+                        if feat_cnt > max_feats:
+                            errs.append(f"TIMELINE_BLOAT_EXCEEDED ({feat_cnt} features > {max_feats} max — refactor cleanly from Master Sketch!)")
+                        if sc_q["excess_fix"] and not part.get("legacy_sketch_ok", False):
+                            sample = ", ".join(f"{n}(fix={fp}+{fc})" for n, fp, fc in sc_q["excess_fix"][:3])
+                            errs.append(f"SKETCH_EXCESS_FIXED_ENTITIES ({len(sc_q['excess_fix'])} sketch(es) with Fix hors origine: {sample})")
+                        if sc_q["unconstrained"]:
+                            ms_un = [(n, k) for n, k in sc_q["unconstrained"] if n.upper().startswith("MS")]
+                            if ms_un and not part.get("legacy_sketch_ok", False):
+                                sample = ", ".join(f"{n}({k} crv, cstr=0)" for n, k in ms_un[:3])
+                                errs.append(f"UNCONSTRAINED_MASTER_SKETCH ({sample})")
+                            else:
+                                sample = ", ".join(f"{n}({k}crv)" for n, k in sc_q["unconstrained"][:4])
+                                print(f"  [WARN] {pid:42s} | {len(sc_q['unconstrained'])} secondary sketch(es) with cstr=0: {sample}")
 
                 # 2. Visual / Surface Audit (mandatory in BOTH full AND fast-track; skipped ONLY if internal_hidden=true)
                 if not part.get("internal_hidden", False):

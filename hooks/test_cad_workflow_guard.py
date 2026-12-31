@@ -23,9 +23,14 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def run_hook(payload, plugin_data):
+def run_hook(payload, plugin_data, extra_env=None):
     env = dict(os.environ)
     env["PLUGIN_DATA"] = plugin_data
+    # Keep unit tests deterministic regardless of live host RAM / MCP daemon RSS
+    env.setdefault("CAD_RAM_MIN_PCT", "0")
+    env.setdefault("CAD_MCP_MAX_GB", "999")
+    if extra_env:
+        env.update(extra_env)
     t0 = time.perf_counter()
     p = subprocess.run(
         [sys.executable, HOOK_SCRIPT],
@@ -837,7 +842,57 @@ def main():
         assert "1/2 DONE" in brief_txt and "`M2`" in brief_txt and "MÉMOIRE D'ÉCHECS" in brief_txt and "×2" in brief_txt, f"T32e bad brief:\n{brief_txt}"
         print("[PASS] T32 Deterministic Milestone State & Failure Memory OK (verify gate, dedup failure injection, Bookends brief)")
 
-        print("\n=== ALL 32/32 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD & SMART-ZONE RELAY TESTS PASSED ===")
+        # 33. v3.6.1 Tighter Subagent Enforcement (every 5 calls, repeat Tier-2 stop, deny nested spawn)
+        #     + Anti-tamper precision (allow benign .md log mention of guard_state, block real delete/write)
+        out_t33a, _ = run_hook({**sub_ctx, "hookEventName": "PreInvocation", "invocationNum": 35}, pdata)
+        assert "BUDGET SOUS-AGENT CRITIQUE (2/2)" in json.dumps(out_t33a), f"T33a missed 5-call Tier-2 repeat: {out_t33a}"
+        out_t33b, _ = run_hook({
+            **sub_ctx, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t33b", "name": "invoke_subagent", "args": {"TypeName": "research", "Role": "Helper"}},
+        }, pdata)
+        assert out_t33b.get("decision") == "deny" and "VETO BUDGET SOUS-AGENT CRITIQUE" in out_t33b.get("reason", ""), f"T33b allowed Tier-2 nested spawn: {out_t33b}"
+        out_t33c, _ = run_hook({
+            **base, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t33c", "name": "run_command", "args": {"CommandLine": "cat >> audit_log.md << 'EOF'\nNote: guard_state transferred cleanly\nEOF"}},
+        }, pdata)
+        assert out_t33c.get("decision") == "allow", f"T33c false positive on .md log append mentioning guard_state: {out_t33c}"
+        out_t33d, _ = run_hook({
+            **base, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t33d", "name": "run_command", "args": {"CommandLine": "rm -rf ~/.cache/cad-engineering-studio/guard_state/"}},
+        }, pdata)
+        assert out_t33d.get("decision") == "deny", f"T33d failed to block rm -rf guard_state: {out_t33d}"
+        print("[PASS] T33 Tighter 5-call subagent Tier-2 repeat, nested spawn VETO & .md log anti-tamper precision OK")
+
+        # 34. v3.6.1 Anti-OOM RAM & SolidCraft MCP Leak Guard + `.sc` Sketch Hygiene (`fix>1` & `cstr=0`)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import cad_workflow_guard as guard_mod
+        ram_state = {"conv_state": {}}
+        m_ok, ch_ok = guard_mod.evaluate_ram_guard(ram_state, "c-ram", 1000.0, sample={"avail_pct": 35.0, "avail_mib": 11000, "total_mib": 30880, "mcp_rss_gib": 1.2, "mcp_pid": "100"})
+        assert m_ok == [] and not ch_ok, f"T34a false positive on healthy RAM: {m_ok}"
+        m_leak, ch_leak = guard_mod.evaluate_ram_guard(ram_state, "c-ram", 1000.0, sample={"avail_pct": 14.1, "avail_mib": 4350, "total_mib": 30880, "mcp_rss_gib": 9.85, "mcp_pid": "677571"})
+        assert ch_leak and len(m_leak) == 1 and "solidcraft --cli run" in m_leak[0] and "9.85 GiB" in m_leak[0], f"T34b missed RAM/MCP leak alert: {m_leak}"
+        m_dup, _ = guard_mod.evaluate_ram_guard(ram_state, "c-ram", 1060.0, sample={"avail_pct": 14.1, "avail_mib": 4350, "total_mib": 30880, "mcp_rss_gib": 9.85, "mcp_pid": "677571"})
+        assert m_dup == [], f"T34c failed cooldown deduplication: {m_dup}"
+
+        import zipfile
+        import run_cad_gates as gates_mod
+        syn_sc = os.path.join(tmp, "Synth_Quality.sc")
+        doc_payload = {
+            "features": [
+                {"id": 1, "name": "MS1_Clean", "suppressed": False, "sketch": {"points": [{"fixed": True}, {"fixed": False}], "curves": [{}, {}], "constraints": [{"type": "horizontal"}]}},
+                {"id": 2, "name": "MS2_BadFix", "suppressed": False, "sketch": {"points": [{"fixed": True}, {"fixed": True}, {"fixed": True}], "curves": [{}, {}], "constraints": [{"type": "coincident"}]}},
+                {"id": 3, "name": "SK_Unconstrained", "suppressed": False, "sketch": {"points": [{"fixed": True}], "curves": [{}, {}, {}, {}], "constraints": []}},
+            ]
+        }
+        with zipfile.ZipFile(syn_sc, "w") as zf:
+            zf.writestr("document.json", json.dumps(doc_payload))
+        q = gates_mod.inspect_sc_quality(syn_sc)
+        assert q and q["features"] == 3 and q["sketches"] == 3, f"T34d bad counts: {q}"
+        assert q["excess_fix"] == [("MS2_BadFix", 3, 0)], f"T34e missed excess_fix: {q}"
+        assert q["unconstrained"] == [("SK_Unconstrained", 4)], f"T34f missed unconstrained cstr=0: {q}"
+        print("[PASS] T34 Anti-OOM RAM/MCP Leak Guard & .sc Sketch Hygiene (fix>1, cstr=0) OK")
+
+        print("\n=== ALL 34/34 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE & ANTI-OOM TESTS PASSED ===")
 
 
 if __name__ == "__main__":

@@ -38,13 +38,17 @@ and spiraling into 500k-token context rot technically preventable:
      - Hard-blocks ending a turn (`{"decision": "continue"}`) if modified `.step`
        files remain uncertified and the agent is not waiting on a background subagent.
 
-  4. PreInvocation (`invocationNum == 0`, plus O(1) context check every 10 calls):
+  4. PreInvocation (`invocationNum == 0`, plus O(1) check every 5 subagent / 10 parent calls):
      - Resets this conversation's `waiting_for_subagent` flag on each new
        turn/wakeup and injects concise reminders or anti-tunnel circuit-breakers.
-     - CONTEXT & STEP BUDGET GUARD (< 3 ms tail-seek on `transcriptPath`):
-       warns subagents at >= 80/115 steps or >= 180k/250k tokens to hand off cleanly,
-       warns parents at >= 200k/300k tokens (and post-milestone at >= 120k) to run
-       `/compact`, and auto-resets thresholds once tokens drop below 120k.
+     - SMART-ZONE CONTEXT & STEP BUDGET GUARD (< 3 ms tail-seek on `transcriptPath`):
+       warns subagents at >= 60/90 steps or >= 120k/170k tokens (repeating Tier 2
+       every 5 calls and blocking nested subagent spawns), warns parents at
+       >= 100k/150k/220k tokens (and post-milestone at >= 80k), and auto-resets
+       once tokens drop below 75k.
+     - ANTI-OOM RAM & SOLIDCRAFT MCP LEAK GUARD (< 2 ms `/proc` read):
+       warns whenever host available RAM < 18% or `solidcraft --cli mcp` RSS >= 4 GiB,
+       guiding heavy rebuilds to stateless `solidcraft --cli run / eval / snapshot`.
 
 Strict protojson contract: ALWAYS exits 0 and writes valid camelCase JSON to stdout.
 """
@@ -131,6 +135,11 @@ SUBAGENT_CTX_CRIT_TOKENS = int(os.environ.get("CAD_SUB_CTX_CRIT", "170000"))
 SUBAGENT_STEPS_WARN = int(os.environ.get("CAD_SUB_STEPS_WARN", "60"))
 SUBAGENT_STEPS_CRIT = int(os.environ.get("CAD_SUB_STEPS_CRIT", "90"))
 TRANSCRIPT_TAIL_BYTES = 262_144
+
+# Anti-OOM Host RAM & SolidCraft MCP Leak Guard Thresholds (v3.6.1)
+RAM_MIN_AVAIL_PCT = float(os.environ.get("CAD_RAM_MIN_PCT", "18.0"))
+MCP_MAX_RSS_GIB = float(os.environ.get("CAD_MCP_MAX_GB", "4.0"))
+RAM_WARN_COOLDOWN_SEC = float(os.environ.get("CAD_RAM_WARN_COOLDOWN", "300.0"))
 
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 CAD_EXT_RE = re.compile(r"\.(?:sc|step|stp)(?:$|['\"\s])", re.IGNORECASE)
@@ -711,15 +720,17 @@ def evaluate_context_guard(payload, state, conv_id, is_sub, inv_num):
         if tier == 0 and prev_tier != 0:
             c_entry["sub_budget_tier"] = 0
             changed = True
-        elif tier > prev_tier:
-            c_entry["sub_budget_tier"] = tier
-            changed = True
+        elif tier > prev_tier or (tier == 2 and inv_num > 0 and inv_num % 5 == 0):
+            if tier != prev_tier:
+                c_entry["sub_budget_tier"] = tier
+                changed = True
             tok_k = ctx_tokens // 1000
             if tier == 2:
                 messages.append(
                     f"[BUDGET SOUS-AGENT CRITIQUE (2/2) — {latest_step} steps / {tok_k}k tokens] "
-                    "Risque élevé de context rot & latence ×5. STOP immédiat : sauvegarde les fichiers en cours, "
-                    "écris un bilan structuré court au parent et rends la main maintenant (le parent lancera un sous-agent neuf pour la suite)."
+                    "Risque élevé de context rot & latence ×5 (Smart-Zone dépassée). STOP immédiat : "
+                    "sauvegarde uniquement ton WIP en cours, écris un bilan structuré court (≤ 10 lignes) au parent "
+                    "et rends la main MAINTENANT (le parent lancera un sous-agent NEUF à 0k pour la suite)."
                 )
             else:
                 messages.append(
@@ -783,6 +794,124 @@ def evaluate_context_guard(payload, state, conv_id, is_sub, inv_num):
             )
 
     return messages, changed
+
+
+def sample_host_ram_and_mcp():
+    """O(1) < 2 ms read of Linux /proc/meminfo + SolidCraft MCP daemon RSS (no subprocess)."""
+    avail_pct = 100.0
+    avail_mib = 0.0
+    total_mib = 0.0
+    mcp_rss_gib = 0.0
+    mcp_pid = None
+    try:
+        mem_tot = mem_avail = 0
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    mem_tot = int(line.split()[1])
+                elif line.startswith("MemAvailable:"):
+                    mem_avail = int(line.split()[1])
+                if mem_tot and mem_avail:
+                    break
+        if mem_tot > 0:
+            total_mib = mem_tot / 1024.0
+            avail_mib = mem_avail / 1024.0
+            avail_pct = (mem_avail / float(mem_tot)) * 100.0
+    except Exception:
+        pass
+
+    try:
+        page_sz = os.sysconf("SC_PAGE_SIZE")
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as cf:
+                    cmd = cf.read().decode("utf-8", errors="ignore").replace("\x00", " ").lower()
+                if "solidcraft" in cmd and "mcp" in cmd:
+                    with open(f"/proc/{pid}/statm", "r", encoding="utf-8") as sf:
+                        rss_pages = int(sf.read().split()[1])
+                    rss_gb = (rss_pages * page_sz) / (1024.0 ** 3)
+                    if rss_gb > mcp_rss_gib:
+                        mcp_rss_gib = rss_gb
+                        mcp_pid = pid
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    return {
+        "avail_pct": avail_pct,
+        "avail_mib": avail_mib,
+        "total_mib": total_mib,
+        "mcp_rss_gib": mcp_rss_gib,
+        "mcp_pid": mcp_pid,
+    }
+
+
+def evaluate_ram_guard(state, conv_id, now, sample=None):
+    """
+    Warn once per cooldown window if available host RAM < RAM_MIN_AVAIL_PCT
+    or SolidCraft MCP daemon RSS >= MCP_MAX_RSS_GIB, steering heavy rebuilds
+    to stateless `solidcraft --cli run / eval / snapshot`.
+    """
+    info = sample if isinstance(sample, dict) else sample_host_ram_and_mcp()
+    avail_pct = float(info.get("avail_pct", 100.0))
+    mcp_gb = float(info.get("mcp_rss_gib", 0.0))
+    low_ram = info.get("total_mib", 0.0) > 0 and avail_pct < RAM_MIN_AVAIL_PCT
+    mcp_leak = mcp_gb >= MCP_MAX_RSS_GIB
+    if not low_ram and not mcp_leak:
+        return [], False
+
+    c_entry = get_conv_entry(state, conv_id)
+    last_ts = float(c_entry.get("last_ram_warn_ts") or 0.0)
+    if (now - last_ts) < RAM_WARN_COOLDOWN_SEC:
+        return [], False
+
+    c_entry["last_ram_warn_ts"] = now
+    parts = []
+    if low_ram:
+        parts.append(f"RAM libre {avail_pct:.1f}% ({info.get('avail_mib', 0):.0f} MiB < {RAM_MIN_AVAIL_PCT:.0f}%)")
+    if mcp_leak:
+        pid_tag = f" PID {info.get('mcp_pid')}" if info.get("mcp_pid") else ""
+        parts.append(f"démon `solidcraft --cli mcp`{pid_tag} à {mcp_gb:.2f} GiB RSS (≥ {MCP_MAX_RSS_GIB:.1f} GiB)")
+    msg = (
+        f"[ALERTE RAM / ANTI-OOM — {', '.join(parts)}] "
+        "Pour éviter toute fuite mémoire MCP ou OOM : exécute les gros rebuilds/exports/snapshots via "
+        "`solidcraft --cli run / eval / snapshot` (processus stateless qui rend 100 % de sa RAM à l'OS), "
+        "évite `sketch.edit {restore_marker:false}`, sauvegarde ton WIP fréquemment et ne lance aucun OCCT lourd en parallèle."
+    )
+    return [msg], True
+
+
+def is_tamper_shell_cmd(cmd):
+    """
+    Detect genuine shell/Python writes or deletions targeting `.cad_gates_certified.json`
+    or `guard_state/`, while avoiding false positives when merely appending human notes
+    to a `.md`/`.txt`/`.log` file that mentions the word `guard_state`.
+    """
+    if not cmd or "run_cad_gates.py" in cmd or not TAMPER_CMD_RE.search(cmd):
+        return False
+    # Check each shell segment independently so a mention in `echo`/`cat >> log.md`
+    # does not trigger unless `.cad_gates_certified.json` or `guard_state` is the target.
+    for seg in split_shell_segments(cmd):
+        if not TAMPER_CMD_RE.search(seg) or not WRITE_OP_RE.search(seg):
+            continue
+        # Direct redirection into the protected target
+        if re.search(r"(?:>>|(?<![=!<>2-])>(?!=))\s*['\"]?[^\s'\"]*(?:\.cad_gates_certified\.json|guard_state)", seg, re.IGNORECASE):
+            return True
+        # Destructive/mutating file utilities directly referencing protected target as an argument
+        if re.search(r"\b(?:rm|mv|cp|tee|touch|truncate|sed\s+-i)\b[^\n]*(?:\.cad_gates_certified\.json|guard_state)", seg, re.IGNORECASE):
+            return True
+        # Python / script mutating calls — allow benign writes exclusively to .md/.txt/.log docs
+        if re.search(r"(?:open\s*\([^)]*['\"][wa]|write_text|write_bytes|json\.dump|os\.remove|unlink|shutil\.)", seg, re.IGNORECASE):
+            # If the ONLY write target is clearly a markdown/log file and NOT the protected path, allow
+            if re.search(r"(?:open\s*\([^)]*(?:\.cad_gates_certified\.json|guard_state)|(?:\.cad_gates_certified\.json|guard_state)[^\n]{0,80}(?:write_text|write_bytes|unlink|remove|dump)|(?:remove|unlink|rmtree|move|copy)\s*\([^)]*(?:\.cad_gates_certified\.json|guard_state))", seg, re.IGNORECASE):
+                return True
+            # Generic python inline script mentioning target + write op without clear .md/.log target -> deny conservatively
+            if not re.search(r"\.(?:md|txt|log)\b", seg, re.IGNORECASE):
+                return True
+    return False
 
 
 def has_explicit_user_override(payload):
@@ -1070,15 +1199,18 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
     conv_id = get_conv_id(payload)
     is_sub = is_subagent_session(payload)
 
-    # Fast mid-turn check every 10 model calls (0 ms on 90% of calls, < 3 ms every 10th)
+    # Fast mid-turn check: every 5 calls for subagents (tight Smart-Zone), every 10 for parent
+    check_mod = 5 if is_sub else 10
     if inv_num != 0:
-        if inv_num % 10 != 0:
+        if inv_num % check_mod != 0:
             return {}
         ctx_msgs, ctx_changed = evaluate_context_guard(payload, state, conv_id, is_sub, inv_num)
-        if ctx_changed:
+        ram_msgs, ram_changed = evaluate_ram_guard(state, conv_id, now)
+        if ctx_changed or ram_changed:
             save_state(state_path, state)
-        if ctx_msgs:
-            return {"injectSteps": [{"systemMessage": {"systemMessage": m}} for m in ctx_msgs]}
+        all_msgs = ctx_msgs + ram_msgs
+        if all_msgs:
+            return {"injectSteps": [{"systemMessage": {"systemMessage": m}} for m in all_msgs]}
         return {}
 
     changed = False
@@ -1094,12 +1226,13 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
 
     uncertified = reconcile_dirty_steps(state, roots, now)
     ctx_msgs, ctx_changed = evaluate_context_guard(payload, state, conv_id, is_sub, inv_num)
-    if ctx_changed:
+    ram_msgs, ram_changed = evaluate_ram_guard(state, conv_id, now)
+    if ctx_changed or ram_changed:
         changed = True
     if changed or state.get("dirty_steps"):
         save_state(state_path, state)
 
-    inject = [{"systemMessage": {"systemMessage": m}} for m in ctx_msgs]
+    inject = [{"systemMessage": {"systemMessage": m}} for m in (ctx_msgs + ram_msgs)]
 
     # Do not spam unrelated non-CAD sibling main conversations sharing the same workspace
     if not is_sub and not is_cad_active_conv(state, conv_id):
@@ -1158,6 +1291,18 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
 
     # 0. Two-way Automatic Model Tiering on invoke_subagent (only when Model is unset/"inherit")
     if tname == "invoke_subagent":
+        # Block a Tier-2 bloated subagent from spawning further subagents instead of returning to parent
+        if is_subagent_session(payload):
+            my_entry = (state.get("conv_state") or {}).get(conv_id)
+            if isinstance(my_entry, dict) and int(my_entry.get("sub_budget_tier") or 0) >= 2:
+                return {
+                    "decision": "deny",
+                    "reason": (
+                        f"VETO BUDGET SOUS-AGENT CRITIQUE : tu as déjà dépassé {SUBAGENT_STEPS_CRIT} steps ou "
+                        f"{SUBAGENT_CTX_CRIT_TOKENS // 1000}k tokens. Interdiction de lancer un sous-agent imbriqué — "
+                        "sauvegarde ton WIP et rends immédiatement la main au parent."
+                    ),
+                }
         sub_type = str(args.get("TypeName") or "").strip()
         req_model = str(args.get("Model") or "").strip().lower()
         parent_model = str(payload.get("modelName") or "").strip().lower()
@@ -1203,8 +1348,8 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
 
     cmd = str(args.get("CommandLine") or args.get("command") or "")
 
-    # 2. Anti-tampering via shell commands
-    if TAMPER_CMD_RE.search(cmd) and WRITE_OP_RE.search(cmd) and "run_cad_gates.py" not in cmd:
+    # 2. Anti-tampering via shell commands (segment-aware, avoids false positives on .md log notes)
+    if is_tamper_shell_cmd(cmd):
         return {
             "decision": "deny",
             "reason": (
