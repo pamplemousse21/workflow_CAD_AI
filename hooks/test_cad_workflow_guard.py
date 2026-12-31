@@ -1046,7 +1046,84 @@ def main():
         assert "--keep-old" in cr_help and "--no-prune-ancestors" in cr_help, f"T38f missing v1.2.0 relay flags: {cr_help}"
         print("[PASS] T38 Self-Learning CAD ETA Estimator (passive Stop hook + Bayesian RSS) & Relay Auto-Cleanup Flags OK")
 
-        print("\n=== ALL 38/38 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT & V4.2 ETA/RELAY TESTS PASSED ===")
+        # 39. v4.3.0 Per-Part Structural Feature Counter (fillet/chamfer/construction_plane EXCLUDED + dissociated multi-part `.sc` cap!)
+        fin_sc = os.path.join(tmp, "Part_With_Fillets_And_Planes.sc")
+        fin_feats = (
+            [{"id": i, "name": f"Plane_{i}", "type": "construction_plane", "suppressed": False} for i in range(15)]
+            + [{"id": 100 + i, "name": f"Extrude_{i}", "type": "extrude", "suppressed": False} for i in range(85)]
+            + [{"id": 200 + i, "name": f"Fillet_{i}", "type": "fillet", "suppressed": False} for i in range(30)]
+            + [{"id": 300 + i, "name": f"Chamfer_{i}", "type": "chamfer", "suppressed": False} for i in range(15)]
+        )
+        with zipfile.ZipFile(fin_sc, "w") as zf:
+            zf.writestr("document.json", json.dumps({"features": fin_feats}))
+        qf = gates_mod.inspect_sc_quality(fin_sc)
+        assert qf["features"] == 145 and qf["finish_features"] == 45 and qf["construction_features"] == 15, f"T39a bad finish/plane split: {qf}"
+        assert qf["structural_features"] == 85 and qf["structural_per_part"] == 85.0 <= qf["recommended_max_per_part"], f"T39b fillets wrongly penalized: {qf}"
+
+        multi_sc = os.path.join(tmp, "MultiBody_4Parts.sc")
+        mb_feats = (
+            [{"id": i, "name": f"MS{i}_Master", "type": "sketch", "suppressed": False,
+              "sketch": {"points": [{"fixed": True}], "curves": [{}, {}], "constraints": [{"type": "horizontal"}]}} for i in range(1, 5)]
+            + [{"id": 10 + i, "name": f"Loft_{i}", "type": "loft", "suppressed": False} for i in range(3)]
+            + [{"id": 20 + i, "name": f"Rib_{i}", "type": "extrude", "suppressed": False} for i in range(213)]
+            + [{"id": 300 + i, "name": f"Fillet_{i}", "type": "fillet", "suppressed": False} for i in range(40)]
+        )
+        with zipfile.ZipFile(multi_sc, "w") as zf:
+            zf.writestr("document.json", json.dumps({"features": mb_feats, "bodies": ["A", "B", "C", "D"]}))
+        qmb = gates_mod.inspect_sc_quality(multi_sc)
+        assert qmb["parts_in_sc"] == 4 and qmb["structural_features"] == 220 and qmb["structural_per_part"] == 55.0, f"T39c bad per-part counter: {qmb}"
+        assert qmb["structural_per_part"] <= qmb["recommended_max_per_part"] == 160, f"T39d multi-part should pass per-part: {qmb}"
+        print("[PASS] T39 Per-Part Structural Feature Counter OK (fillets/chamfers/planes excluded, 1 counter = 1 part)")
+
+        # 40. v4.3.0 Agent #18 Industrial Finish routing + Incremental Per-Part SolidCraft Vulkan Delivery
+        out_t40_tier, _ = run_hook({
+            **base, "modelName": "gemini-3-flash", "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t40a", "name": "invoke_subagent", "args": {"TypeName": "cad-builder-industrial-finish", "Role": "Finish"}},
+        }, pdata)
+        assert out_t40_tier.get("overwrite", {}).get("Model") == "pro", f"T40a Agent #18 not upgraded to pro: {out_t40_tier}"
+
+        # Create workspace with Part_A (certified/clean) and Part_B (dirty uncertified)
+        ws40 = os.path.join(tmp, "proj_t40")
+        os.makedirs(ws40, exist_ok=True)
+        part_a_step = os.path.join(ws40, "06_Part_A.step")
+        part_b_step = os.path.join(ws40, "05_Part_B.step")
+        with open(part_a_step, "w", encoding="utf-8") as f:
+            f.write("ISO-10303-21; /* Part A certified */")
+        # Backdate Part_A by 60s so it is untouched/clean while Part_B is freshly modified
+        old_t = time.time() - 60.0
+        os.utime(part_a_step, (old_t, old_t))
+        with open(os.path.join(ws40, "print_manufacturing_plan.json"), "w", encoding="utf-8") as f:
+            json.dump({"parts": [
+                {"part_id": "Part_A", "step_file": "06_Part_A.step", "sc_file": "06_Part_A.sc", "process": "SLA", "build_axis": "+Y", "supports_policy": "ZERO_SUPPORT"},
+                {"part_id": "Part_B", "step_file": "05_Part_B.step", "sc_file": "05_Part_B.sc", "process": "SLA", "build_axis": "-X", "supports_policy": "ZERO_SUPPORT"},
+            ]}, f)
+        base40 = {**base, "conversationId": "conv-t40", "workspacePaths": [ws40], "cwd": ws40}
+        # Mark ONLY Part_B dirty by writing it between PreToolUse and PostToolUse
+        run_hook({**base40, "hookEventName": "PreToolUse", "toolCall": {"id": "t40b", "name": "run_command", "args": {"CommandLine": "python3 build_b.py"}}}, pdata)
+        with open(part_b_step, "w", encoding="utf-8") as f:
+            f.write("ISO-10303-21; /* Part B dirty */")
+        run_hook({**base40, "hookEventName": "PostToolUse", "toolCall": {"id": "t40b", "name": "run_command", "args": {"CommandLine": "python3 build_b.py"}}}, pdata)
+        # Opening CLEAN certified Part_A.sc in SolidCraft Vulkan MUST be ALLOWED!
+        out_t40_a, _ = run_hook({
+            **base40, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t40c", "name": "run_command", "args": {"CommandLine": f"solidcraft {os.path.join(ws40, '06_Part_A.sc')}"}},
+        }, pdata)
+        assert out_t40_a.get("decision") == "allow", f"T40b blocked certified Part_A incremental Vulkan preview: {out_t40_a}"
+        # Opening DIRTY Part_B.sc MUST stay HARD-DENIED!
+        out_t40_b, _ = run_hook({
+            **base40, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t40d", "name": "run_command", "args": {"CommandLine": f"solidcraft {os.path.join(ws40, '05_Part_B.sc')}"}},
+        }, pdata)
+        assert out_t40_b.get("decision") == "deny", f"T40c allowed dirty Part_B preview: {out_t40_b}"
+        # Opening full Assemblage_Complet.sc while Part_B is dirty MUST stay HARD-DENIED!
+        out_t40_asm, _ = run_hook({
+            **base40, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t40e", "name": "run_command", "args": {"CommandLine": f"solidcraft {os.path.join(ws40, 'Assemblage_Complet.sc')}"}},
+        }, pdata)
+        assert out_t40_asm.get("decision") == "deny", f"T40d allowed global assembly while Part_B dirty: {out_t40_asm}"
+        print("[PASS] T40 Agent #18 Industrial Finish Routing & Incremental Per-Part Vulkan Delivery OK")
+
+        print("\n=== ALL 40/40 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY & V4.3 FINISH/PER-PART TESTS PASSED ===")
 
 
 if __name__ == "__main__":

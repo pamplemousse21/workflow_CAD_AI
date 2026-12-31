@@ -690,13 +690,15 @@ def run_cots_gate(project_dir):
     return ok, {"status": "PASS" if ok else "VETO", "rc": p.returncode, "veto_count": len(veto_lines)}
 
 
-def inspect_sc_quality(sc_path):
+def inspect_sc_quality(sc_path, parts_count=None):
     """
-    Inspect a native SolidCraft `.sc` file (JSON or ZIP) in < 50 ms:
-      - `features`: active (non-suppressed) timeline feature count
-      - `sketches`: total active sketches
-      - `excess_fix`: list of `(sketch_name, fix_pts, fix_cstr)` where fix_pts > 1 or fix_cstr > 0
-      - `unconstrained`: list of `(sketch_name, n_curves)` where n_curves >= 2 and n_constraints == 0
+    Inspect a native SolidCraft `.sc` file (JSON or ZIP) in < 50 ms (v2.4.0):
+      - Excludes healthy finishing & reference features (`fillet`, `chamfer`, `construction_plane`,
+        `construction_axis`, `construction_point`, `datum*`) from the anti-patch structural counter!
+      - Evaluates budget PER PART (`structural_per_part = structural_features / parts_in_sc`) so
+        multi-body Master-Body Split files (e.g. 4 parts in 1 `.sc`) have dissociated per-part counters
+        instead of sharing one cramped cap!
+      - Keeps strict semantic anti-patch checks (`raw_boxes`, `patch_named`, `excess_fix`, `unconstrained`).
     """
     if not sc_path or not os.path.exists(sc_path):
         return None
@@ -735,14 +737,36 @@ def inspect_sc_quality(sc_path):
         lofts = 0
         raw_boxes = 0
         patch_named = 0
+        finish_features = 0
+        construction_features = 0
+        split_features = 0
         excess_fix = []
         unconstrained = []
         patch_re = re.compile(r"(?:^|_)(?:fix|patch|tweak|hack|bandaid|shim)(?:_|\d|$)", re.IGNORECASE)
+        finish_types = {"fillet", "chamfer", "edge_blend", "blend", "draft", "variable_fillet", "face_fillet"}
+        constr_types = {
+            "construction_plane", "construction_axis", "construction_point",
+            "datum_plane", "datum_axis", "datum_point", "plane", "axis", "point", "coordinate_system",
+        }
+        split_types = {"split", "solid_split", "body_split", "split_body"}
         for feat in active:
             if not isinstance(feat, dict):
                 continue
-            ftype = str(feat.get("type") or "").lower()
+            ftype = str(feat.get("type") or feat.get("kind") or feat.get("featureType") or "").lower().strip()
+            if not ftype:
+                # SolidCraft document.json often stores the feature kind as a dict key (`fillet`, `chamfer`, `construction_plane`, `loft`, ...)
+                for fk in feat.keys():
+                    if fk not in ("id", "name", "suppressed", "visible", "color", "metadata", "tags"):
+                        ftype = str(fk).lower().strip()
+                        break
             fname = str(feat.get("name") or feat.get("id") or "")
+            if ftype in finish_types or any(ft in ftype for ft in ("fillet", "chamfer")):
+                finish_features += 1
+            elif ftype in constr_types or ftype.startswith("construction_") or ftype.startswith("datum_"):
+                construction_features += 1
+            elif ftype in split_types:
+                split_features += 1
+
             if ftype == "loft":
                 lofts += 1
             elif ftype == "box":
@@ -766,16 +790,33 @@ def inspect_sc_quality(sc_path):
             real_crv = [c for c in crv if not (isinstance(c, dict) and c.get("construction"))]
             if len(real_crv) >= 2 and len(cstr) == 0:
                 unconstrained.append((sname, len(real_crv)))
+
+        structural_features = max(0, len(active) - finish_features - construction_features)
+        detected_parts = 1
+        bodies = data.get("bodies")
+        if isinstance(bodies, list) and len(bodies) > 1:
+            detected_parts = len(bodies)
+        elif split_features > 0:
+            detected_parts = 1 + split_features
+        effective_parts = max(1, int(parts_count) if parts_count is not None else detected_parts)
+        structural_per_part = round(structural_features / float(effective_parts), 1)
         is_complex_aero = (lofts >= 2) or (master_sketches >= 4)
+        max_per_part = 160 if is_complex_aero else 100
         return {
             "features": len(active),
+            "structural_features": structural_features,
+            "finish_features": finish_features,
+            "construction_features": construction_features,
+            "parts_in_sc": effective_parts,
+            "structural_per_part": structural_per_part,
             "sketches": sketches,
             "master_sketches": master_sketches,
             "lofts": lofts,
             "raw_boxes": raw_boxes,
             "patch_named": patch_named,
             "complexity_tier": "complex_aero" if is_complex_aero else "standard",
-            "recommended_max_features": 160 if is_complex_aero else 100,
+            "recommended_max_per_part": max_per_part,
+            "recommended_max_features": max_per_part * effective_parts,
             "excess_fix": excess_fix,
             "unconstrained": unconstrained,
         }
@@ -805,6 +846,22 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
     entries = ledger.get("parts", {})
     top_retro = ledger.get("retrospective", {}) if isinstance(ledger.get("retrospective"), dict) else {}
 
+    # Count how many distinct plan parts share the same `.sc` file (Master-Body Split -> 1 counter per part!)
+    sc_parts_counts = {}
+    plan_file = os.path.join(project_dir, "print_manufacturing_plan.json")
+    all_plan_parts = audited_parts or []
+    if os.path.exists(plan_file):
+        try:
+            with open(plan_file, "r", encoding="utf-8") as pf:
+                all_plan_parts = json.load(pf).get("parts", all_plan_parts)
+        except Exception:
+            pass
+    for pp in all_plan_parts:
+        srel = pp.get("sc_file") or ((entries.get(pp.get("part_id", "")) or {}).get("sc_file") if isinstance(entries, dict) else None)
+        if srel:
+            sabs = os.path.abspath(srel if os.path.isabs(srel) else os.path.join(project_dir, srel))
+            sc_parts_counts[sabs] = sc_parts_counts.get(sabs, 0) + 1
+
     passed, failed = 0, []
     for part in (audited_parts or []):
         pid = part["part_id"]
@@ -833,16 +890,24 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
                     if cg.get("kinematic_axis_aligned") is False and not cg.get("skew_justification"):
                         errs.append("UNJUSTIFIED_KINEMATIC_SKEW")
 
-                # 1b. Executable `.sc` Semantic Anti-Patch & Sketch Hygiene Audit (v4.0: adaptive complexity, zero dumb 80 cap!)
+                # 1b. Executable `.sc` Semantic Anti-Patch & Sketch Hygiene Audit (v2.4.0:
+                #     1 counter = 1 part, fillets/chamfers/construction_planes EXCLUDED from structural cap!)
                 sc_rel = part.get("sc_file") or (rec.get("sc_file") if isinstance(rec, dict) else None)
                 if sc_rel:
-                    sc_abs = sc_rel if os.path.isabs(sc_rel) else os.path.join(project_dir, sc_rel)
-                    sc_q = inspect_sc_quality(sc_abs)
+                    sc_abs = os.path.abspath(sc_rel if os.path.isabs(sc_rel) else os.path.join(project_dir, sc_rel))
+                    shared_n = max(sc_parts_counts.get(sc_abs, 1), int(part.get("parts_in_sc") or 1))
+                    sc_q = inspect_sc_quality(sc_abs, parts_count=shared_n if shared_n > 1 else None)
                     if isinstance(sc_q, dict):
-                        feat_cnt = sc_q["features"]
-                        max_feats = int(part.get("legacy_max_features") or part.get("max_features") or sc_q.get("recommended_max_features", 100))
-                        if feat_cnt > max_feats:
-                            errs.append(f"TIMELINE_BLOAT_EXCEEDED ({feat_cnt} features > {max_feats} max [{sc_q.get('complexity_tier','standard')}] — refactor cleanly from Master Sketch!)")
+                        struct_cnt = sc_q.get("structural_features", sc_q["features"])
+                        per_part = sc_q.get("structural_per_part", float(struct_cnt))
+                        n_sc_parts = sc_q.get("parts_in_sc", 1)
+                        max_per_part = int(part.get("legacy_max_features") or part.get("max_features") or sc_q.get("recommended_max_per_part", 100))
+                        if per_part > max_per_part:
+                            errs.append(
+                                f"TIMELINE_BLOAT_EXCEEDED ({struct_cnt} structural features / {n_sc_parts} pièce(s) = {per_part}/pièce > {max_per_part}/pièce "
+                                f"[{sc_q.get('complexity_tier','standard')}] ; congés/chanfreins={sc_q.get('finish_features',0)} & plans={sc_q.get('construction_features',0)} exclus — "
+                                "simplifier le Master Sketch ou dissocier la pièce en plusieurs pièces simples !)"
+                            )
                         if sc_q.get("raw_boxes", 0) >= 8 or sc_q.get("patch_named", 0) >= 4:
                             errs.append(f"LATE_PATCH_BOX_PILEUP (raw_boxes={sc_q.get('raw_boxes',0)}, patch_named={sc_q.get('patch_named',0)} — eliminate ad-hoc patch cuts/boxes!)")
                         if sc_q["excess_fix"] and not part.get("legacy_sketch_ok", False):

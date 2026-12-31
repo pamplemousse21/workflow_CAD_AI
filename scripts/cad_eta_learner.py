@@ -113,6 +113,8 @@ def classify_operation(agent_type="", role_or_title="", complexity=""):
         return "audit_visual_gate4"
     if any(x in a for x in ("cad-expert-materials-dfm", "cad-expert-dfa-assembly-bom", "cad-expert-fasteners-hardware", "cad-redteam-auditor")):
         return "audit_dfm_dfa_gates"
+    if "cad-builder-industrial-finish" in a:
+        return "build_3d_simple"
     if "cad-builder-classa-surface" in a:
         return "build_3d_aero"
     if "cad-builder-mechanical" in a:

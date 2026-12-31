@@ -141,6 +141,7 @@ PRO_TIER_AGENTS = {
     "cad-architect-sketch",
     "cad-builder-classA-surface",
     "cad-builder-mechanical",
+    "cad-builder-industrial-finish",
     "cad-builder-harness-plumbing",
     "cad-expert-fem-thermal",
     "cad-expert-aero-cfd",
@@ -312,6 +313,115 @@ def is_gui_launch_command(cmd, _depth=0):
                     if is_gui_launch_command(rest[j + 1], _depth + 1):
                         return True
     return False
+
+
+def extract_gui_target_files(cmd, _depth=0):
+    """Extract `.sc`/`.step`/`.stp` file argument(s) passed to SolidCraft GUI or xdg-open/open."""
+    targets = []
+    if not cmd or _depth > 2:
+        return targets
+    for raw_seg in split_shell_segments(cmd):
+        seg = raw_seg.strip().lstrip("(").strip()
+        if not seg:
+            continue
+        try:
+            tokens = shlex.split(seg, posix=True)
+        except ValueError:
+            tokens = seg.split()
+        idx = 0
+        while idx < len(tokens):
+            tok = tokens[idx]
+            if ENV_ASSIGN_RE.match(tok):
+                idx += 1
+                continue
+            base = os.path.basename(tok).lower()
+            if base in SHELL_WRAPPERS:
+                idx += 1
+                continue
+            if base == "timeout" and idx + 1 < len(tokens):
+                idx += 2
+                continue
+            break
+        if idx >= len(tokens):
+            continue
+        exe_base = os.path.basename(tokens[idx]).lower()
+        rest = tokens[idx + 1:]
+        if exe_base == "solidcraft":
+            rest_low = {t.lower() for t in rest}
+            if not (rest_low & SOLIDCRAFT_HEADLESS_TOKS):
+                for a in rest:
+                    if not a.startswith("-") and CAD_EXT_RE.search(a):
+                        targets.append(a)
+        elif exe_base in ("xdg-open", "open"):
+            for a in rest:
+                if not a.startswith("-") and CAD_EXT_RE.search(a):
+                    targets.append(a)
+        elif exe_base in ("sh", "bash", "zsh", "dash"):
+            for j, arg in enumerate(rest):
+                if arg in ("-c", "-lc", "-ic") and j + 1 < len(rest):
+                    targets.extend(extract_gui_target_files(rest[j + 1], _depth + 1))
+    return targets
+
+
+ASSEMBLY_NAME_RE = re.compile(r"(?:assemblage|assembly|complet|full_asm|master_asm)", re.IGNORECASE)
+
+
+def filter_uncertified_for_gui_targets(uncertified, gui_targets):
+    """
+    v4.3.0 Incremental Per-Part Vulkan Delivery:
+    If SolidCraft GUI is launched on specific non-assembly part file(s) (e.g. `solidcraft Piece_A.sc`
+    or `Piece_A.step`), block ONLY if a dirty uncertified `.step` belongs to THAT opened part/module!
+    Opening an assembly (`Assemblage_*`), bare `solidcraft`, or any delivery ZIP/PDF ALWAYS stays
+    strictly workspace-wide locked until ALL dirty parts are certified.
+    """
+    if not uncertified or not gui_targets:
+        return uncertified
+    # Assembly or global preview -> always require 100% workspace clean
+    for tgt in gui_targets:
+        if ASSEMBLY_NAME_RE.search(os.path.basename(tgt)):
+            return uncertified
+
+    tgt_abs = {os.path.abspath(t) for t in gui_targets}
+    tgt_bases = {os.path.basename(t).lower() for t in gui_targets}
+    tgt_stems = {os.path.splitext(os.path.basename(t))[0].lower() for t in gui_targets}
+    tgt_mods = set()
+    for st in tgt_stems:
+        m = re.match(r"^(\d{2}[a-z]?)_", st)
+        if m:
+            tgt_mods.add(m.group(1))
+
+    # Build sc_file -> step paths mapping from print_manufacturing_plan.json per project_dir
+    plan_cache = {}
+    matching = []
+    for item in uncertified:
+        ap = item["path"]
+        pdir = item["project_dir"]
+        if ap in tgt_abs or os.path.basename(ap).lower() in tgt_bases:
+            matching.append(item)
+            continue
+        if pdir not in plan_cache:
+            plan_cache[pdir] = load_json_safe(os.path.join(pdir, PLAN_FILENAME)) or {}
+        plan_parts = plan_cache[pdir].get("parts") or []
+        mapped_sc_bases = set()
+        for pp in plan_parts:
+            if not isinstance(pp, dict):
+                continue
+            srel = pp.get("step_file") or ""
+            if srel and (os.path.abspath(os.path.join(pdir, srel)) == ap or os.path.basename(srel).lower() == item["name"].lower()):
+                sc_f = pp.get("sc_file") or ""
+                if sc_f:
+                    mapped_sc_bases.add(os.path.basename(sc_f).lower())
+        if mapped_sc_bases:
+            if mapped_sc_bases & tgt_bases:
+                matching.append(item)
+            continue
+        # Fallback when sc_file isn't declared in plan: conservative stem / module prefix match
+        d_stem = os.path.splitext(item["name"])[0].lower()
+        d_mod_m = re.match(r"^(\d{2}[a-z]?)_", d_stem)
+        d_mod = d_mod_m.group(1) if d_mod_m else None
+        if any(ts in d_stem or d_stem in ts for ts in tgt_stems) or (d_mod and d_mod in tgt_mods):
+            matching.append(item)
+    return matching
 
 
 def is_delivery_package_command(cmd, _depth=0):
@@ -1534,11 +1644,16 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
         uncertified = reconcile_dirty_steps(state, roots, now)
         save_state(state_path, state)
         if uncertified:
-            label = "Ouverture SolidCraft GUI" if is_gui_launch else "Packaging Livrable PDF/ZIP"
-            return {
-                "decision": "deny",
-                "reason": format_block_reason(label, uncertified),
-            }
+            blocking = uncertified
+            if is_gui_launch and not is_delivery_pkg:
+                gui_targets = extract_gui_target_files(cmd)
+                blocking = filter_uncertified_for_gui_targets(uncertified, gui_targets)
+            if blocking:
+                label = "Ouverture SolidCraft GUI" if is_gui_launch else "Packaging Livrable PDF/ZIP"
+                return {
+                    "decision": "deny",
+                    "reason": format_block_reason(label, blocking),
+                }
 
     # 4. Anti-hang watchdog: auto-inject NotificationTimeoutSeconds on long-capable non-daemon commands
     #    that omitted it so NO background command can ever freeze silently for 15+ min!
