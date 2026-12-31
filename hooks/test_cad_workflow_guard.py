@@ -1162,9 +1162,14 @@ def main():
         )
         with zipfile.ZipFile(machete_sc, "w") as zf:
             zf.writestr("document.json", json.dumps({"features": m_feats}))
+            zf.writestr("cache/model.json", json.dumps({"model": {
+                "model_bodies": [{"name": "MainPart"}, {"name": "MainPart (1)"}],
+                "states": [{"bodies": [[0, 1], [1, 1]]}],
+            }}))
         qm = gates_mod.inspect_sc_quality(machete_sc)
         assert qm["unconstrained"] == [("Sk_Secondary_Bad", 1)], f"T42a missed secondary unconstrained sketch: {qm}"
         assert qm["dof_open"] == [("Sk_Partial_OpenDOF", 5)], f"T42b missed exact 2D est_dof=5 on partial sketch (and 0 false positive on MS1_Clean_0DOF): {qm}"
+        assert qm["detached_split_bodies"] == ["MainPart (1)"], f"T42b2 missed detached split body in cache/model.json: {qm}"
         assert qm["late_joins_after_cuts"] == ["Join_H1H2_Boss_Late"], f"T42c missed late Cut->Join rework: {qm}"
         assert qm["machete_zone_overcuts"].get("bay") == 12, f"T42d missed zone overcut machete: {qm}"
         # Forensic auditor MUST VETO unconstrained sketches, open DOF, machete rework, legacy_sketch_ok (even w/ waiver), AND stale prev_verdict ledger!

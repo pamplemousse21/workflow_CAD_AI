@@ -113,6 +113,7 @@ def audit_project_sc_files(project_dir, only_recent_min=None):
                 "secondary_unconstrained": len(q["unconstrained"]) - len(ms_un),
                 "constrained_sketch_pct": q.get("constrained_sketch_pct", 100.0),
                 "dof_open": q.get("dof_open", [])[:6],
+                "detached_split_bodies": q.get("detached_split_bodies", [])[:6],
                 "late_joins_after_cuts": q.get("late_joins_after_cuts", [])[:5],
                 "machete_zone_overcuts": q.get("machete_zone_overcuts", {}),
                 "raw_boxes": q["raw_boxes"],
@@ -130,6 +131,11 @@ def audit_project_sc_files(project_dir, only_recent_min=None):
                     )
                 if q.get("dof_open"):
                     vetoes.append(f"SC_OPEN_DOF: `{rel}` has {len(q['dof_open'])} sketch(es) with DOF > 0")
+                if q.get("detached_split_bodies"):
+                    sample = ", ".join(q["detached_split_bodies"][:4])
+                    vetoes.append(
+                        f"SC_DETACHED_SPLIT_BODIES: `{rel}` has {len(q['detached_split_bodies'])} detached/orphan body(ies) ({sample}) silently dropped on STEP export!"
+                    )
                 if q["raw_boxes"] >= 8 or q["patch_named"] >= 4:
                     vetoes.append(f"SC_LATE_PATCH_PILEUP: `{rel}` (raw_boxes={q['raw_boxes']}, patch_named={q['patch_named']})")
                 if q.get("late_joins_after_cuts") or q.get("machete_zone_overcuts"):

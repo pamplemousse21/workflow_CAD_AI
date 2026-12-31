@@ -704,9 +704,11 @@ def inspect_sc_quality(sc_path, parts_count=None):
         return None
     try:
         data = None
+        detached_split_bodies = []
         if zipfile.is_zipfile(sc_path):
             with zipfile.ZipFile(sc_path, "r") as zf:
-                for nm in zf.namelist():
+                znames = zf.namelist()
+                for nm in znames:
                     if nm.endswith(".json") and ("timeline" in nm.lower() or "design" in nm.lower() or "document" in nm.lower() or nm == "model.json"):
                         try:
                             data = json.loads(zf.read(nm).decode("utf-8", errors="ignore"))
@@ -714,6 +716,25 @@ def inspect_sc_quality(sc_path, parts_count=None):
                                 break
                         except Exception:
                             continue
+                # Catch silently detached/split orphan bodies (`<BodyName> (1)`) in SolidCraft's evaluated cache/model.json
+                # even when `body.export` silently drops them from the exported single-solid `.step`!
+                if "cache/model.json" in znames:
+                    try:
+                        cm = json.loads(zf.read("cache/model.json").decode("utf-8", errors="ignore"))
+                        mdl = cm.get("model") if isinstance(cm, dict) else None
+                        if isinstance(mdl, dict):
+                            st = mdl.get("states") or []
+                            mb = mdl.get("model_bodies") or []
+                            last_st = st[-1] if st and isinstance(st[-1], dict) else {}
+                            dup_re = re.compile(r"\s+\(\d+\)$")
+                            for b_ref in (last_st.get("bodies") or []):
+                                b_idx = b_ref[0] if isinstance(b_ref, list) and b_ref else (b_ref if isinstance(b_ref, int) else None)
+                                if isinstance(b_idx, int) and 0 <= b_idx < len(mb) and isinstance(mb[b_idx], dict):
+                                    bn = str(mb[b_idx].get("name") or "")
+                                    if dup_re.search(bn):
+                                        detached_split_bodies.append(bn)
+                    except Exception:
+                        pass
         else:
             with open(sc_path, "r", encoding="utf-8", errors="ignore") as f:
                 raw = f.read()
@@ -864,6 +885,7 @@ def inspect_sc_quality(sc_path, parts_count=None):
             "excess_fix": excess_fix,
             "unconstrained": unconstrained,
             "dof_open": dof_open,
+            "detached_split_bodies": detached_split_bodies,
         }
     except Exception:
         return None
@@ -972,6 +994,12 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
                         if sc_q.get("dof_open"):
                             sample = ", ".join(f"{n}(dof={d})" for n, d in sc_q["dof_open"][:4])
                             errs.append(f"SKETCH_OPEN_DOF ({sample} — 0 DOF exigé sur toutes les esquisses !)")
+                        if sc_q.get("detached_split_bodies"):
+                            sample = ", ".join(sc_q["detached_split_bodies"][:4])
+                            errs.append(
+                                f"SC_DETACHED_SPLIT_BODIES ({len(sc_q['detached_split_bodies'])} corps détaché(s)/orphelin(s) dans .sc : {sample} — "
+                                "ancrer/fusionner dans le solide principal, 0 fragment omis à l'export STEP !)"
+                            )
 
                 # 2. Visual / Surface Audit (mandatory in BOTH full AND fast-track; skipped ONLY if internal_hidden=true)
                 if not part.get("internal_hidden", False):
