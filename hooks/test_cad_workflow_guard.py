@@ -1324,7 +1324,163 @@ def main():
             assert not hits, f"T43f project leak {hits} in {rel}"
         print(f"[PASS] T43 v5.0 Spec Lock/CR Manager, CR Veto, OCCT Extraction/Protrusion & AGENTS.md ({agents_sz} B < 4096 B) OK")
 
-        print("\n=== ALL 43/43 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY & V5.0 SPEC/CR TESTS PASSED ===")
+        # 44. v5.0.2 Real OCCT Captive-Nut Audit (`FLOATING_OR_UNCAPTIVE_NUT_VETO`) & ORPHAN_PRINTED_STEP_NO_NATIVE_SC
+        occt_py44 = None
+        for cand_py in (
+            os.environ.get("CAD_OCCT_PYTHON", ""),
+            "/home/stargate/.cache/tracker-cad-venv/bin/python3",
+            os.path.expanduser("~/.local/share/cad-studio-occt-venv/bin/python"),
+        ):
+            if cand_py and os.path.isfile(cand_py):
+                occt_py44 = cand_py
+                break
+        assert occt_py44 is not None, "T44 requires an OCCT Python interpreter"
+
+        ws44 = os.path.join(tmp, "proj_t44")
+        os.makedirs(os.path.join(ws44, "specs"), exist_ok=True)
+        occt_t44 = "\n".join([
+            "import json, math, os, sys",
+            f"sys.path.insert(0, {scripts_dir!r})",
+            "from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakePrism",
+            "from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut",
+            "from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeFace",
+            "from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs",
+            "from OCP.gp import gp_Pnt, gp_Vec",
+            "import dfa_fastener_access_auditor as dfa",
+            f"d = {ws44!r}",
+            "def wstep(sh, name):",
+            "    p = os.path.join(d, name)",
+            "    wr = STEPControl_Writer()",
+            "    wr.Transfer(sh, STEPControl_AsIs)",
+            "    wr.Write(p)",
+            "    return p",
+            "def make_hex(af, h, z0):",
+            "    rc = (af / 2.0) / math.cos(math.radians(30.0))",
+            "    poly = BRepBuilderAPI_MakePolygon()",
+            "    for k in range(6):",
+            "        a = math.radians(k * 60.0)",
+            "        poly.Add(gp_Pnt(rc * math.cos(a), rc * math.sin(a), z0))",
+            "    poly.Close()",
+            "    f = BRepBuilderAPI_MakeFace(poly.Wire()).Face()",
+            "    return BRepPrimAPI_MakePrism(f, gp_Vec(0, 0, h)).Shape()",
+            "nut = make_hex(5.5, 4.0, 0.0)",
+            "pocket = make_hex(5.75, 4.2, 0.0)",
+            "block = BRepPrimAPI_MakeBox(gp_Pnt(-10, -10, -4.0), gp_Pnt(10, 10, 4.0)).Shape()",
+            "host_ok = BRepAlgoAPI_Cut(block, pocket).Shape()",
+            "tube_raw = BRepPrimAPI_MakeBox(gp_Pnt(-10, -10, 0.0), gp_Pnt(10, 10, 4.0)).Shape()",
+            "host_nofloor = BRepAlgoAPI_Cut(tube_raw, make_hex(5.75, 6.0, -1.0)).Shape()",
+            "nut_p = wstep(nut, 'nut44.step')",
+            "host_ok_p = wstep(host_ok, 'host_ok44.step')",
+            "host_nf_p = wstep(host_nofloor, 'host_nf44.step')",
+            "specs = [",
+            "    {'id':'FloatingNut','nut_step':nut_p,'host_step':host_ok_p,'axis':[0,0,1],'seat_dir':[0,0,-1],'nut_center':[40.0,40.0,2.0],'af_mm':5.5,'height_mm':4.0,'mode':'captive_pocket'},",
+            "    {'id':'NoFloorNut','nut_step':nut_p,'host_step':host_nf_p,'axis':[0,0,1],'seat_dir':[0,0,-1],'af_mm':5.5,'height_mm':4.0,'mode':'captive_pocket'},",
+            "    {'id':'SeatedCaptiveNut','nut_step':nut_p,'host_step':host_ok_p,'axis':[0,0,1],'seat_dir':[0,0,-1],'af_mm':5.5,'height_mm':4.0,'mode':'captive_pocket'},",
+            "]",
+            "rep = dfa.audit_captive_nuts(None, specs)",
+            "r0, r1, r2 = rep['results']",
+            "assert r0['verdict'] == 'VETO' and any('NO_BEARING_SEAT' in e for e in r0['errors']) and any('UNCAPTIVE_NO_ANTIROTATION_WALLS' in e for e in r0['errors']), r0",
+            "assert r1['verdict'] == 'VETO' and any('NO_BEARING_SEAT' in e for e in r1['errors']) and r1['flats_supported'] >= 4, r1",
+            "assert r2['verdict'] == 'PASS' and r2['seat_points_supported'] >= 4 and r2['flats_supported'] >= 4 and r2['clash_mm3'] <= 0.05, r2",
+            "with open(os.path.join(d, 'specs', 'captive_nut_checks.json'), 'w') as f:",
+            "    json.dump([specs[2]], f)",
+            "print('OCCT_T44_OK')",
+        ])
+        p44 = subprocess.run([occt_py44, "-c", occt_t44], capture_output=True, text=True)
+        assert p44.returncode == 0 and "OCCT_T44_OK" in p44.stdout, f"T44a OCCT captive-nut failed: {p44.stdout} {p44.stderr}"
+
+        # Auto-detection of specs/captive_nut_checks.json via CLI
+        dfa_sc = os.path.join(scripts_dir, "dfa_fastener_access_auditor.py")
+        p44_cli = subprocess.run([occt_py44, dfa_sc, "--captive-nut-spec", os.path.join(ws44, "specs", "captive_nut_checks.json")], capture_output=True, text=True)
+        assert p44_cli.returncode == 0 and "[PASS] [CAPTIVE-NUT] SeatedCaptiveNut" in p44_cli.stdout, f"T44b CLI failed: {p44_cli.stdout} {p44_cli.stderr}"
+
+        # ORPHAN_PRINTED_STEP_NO_NATIVE_SC check (strict VETO vs retro-compatible WARN)
+        ws44_n = os.path.join(tmp, "proj_t44_native")
+        os.makedirs(ws44_n, exist_ok=True)
+        with open(os.path.join(ws44_n, "LegacyPart.step"), "w", encoding="utf-8") as f:
+            f.write("ISO-10303-21;")
+        with open(os.path.join(ws44_n, "print_manufacturing_plan.json"), "w", encoding="utf-8") as f:
+            json.dump({"parts": [{"part_id": "LegacyPart", "step_file": "LegacyPart.step", "process": "sla", "build_axis": "+Z"}]}, f)
+        p44_warn = subprocess.run([sys.executable, forensic_sc, "--project", ws44_n], capture_output=True, text=True)
+        assert p44_warn.returncode == 0 and "ORPHAN_PRINTED_STEP_NO_NATIVE_SC" in p44_warn.stdout, f"T44c retro-compat WARN failed: {p44_warn.returncode} {p44_warn.stdout}"
+        p44_veto = subprocess.run([sys.executable, forensic_sc, "--project", ws44_n, "--strict-native"], capture_output=True, text=True)
+        assert p44_veto.returncode == 2 and "ORPHAN_PRINTED_STEP_NO_NATIVE_SC" in p44_veto.stdout, f"T44d strict-native VETO failed: {p44_veto.returncode} {p44_veto.stdout}"
+        print("[PASS] T44 v5.0.2 OCCT Captive-Nut Audit (FLOATING_OR_UNCAPTIVE_NUT_VETO) & ORPHAN_PRINTED_STEP_NO_NATIVE_SC OK")
+
+        # 45. v5.0.2 Global Reusable Hardware Library (`cad_hardware_library.py`) — DIN985 (2 AP214 colors), DIN7991, idempotence, lookup & validate
+        hw_lib_sc = os.path.join(scripts_dir, "cad_hardware_library.py")
+        lib45 = os.path.join(tmp, "hw_lib_t45")
+        p45_n = subprocess.run([occt_py44, hw_lib_sc, "generate", "--lib-dir", lib45, "--standard", "DIN985", "--thread", "M3", "--material", "A4", "--supplier", "CergyVis", "--json"], capture_output=True, text=True)
+        assert p45_n.returncode == 0, f"T45a DIN985 generate failed: {p45_n.stdout} {p45_n.stderr}"
+        gn = json.loads(p45_n.stdout)
+        assert gn["status"] == "GENERATED" and os.path.isfile(gn["step_path"]), gn
+        # Idempotence check
+        p45_n2 = subprocess.run([occt_py44, hw_lib_sc, "generate", "--lib-dir", lib45, "--standard", "DIN985", "--thread", "M3", "--material", "A4", "--json"], capture_output=True, text=True)
+        assert p45_n2.returncode == 0 and json.loads(p45_n2.stdout)["status"] == "REUSED", f"T45b idempotence failed: {p45_n2.stdout}"
+        # DIN7991 M3x12
+        p45_s = subprocess.run([occt_py44, hw_lib_sc, "generate", "--lib-dir", lib45, "--standard", "DIN7991", "--thread", "M3", "--length", "12", "--material", "A4", "--supplier", "CergyVis", "--json"], capture_output=True, text=True)
+        assert p45_s.returncode == 0 and json.loads(p45_s.stdout)["status"] == "GENERATED", f"T45c DIN7991 failed: {p45_s.stdout} {p45_s.stderr}"
+        # Lookup hit & miss (works with plain python3 too!)
+        p45_lk_ok = subprocess.run([sys.executable, hw_lib_sc, "lookup", "--lib-dir", lib45, "--standard", "DIN985", "--thread", "M3"], capture_output=True, text=True)
+        assert p45_lk_ok.returncode == 0 and p45_lk_ok.stdout.strip() == gn["step_path"], f"T45d lookup hit failed: {p45_lk_ok.stdout}"
+        p45_lk_miss = subprocess.run([sys.executable, hw_lib_sc, "lookup", "--lib-dir", lib45, "--standard", "DIN985", "--thread", "M5"], capture_output=True, text=True)
+        assert p45_lk_miss.returncode == 1, f"T45d lookup miss should exit 1: {p45_lk_miss.returncode}"
+        # Validate
+        p45_val = subprocess.run([occt_py44, hw_lib_sc, "validate", "--lib-dir", lib45, "--json"], capture_output=True, text=True)
+        assert p45_val.returncode == 0 and json.loads(p45_val.stdout)["verdict"] == "PASS", f"T45e validate failed: {p45_val.stdout} {p45_val.stderr}"
+        # Verify 2 distinct AP214 colors (stainless #cfd6de + PA66 blue #1e6bd6) via STEPCAFControl_Reader
+        color_chk = "\n".join([
+            "from OCP.TDocStd import TDocStd_Document",
+            "from OCP.TCollection import TCollection_ExtendedString",
+            "from OCP.XCAFDoc import XCAFDoc_DocumentTool",
+            "from OCP.STEPCAFControl import STEPCAFControl_Reader",
+            "from OCP.TDF import TDF_LabelSequence",
+            "from OCP.Quantity import Quantity_Color",
+            "import re",
+            f"p = {gn['step_path']!r}",
+            "txt = open(p).read()",
+            "rgbs = re.findall(r\"COLOUR_RGB\\([^,]*,([0-9.eE+-]+),([0-9.eE+-]+),([0-9.eE+-]+)\\)\", txt)",
+            "cols = {(round(float(r), 2), round(float(g), 2), round(float(b), 2)) for r, g, b in rgbs}",
+            "assert len(cols) >= 2, f'expected >= 2 AP214 colors, got {cols}'",
+            "has_inox = any(abs(r-0.81)<0.03 and abs(g-0.84)<0.03 and abs(b-0.87)<0.03 for r,g,b in cols)",
+            "has_blue = any(abs(r-0.12)<0.03 and abs(g-0.42)<0.03 and abs(b-0.84)<0.03 for r,g,b in cols)",
+            "assert has_inox and has_blue, f'missing inox or blue PA66 color: {cols}'",
+            "doc = TDocStd_Document(TCollection_ExtendedString('MDTV-XCAF'))",
+            "rd = STEPCAFControl_Reader()",
+            "rd.SetColorMode(True)",
+            "assert rd.ReadFile(p) == 1",
+            "rd.Transfer(doc)",
+            "ct = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())",
+            "cl = TDF_LabelSequence()",
+            "ct.GetColors(cl)",
+            "assert cl.Length() >= 2, f'XCAF readback colors={cl.Length()}'",
+            "print('COLORS_T45_OK', len(cols), cl.Length())",
+        ])
+        p45_col = subprocess.run([occt_py44, "-c", color_chk], capture_output=True, text=True)
+        assert p45_col.returncode == 0 and "COLORS_T45_OK" in p45_col.stdout, f"T45f AP214 color check failed: {p45_col.stdout} {p45_col.stderr}"
+        # Zero project leaks in v5.0.2 files + AGENTS.md < 4096 B
+        v502_files = (
+            "rules/AGENTS.md",
+            "scripts/cad_hardware_library.py",
+            "scripts/dfa_fastener_access_auditor.py",
+            "scripts/run_cad_gates.py",
+            "scripts/cad_forensic_audit.py",
+            "agents/cad-expert-fasteners-hardware.md",
+            "agents/cad-expert-dfa-assembly-bom.md",
+            "agents/cad-master-orchestrator.md",
+            "agents/cad-redteam-auditor.md",
+            "agents/cad-workflow-retrospective.md",
+            "skills/cad-cots-reconstruction/SKILL.md",
+            "skills/cad-engineering-pipeline/SKILL.md",
+        )
+        for rel in v502_files:
+            txt_v = open(os.path.join(plugin_root, rel), encoding="utf-8").read()
+            hits_v = [tok for tok in leak_tokens if tok in txt_v]
+            assert not hits_v, f"T45g project leak {hits_v} in {rel}"
+        assert os.path.getsize(os.path.join(plugin_root, "rules", "AGENTS.md")) < 4096
+        print("[PASS] T45 v5.0.2 Global Hardware Library (DIN985 2 AP214 colors, DIN7991, idempotence, lookup, validate) OK")
+
+        print("\n=== ALL 45/45 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR & V5.0.2 CAPTIVE-NUT/HW-LIB TESTS PASSED ===")
 
 
 if __name__ == "__main__":

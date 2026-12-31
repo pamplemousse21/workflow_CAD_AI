@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.6.0
+CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.7.0
 ==================================================================
 100 % domain-agnostic executable quality gate runner for ANY mechanical/hardware CAD
 project (robotics, enclosures, mechanisms, aerospace, CNC, FDM/SLA). Ensures NO gate is
@@ -349,10 +349,106 @@ def _dfa_item_cache_key(project_dir, kind, item, dfa_code_sha, file_sha_memo):
     return h.hexdigest()
 
 
+def _find_specs_json(project_dir, filename):
+    cur = os.path.abspath(project_dir)
+    for root in (cur, os.path.dirname(cur)):
+        fp = os.path.join(root, "specs", filename)
+        if os.path.isfile(fp):
+            return fp
+    return None
+
+
+def audit_orphan_printed_steps(project_dir, parts=None):
+    """
+    Detect printed/machined parts listed in `print_manufacturing_plan.json` that lack
+    a corresponding native SolidCraft `.sc` source file (`ORPHAN_PRINTED_STEP_NO_NATIVE_SC`).
+    Returns `(orphans, checked_count)`.
+    """
+    if parts is None:
+        _, loaded_parts, err = load_plan_parts(project_dir)
+        if err or not loaded_parts:
+            return [], 0
+        parts = loaded_parts
+    if not parts:
+        return [], 0
+
+    exempt_procs = {"cots", "purchased", "commercial", "bought", "assembly", "virtual"}
+    skip_dirs = {".git", "__pycache__", "node_modules", "COTS", "COTS_Extracted", "OpenFOAM", "scratch", "tmp"}
+    sc_stems = {}
+    for dirpath, dirnames, filenames in os.walk(project_dir):
+        dirnames[:] = [d for d in dirnames if d not in skip_dirs and not d.startswith(".")]
+        for fn in filenames:
+            if fn.lower().endswith(".sc") and ".bak" not in fn.lower():
+                stem = os.path.splitext(fn)[0].lower()
+                sc_stems.setdefault(stem, []).append(os.path.join(dirpath, fn))
+
+    orphans = []
+    checked = 0
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if part.get("is_cots", False) or str(part.get("origin") or "").lower() == "cots":
+            continue
+        proc = str(part.get("process") or "sla").lower().strip()
+        if proc in exempt_procs:
+            continue
+        checked += 1
+        pid = str(part.get("part_id") or "")
+        step_file = str(part.get("step_file") or "")
+        explicit_sc = part.get("native_sc") or part.get("sc_file")
+        if explicit_sc:
+            sc_abs = explicit_sc if os.path.isabs(explicit_sc) else os.path.abspath(os.path.join(project_dir, explicit_sc))
+            if os.path.isfile(sc_abs):
+                continue
+            orphans.append({
+                "part_id": pid,
+                "step_file": step_file,
+                "process": proc,
+                "expected_native_sc": explicit_sc,
+                "reason": "EXPLICIT_NATIVE_SC_MISSING",
+            })
+            continue
+        step_stem = os.path.splitext(os.path.basename(step_file))[0].lower()
+        pid_stem = pid.lower()
+        if (step_stem and step_stem in sc_stems) or (pid_stem and pid_stem in sc_stems):
+            continue
+        orphans.append({
+            "part_id": pid,
+            "step_file": step_file,
+            "process": proc,
+            "expected_native_sc": f"{os.path.splitext(os.path.basename(step_file))[0] or pid}.sc",
+            "reason": "NO_MATCHING_NATIVE_SC",
+        })
+    return orphans, checked
+
+
 def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=None, dfa_jobs=4, use_cache=True):
     manifest_path = os.path.join(project_dir, "dfa_joints_manifest.json")
-    print("\n=== [GATE 2/4] DFA Fastener Insertion, Open-Air Driver Corridor & 6-DOF Retention (Cache SHA-256) ===")
+    captive_spec_path = _find_specs_json(project_dir, "captive_nut_checks.json")
+    ext_spec_path = _find_specs_json(project_dir, "extraction_checks.json")
+    fast_spec_path = _find_specs_json(project_dir, "fastener_checks.json")
+    extra_spec_args = []
+    if captive_spec_path:
+        extra_spec_args.extend(["--captive-nut-spec", captive_spec_path])
+    if ext_spec_path:
+        extra_spec_args.extend(["--extraction-spec", ext_spec_path])
+    if fast_spec_path:
+        extra_spec_args.extend(["--fastener-spec", fast_spec_path])
+
+    print("\n=== [GATE 2/4] DFA Fastener Insertion, Open-Air Driver Corridor, Captive-Nut & 6-DOF Retention (Cache SHA-256) ===")
     if not os.path.exists(manifest_path):
+        if extra_spec_args:
+            p = subprocess.run(occt_cmd(DFA_SCRIPT, *extra_spec_args), env=occt_env(), capture_output=True, text=True)
+            for ln in p.stdout.splitlines():
+                print("  " + ln)
+            ok = p.returncode == 0
+            if not ok and p.stderr.strip():
+                print("  STDERR:", p.stderr.strip()[:600])
+            if require_dfa:
+                print(f"  [VETO] Manifeste DFA obligatoire manquant : {manifest_path}")
+                return False, {"status": "VETO", "reason": "missing dfa_joints_manifest.json", "spec_rc": p.returncode}
+            print(f"  -> GATE 2 VERDICT: {'PASS' if ok else 'VETO'} (specs-only, captive_nut={bool(captive_spec_path)})")
+            return ok, {"status": "PASS" if ok else "VETO", "mode": "specs_only", "captive_nut_spec": captive_spec_path}
         if require_dfa:
             print(f"  [VETO] Manifeste DFA obligatoire manquant : {manifest_path}")
             return False, {"status": "VETO", "reason": "missing dfa_joints_manifest.json"}
@@ -547,6 +643,15 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
         print(f"  [CACHE SHA-256 DFA] {cached_hits}/{len(all_items)} contrôle(s) inchangé(s) validé(s) via cache SHA-256 ; {len(pending_items)} à auditer.")
 
     if not pending_items:
+        if extra_spec_args:
+            p = subprocess.run(occt_cmd(DFA_SCRIPT, *extra_spec_args), env=occt_env(), capture_output=True, text=True)
+            for ln in p.stdout.splitlines():
+                print("  " + ln)
+            if p.returncode != 0:
+                if p.stderr.strip():
+                    print("  STDERR:", p.stderr.strip()[:600])
+                print(f"  -> GATE 2 VERDICT: VETO (specs check failed, rc={p.returncode})")
+                return False, {"status": "VETO", "total": len(all_items), "cached": cached_hits, "audited": 0, "reason": "spec_check_veto"}
         print(f"  -> GATE 2 VERDICT: PASS ({len(all_items)}/{len(all_items)} PASS, {cached_hits} cache SHA-256)")
         return True, {"status": "PASS", "total": len(all_items), "cached": cached_hits, "audited": 0}
 
@@ -588,7 +693,10 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
         with open(sp_path, "w", encoding="utf-8") as f:
             json.dump(sdata, f)
         try:
-            p = subprocess.run(occt_cmd(DFA_SCRIPT, "--manifest", sp_path, "--json", out_path), env=occt_env(), capture_output=True, text=True)
+            cmd = occt_cmd(DFA_SCRIPT, "--manifest", sp_path, "--json", out_path)
+            if si == 0 and extra_spec_args:
+                cmd.extend(extra_spec_args)
+            p = subprocess.run(cmd, env=occt_env(), capture_output=True, text=True)
             passed_ids = set()
             if os.path.exists(out_path):
                 try:
@@ -1105,11 +1213,12 @@ def write_certification_receipt(project_dir, audited_parts, mode):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.6.0 (DFM + DFA + COTS + CR Lock + Reviews + Fast-Track)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.7.0 (DFM + DFA + Captive-Nut + COTS + CR Lock + Native .sc + Reviews + Fast-Track)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
     parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
     parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
     parser.add_argument("--require-reviews", action="store_true", help="VETO if cad_review_ledger.json is missing, stale (SHA-256 mismatch), or lacks independent receipts + Agent #17")
+    parser.add_argument("--strict-native", action="store_true", help="VETO if any printed/machined part in print_manufacturing_plan.json lacks a native .sc source file")
     parser.add_argument("--fast-track", action="store_true", help="Fast-Track Retouche Gate (~60 s on modified part(s)): DFM strict + SHA-256 visual_surface + Agent #17 retrospective")
     parser.add_argument("--jobs", type=int, default=smart_default_jobs(), help="Parallel workers for Gate 1 DFM & Gate 2 DFA shards (auto-scaled to CPU & MemAvailable, up to 12)")
     parser.add_argument("--no-cache", action="store_true", help="Disable SHA-256 DFM & DFA caches and force cold re-audit of all parts/joints")
@@ -1162,16 +1271,31 @@ def main():
     )
 
     ok_cr, r_cr = run_change_requests_gate(project_dir)
-    all_ok = ok1 and ok2 and ok3 and ok4 and ok_cr
+
+    orphans, n_checked_native = audit_orphan_printed_steps(project_dir, parts)
+    specs_root_present = cad_spec_manager.find_specs_root(project_dir) is not None
+    ok_native = True
+    r_native = {"status": "PASS", "checked": n_checked_native, "orphans": orphans}
+    if orphans:
+        sample = ", ".join(f"{o['part_id']}({o['expected_native_sc']})" for o in orphans[:6])
+        if args.strict_native or specs_root_present:
+            ok_native = False
+            r_native["status"] = "ORPHAN_PRINTED_STEP_NO_NATIVE_SC"
+            print(f"\n  [VETO] ORPHAN_PRINTED_STEP_NO_NATIVE_SC: {len(orphans)}/{n_checked_native} pièce(s) imprimée(s)/usinée(s) sans source .sc native : {sample}")
+        else:
+            r_native["status"] = "WARN"
+            print(f"\n  [WARN] ORPHAN_PRINTED_STEP_NO_NATIVE_SC: {len(orphans)}/{n_checked_native} pièce(s) sans .sc native détectée : {sample} (utilisez --strict-native ou specs/ pour bloquer)")
+
+    all_ok = ok1 and ok2 and ok3 and ok4 and ok_cr and ok_native
     if all_ok and (args.require_reviews or args.fast_track) and parts:
         write_certification_receipt(project_dir, parts, "full" if args.require_reviews else "fast_track")
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.6.0",
+        "version": "2.7.0",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
-        "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4, "change_requests": r_cr},
+        "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4, "change_requests": r_cr, "native_sc": r_native},
     }
     if args.print_hashes and parts:
         hashes_out = {}
@@ -1186,7 +1310,7 @@ def main():
             json.dump(summary, f, indent=2)
 
     print("\n============================================================")
-    print(f"UNIFIED CAD GATES VERDICT: {summary['verdict']} (DFM={r1['status']} | DFA={r2['status']} | COTS={r3['status']} | REVIEWS={r4['status']} | CR={r_cr['status']})")
+    print(f"UNIFIED CAD GATES VERDICT: {summary['verdict']} (DFM={r1['status']} | DFA={r2['status']} | COTS={r3['status']} | REVIEWS={r4['status']} | CR={r_cr['status']} | NATIVE={r_native['status']})")
     if not all_ok:
         print("------------------------------------------------------------")
         print("[PROTOCOLE OBLIGATOIRE SUR VETO — ZÉRO COUP DE MACHETTE / CORRECTIF DU CORRECTIF]")

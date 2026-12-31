@@ -13,6 +13,8 @@ Ce skill s'active dès qu'un assemblage nécessite un **composant du commerce (C
 
 ---
 
+> **RÈGLE `LOOKUP-FIRST` VISSERIE / ÉCROUS / JOINTS (`v5.0.2`)** : Avant toute modélisation d'une vis, d'un écrou, d'une rondelle ou d'un joint torique standard, exécuter **`cad_hardware_library.py lookup`** dans la bibliothèque globale **`~/.gemini/config/cad-library/fasteners/`** (`EXIT 0` → réutiliser le STEP existant). **INTERDICTION** de les recréer à la volée : si absent (`EXIT 1`), générer **UNE SEULE FOIS** via `cad_hardware_library.py generate` (vrai profil ISO/DIN + couleurs AP214 inox/12.9/EPDM + bague nylon PA66 bleue séparée pour `DIN985` + réf. fournisseur en stock).
+
 ## Phase 1 — Enquête Documentaire & Métrologique Exhaustive
 1. **Recherche multi-sources obligatoire (`search_web` + `browser` si galeries/PDF dynamiques)** :
    - **Datasheet & Plan coté officiel constructeur** (`*Drawing.PDF`, `*DataSheet.PDF`, fiches techniques 2D) : dimensions hors-tout (`L × W × H` ou `Ø × L`), tolérances, entraxes et diamètres exacts de fixation, déports d'axes/arbres, normes de filetage/cannelures, masse réelle ;

@@ -752,7 +752,7 @@ def _load_spec_items(cfg_path):
     if isinstance(data, list):
         return data
     if isinstance(data, dict):
-        for key in ("checks", "items", "extraction_paths", "fasteners"):
+        for key in ("checks", "items", "extraction_paths", "fasteners", "captive_nuts", "nuts"):
             if isinstance(data.get(key), list):
                 return data[key]
     raise ValueError(f"Invalid spec JSON format in {cfg_path}: expected list or dict with 'checks' list")
@@ -1000,6 +1000,321 @@ def audit_fastener_protrusion(fasteners_cfg_path, shape_cache=None):
     }
 
 
+def _raw_occt_shape(sh):
+    """Extract raw OCP TopoDS_Shape from an occt_backend Shape wrapper or return as-is."""
+    return getattr(sh, "_shape", sh)
+
+
+def _ensure_wrapped_shape(sh):
+    """Wrap raw OCP TopoDS_Shape in occt_backend.Shape when available."""
+    if hasattr(sh, "BoundBox") and hasattr(sh, "common"):
+        return sh
+    try:
+        from occt_backend import _Shape as _BS
+        return _BS(sh)
+    except Exception:
+        try:
+            from occt_backend import Shape as _BS
+            return _BS(sh)
+        except Exception:
+            return sh
+
+
+def _point_in_solids(pt_vec, host_solids, tol=1e-4):
+    """Classify a 3D point against a list of OCCT host solids via BRepClass3d_SolidClassifier."""
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+    from OCP.gp import gp_Pnt
+
+    px, py, pz = float(pt_vec.x), float(pt_vec.y), float(pt_vec.z)
+    gp_pt = gp_Pnt(px, py, pz)
+    pad = max(tol, 0.02)
+    for sol_w, sol_raw, bb in host_solids:
+        if (
+            px < bb.XMin - pad or px > bb.XMax + pad
+            or py < bb.YMin - pad or py > bb.YMax + pad
+            or pz < bb.ZMin - pad or pz > bb.ZMax + pad
+        ):
+            continue
+        clf = BRepClass3d_SolidClassifier(sol_raw, gp_pt, tol)
+        st = clf.State()
+        if st == TopAbs_IN or st == TopAbs_ON:
+            return True
+    return False
+
+
+def _prepare_host_solid_records(host_shape):
+    """Return list of (wrapped_solid, raw_occt_solid, bound_box) for fast point classification & clash."""
+    sh_w = _ensure_wrapped_shape(host_shape)
+    sols = sh_w.Solids if len(sh_w.Solids) > 1 else [sh_w]
+    recs = []
+    for sol in sols:
+        recs.append((sol, _raw_occt_shape(sol), sol.BoundBox))
+    return sh_w, recs
+
+
+def _resolve_host_shape_for_nut(item, idx, host_shapes, cfg_dir, shape_cache):
+    """Resolve host shape(s) from caller-provided `host_shapes` mapping/list/shape or `host_step`."""
+    if host_shapes is not None:
+        if isinstance(host_shapes, dict):
+            for key in (item.get("host_id"), item.get("host_step"), item.get("id")):
+                if key is not None and key in host_shapes:
+                    return host_shapes[key]
+            if len(host_shapes) == 1:
+                return next(iter(host_shapes.values()))
+        elif isinstance(host_shapes, (list, tuple)):
+            if len(host_shapes) == 1:
+                return host_shapes[0]
+            if idx < len(host_shapes):
+                return host_shapes[idx]
+        else:
+            return host_shapes
+
+    if item.get("host_steps"):
+        paths = [_resolve_spec_step_path(p, cfg_dir or os.getcwd()) for p in item["host_steps"]]
+        return load_compound(paths, shape_cache)
+    if item.get("host_step"):
+        hp = _resolve_spec_step_path(item["host_step"], cfg_dir or os.getcwd())
+        return load_step_cached(hp, shape_cache)
+    raise ValueError(f"No host shape or host_step provided for captive nut '{item.get('id', idx)}'")
+
+
+def audit_captive_nuts(host_shapes, nut_specs, cfg_dir=None, shape_cache=None):
+    """
+    Deterministic OCCT captive-nut retention & bearing-seat auditor (v1.7.0).
+    Detects floating, bottomless, uncaptive (spinning) or clashing nuts:
+      a) Bearing seat (`seat_dir`): 6 ring points (r = 0.40*af..0.48*af, strictly inside hex flat)
+         probed along `seat_dir` from 0.05..max_seat_gap_mm via BRepClass3d_SolidClassifier.
+         Requires >= 4/6 points supported; otherwise VETO FLOATING_OR_UNCAPTIVE_NUT [NO_BEARING_SEAT].
+      b) Anti-rotation walls (6 hex sectors): 12 radial rays (every 30 deg at mid-height) probed
+         from r = af/2 + 0.02 to af/2 + max_wall_gap_mm (step 0.10 mm).
+         Groups into 6 sectors of 60 deg; requires >= min_flats_supported (default 4/6).
+         Otherwise VETO FLOATING_OR_UNCAPTIVE_NUT [UNCAPTIVE_NO_ANTIROTATION_WALLS].
+      c) Nut/host clash: when `nut_step` is supplied, checks vol(Common(nut, host)) <= max_clash_mm3
+         (default 0.05 mm3 for `captive_pocket`, 1.5 mm3 for `press_fit`).
+    """
+    if shape_cache is None:
+        shape_cache = {}
+    if cfg_dir is None:
+        cfg_dir = os.getcwd()
+    if isinstance(nut_specs, dict):
+        for k in ("checks", "items", "captive_nuts", "nuts"):
+            if isinstance(nut_specs.get(k), list):
+                nut_specs = nut_specs[k]
+                break
+
+    results = []
+    veto_count = 0
+
+    for idx, item in enumerate(nut_specs or []):
+        nid = str(item.get("id") or item.get("name") or f"captive_nut_{idx}")
+        mode = str(item.get("mode") or "captive_pocket").strip().lower()
+        errors = []
+        seat_supported = 0
+        seat_min_gap = None
+        flats_supported = 0
+        sector_gaps = [None] * 6
+        clash_vol = None
+
+        try:
+            host_raw = _resolve_host_shape_for_nut(item, idx, host_shapes, cfg_dir, shape_cache)
+            if isinstance(host_raw, (list, tuple)):
+                host_w = Part.makeCompound([_ensure_wrapped_shape(h) for h in host_raw])
+            else:
+                host_w = _ensure_wrapped_shape(host_raw)
+            host_w, host_recs = _prepare_host_solid_records(host_w)
+
+            axis_u, u_vec, v_vec = make_ortho_basis(item.get("axis", [0, 0, 1]))
+            seat_u = unit_vec(item.get("seat_dir", [axis_u.x, axis_u.y, axis_u.z]))
+            max_wall_gap = float(item.get("max_wall_gap_mm", 0.65))
+            max_seat_gap = float(item.get("max_seat_gap_mm", 0.35))
+            min_flats = int(item.get("min_flats_supported", 4))
+            default_clash = 1.5 if mode == "press_fit" else 0.05
+            max_clash = float(item.get("max_clash_mm3", default_clash))
+
+            nut_sh = None
+            if item.get("nut_step"):
+                nut_path = _resolve_spec_step_path(item["nut_step"], cfg_dir)
+                nut_sh = load_step_cached(nut_path, shape_cache)
+
+            if item.get("nut_center") is not None:
+                center = App.Vector(*[float(c) for c in item["nut_center"]])
+            elif nut_sh is not None:
+                center = nut_sh.BoundBox.Center
+            else:
+                raise ValueError(f"Captive nut '{nid}' requires either `nut_step` or `nut_center`")
+
+            if item.get("af_mm") is not None:
+                af_mm = float(item["af_mm"])
+            elif nut_sh is not None:
+                # Infer approximate across-flats from bbox extents perpendicular to axis
+                nbb = nut_sh.BoundBox
+                exts = [
+                    (abs(axis_u.x), nbb.XLength),
+                    (abs(axis_u.y), nbb.YLength),
+                    (abs(axis_u.z), nbb.ZLength),
+                ]
+                perp = [ext for comp, ext in exts if comp < 0.7]
+                af_mm = min(perp) if perp else 5.5
+            else:
+                raise ValueError(f"Captive nut '{nid}' requires `af_mm` when `nut_step` is absent")
+
+            if item.get("height_mm") is not None:
+                height_mm = float(item["height_mm"])
+            elif nut_sh is not None:
+                nbb = nut_sh.BoundBox
+                corners = [
+                    App.Vector(x, y, z)
+                    for x in (nbb.XMin, nbb.XMax)
+                    for y in (nbb.YMin, nbb.YMax)
+                    for z in (nbb.ZMin, nbb.ZMax)
+                ]
+                projs = [c.dot(axis_u) for c in corners]
+                height_mm = max(projs) - min(projs)
+            else:
+                raise ValueError(f"Captive nut '{nid}' requires `height_mm` when `nut_step` is absent")
+
+            if af_mm <= 0.0 or height_mm <= 0.0:
+                raise ValueError(f"Invalid nut dimensions for '{nid}': af_mm={af_mm}, height_mm={height_mm}")
+
+            # (a) Bearing seat check: 6 ring points strictly inside hex flat (< 0.50*af) probed along seat_dir
+            if nut_sh is not None and abs(seat_u.dot(axis_u)) < 0.9:
+                face_proj = _max_projection_along_axis(nut_sh, seat_u)
+                face_center = center + seat_u * (face_proj - center.dot(seat_u))
+            else:
+                face_center = center + seat_u * (height_mm * 0.5)
+
+            seat_r_list = (0.40 * af_mm, 0.45 * af_mm, 0.48 * af_mm)
+            seat_depths = []
+            d_cur = 0.05
+            while d_cur < max_seat_gap - 1e-6:
+                seat_depths.append(round(d_cur, 4))
+                d_cur += 0.05
+            seat_depths.append(round(max(0.05, max_seat_gap), 4))
+
+            # Build ring basis perpendicular to seat_u
+            _, su, sv = make_ortho_basis([seat_u.x, seat_u.y, seat_u.z])
+            seat_gaps = []
+            for k in range(6):
+                ang = math.radians(k * 60.0)
+                radial_dir = su * math.cos(ang) + sv * math.sin(ang)
+                found_d = None
+                for d_off in seat_depths:
+                    for sr in seat_r_list:
+                        probe = face_center + radial_dir * sr + seat_u * d_off
+                        if _point_in_solids(probe, host_recs, tol=0.015):
+                            found_d = d_off
+                            break
+                    if found_d is not None:
+                        break
+                if found_d is not None:
+                    seat_supported += 1
+                    seat_gaps.append(found_d)
+            if seat_gaps:
+                seat_min_gap = round(min(seat_gaps), 4)
+            if seat_supported < 4:
+                errors.append(
+                    f"FLOATING_OR_UNCAPTIVE_NUT [NO_BEARING_SEAT]: {nid} has only {seat_supported}/6 bearing-seat "
+                    f"points supported within {max_seat_gap:.2f} mm along seat_dir (need >= 4/6)!"
+                )
+
+            # (b) Anti-rotation walls check: 12 rays every 30 deg at mid-height grouped into 6 sectors
+            r_start = af_mm * 0.5 + 0.02
+            r_end = af_mm * 0.5 + max_wall_gap
+            radii = []
+            r_cur = r_start
+            while r_cur < r_end - 1e-6:
+                radii.append(round(r_cur, 4))
+                r_cur += 0.10
+            if r_end >= r_start - 1e-6:
+                radii.append(round(max(r_start, r_end), 4))
+
+            hex_u, hex_v = u_vec, v_vec
+            if item.get("hex_flat_dir") is not None:
+                fd = App.Vector(*[float(x) for x in item["hex_flat_dir"]])
+                fd = fd - axis_u * fd.dot(axis_u)
+                if fd.Length > 1e-6:
+                    fd.normalize()
+                    hex_u = fd
+                    hex_v = axis_u.cross(hex_u)
+                    hex_v.normalize()
+
+            for sec in range(6):
+                best_gap = None
+                for sub_k in (0, 1):
+                    ang = math.radians(sec * 60.0 + sub_k * 30.0)
+                    r_dir = hex_u * math.cos(ang) + hex_v * math.sin(ang)
+                    for rr in radii:
+                        probe = center + r_dir * rr
+                        if _point_in_solids(probe, host_recs, tol=0.015):
+                            gap = rr - af_mm * 0.5
+                            if best_gap is None or gap < best_gap:
+                                best_gap = gap
+                            break
+                if best_gap is not None:
+                    flats_supported += 1
+                    sector_gaps[sec] = round(best_gap, 4)
+
+            if flats_supported < min_flats:
+                errors.append(
+                    f"FLOATING_OR_UNCAPTIVE_NUT [UNCAPTIVE_NO_ANTIROTATION_WALLS]: {nid} has only "
+                    f"{flats_supported}/6 hex sectors retained within {max_wall_gap:.2f} mm (need >= {min_flats}/6)!"
+                )
+
+            # (c) Nut / host OCCT collision check (when nut_step is supplied)
+            if nut_sh is not None:
+                nut_sols = nut_sh.Solids if len(nut_sh.Solids) > 1 else [nut_sh]
+                clash_vol = 0.0
+                for nsol in nut_sols:
+                    nbb = nsol.BoundBox
+                    for hsol_w, _, hbb in host_recs:
+                        if nbb.intersect(hbb):
+                            clash_vol += nsol.common(hsol_w).Volume
+                if clash_vol > max_clash:
+                    errors.append(
+                        f"FLOATING_OR_UNCAPTIVE_NUT [NUT_HOST_CLASH]: {nid} ({mode}) collides with host "
+                        f"by {clash_vol:.4f} mm3 (> {max_clash:.4f} mm3)!"
+                    )
+        except FileNotFoundError as exc:
+            errors.append(f"MISSING_STEP_FILE: {exc}")
+        except (KeyError, ValueError) as exc:
+            errors.append(f"INVALID_CAPTIVE_NUT_SPEC: {exc}")
+
+        verdict = "PASS" if not errors else "VETO"
+        if verdict != "PASS":
+            veto_count += 1
+        results.append({
+            "id": nid,
+            "mode": mode,
+            "verdict": verdict,
+            "seat_points_supported": seat_supported,
+            "seat_points_total": 6,
+            "seat_min_gap_mm": seat_min_gap,
+            "flats_supported": flats_supported,
+            "flats_total": 6,
+            "sector_gaps_mm": sector_gaps,
+            "clash_mm3": round(clash_vol, 4) if clash_vol is not None else None,
+            "errors": errors,
+        })
+
+    return {
+        "verdict": "PASS" if veto_count == 0 else "VETO",
+        "total": len(results),
+        "passed": len(results) - veto_count,
+        "vetos": veto_count,
+        "results": results,
+    }
+
+
+def audit_captive_nuts_from_spec(captive_cfg_path, shape_cache=None):
+    cfg_abs = os.path.abspath(captive_cfg_path)
+    cfg_dir = os.path.dirname(cfg_abs)
+    items = _load_spec_items(cfg_abs)
+    rep = audit_captive_nuts(None, items, cfg_dir=cfg_dir, shape_cache=shape_cache)
+    rep["spec_file"] = cfg_abs
+    return rep
+
+
 def _matches_filter(item, patterns):
     if not patterns:
         return True
@@ -1008,19 +1323,21 @@ def _matches_filter(item, patterns):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision, Connector-First, Extraction-Path, Protrusion & 6-DOF Auditor v1.6.0")
+    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision, Connector-First, Extraction-Path, Protrusion, Captive-Nut & 6-DOF Auditor v1.7.0")
     parser.add_argument("--manifest", default=None, help="Path to JSON manifest describing joints, subassembly_sweeps, mechanism_chains, and assembly_all_pairs")
     parser.add_argument("--extraction-spec", default=None, help="Optional JSON spec for straight-line extraction path checks (auto-detected if <workspace>/specs/extraction_checks.json exists)")
     parser.add_argument("--fastener-spec", default=None, help="Optional JSON spec for outer-skin fastener protrusion checks (auto-detected if <workspace>/specs/fastener_checks.json exists)")
+    parser.add_argument("--captive-nut-spec", default=None, help="Optional JSON spec for captive-nut bearing-seat & anti-rotation checks (auto-detected if <workspace>/specs/captive_nut_checks.json exists)")
     parser.add_argument("--filter", default=None, help="Optional comma-separated case-insensitive ID/path filter for fast targeted checks (not for full certification)")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON output report path")
     args = parser.parse_args()
 
-    if not args.manifest and not args.extraction_spec and not args.fastener_spec:
-        parser.error("at least one of --manifest, --extraction-spec, or --fastener-spec is required")
+    if not args.manifest and not args.extraction_spec and not args.fastener_spec and not args.captive_nut_spec:
+        parser.error("at least one of --manifest, --extraction-spec, --fastener-spec, or --captive-nut-spec is required")
 
     manifest_path = os.path.abspath(args.manifest) if args.manifest else None
-    base_dir = os.path.dirname(manifest_path) if manifest_path else os.path.dirname(os.path.abspath(args.extraction_spec or args.fastener_spec))
+    ref_path = manifest_path or os.path.abspath(args.extraction_spec or args.fastener_spec or args.captive_nut_spec)
+    base_dir = os.path.dirname(ref_path)
     manifest = {}
     if manifest_path:
         with open(manifest_path, "r", encoding="utf-8") as f:
@@ -1028,6 +1345,7 @@ def main():
 
     ext_spec_path = os.path.abspath(args.extraction_spec) if args.extraction_spec else _auto_find_specs_file(base_dir, "extraction_checks.json")
     fast_spec_path = os.path.abspath(args.fastener_spec) if args.fastener_spec else _auto_find_specs_file(base_dir, "fastener_checks.json")
+    nut_spec_path = os.path.abspath(args.captive_nut_spec) if args.captive_nut_spec else _auto_find_specs_file(base_dir, "captive_nut_checks.json")
 
     filter_patterns = [p.strip().lower() for p in (args.filter or "").split(",") if p.strip()]
     shape_cache = {}
@@ -1043,7 +1361,7 @@ def main():
     asms = [a for a in manifest.get("assembly_all_pairs", []) if _matches_filter(a, filter_patterns)]
     hconns = [h for h in manifest.get("harness_connector_sweeps", []) if _matches_filter(h, filter_patterns)]
     filt_tag = f" [FILTERED: {','.join(filter_patterns)}]" if filter_patterns else ""
-    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS, EXTRACTION, PROTRUSION & CONNECTOR-FIRST AUDITOR v1.6.0{filt_tag} ===")
+    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS, EXTRACTION, PROTRUSION, CAPTIVE-NUT & CONNECTOR-FIRST AUDITOR v1.7.0{filt_tag} ===")
     print(f"Manifest: {manifest_path or '<none>'} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s), {len(hconns)} harness/connector sweep(s))")
     default_hw_steps = manifest.get("assembly_hardware_steps") or None
     for joint in joints:
@@ -1157,6 +1475,22 @@ def main():
             for err in fr["errors"]:
                 print(f"        -> {err}")
 
+    captive_nut_results = []
+    if nut_spec_path and (args.captive_nut_spec or not filter_patterns):
+        nut_report = audit_captive_nuts_from_spec(nut_spec_path, shape_cache=shape_cache)
+        captive_nut_results = nut_report["results"]
+        print(f"  [SPEC] captive_nut_checks: {nut_spec_path} ({nut_report['total']} check(s))")
+        for nr in captive_nut_results:
+            tag = "PASS" if nr["verdict"] == "PASS" else "VETO"
+            if nr["verdict"] != "PASS":
+                veto_count += 1
+            print(
+                f"  [{tag}] [CAPTIVE-NUT] {nr['id']} "
+                f"(seat={nr['seat_points_supported']}/6, flats={nr['flats_supported']}/6, clash={nr['clash_mm3']})"
+            )
+            for err in nr["errors"]:
+                print(f"        -> {err}")
+
     total_checks = (
         len(results)
         + len(sweep_results)
@@ -1165,13 +1499,15 @@ def main():
         + len(hconn_results)
         + len(extraction_results)
         + len(protrusion_results)
+        + len(captive_nut_results)
     )
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.6.0",
+        "version": "1.7.0",
         "manifest": manifest_path,
         "extraction_spec": ext_spec_path if extraction_results else None,
         "fastener_spec": fast_spec_path if protrusion_results else None,
+        "captive_nut_spec": nut_spec_path if captive_nut_results else None,
         "filtered": bool(filter_patterns),
         "filter_patterns": filter_patterns,
         "unique_steps_loaded": len(shape_cache),
@@ -1183,6 +1519,7 @@ def main():
         "total_harness_connector_sweeps": len(hconn_results),
         "total_extraction_paths": len(extraction_results),
         "total_fastener_protrusions": len(protrusion_results),
+        "total_captive_nuts": len(captive_nut_results),
         "passed": total_checks - veto_count,
         "vetos": veto_count,
         "verdict": "PASS" if veto_count == 0 else "VETO",
@@ -1193,6 +1530,7 @@ def main():
         "harness_connector_sweeps": hconn_results,
         "extraction_paths": extraction_results,
         "fastener_protrusions": protrusion_results,
+        "captive_nuts": captive_nut_results,
     }
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:

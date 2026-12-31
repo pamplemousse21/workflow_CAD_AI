@@ -43,6 +43,9 @@ Tu ne re-vérifies pas les chiffres déjà prouvés par les scripts : tu prends 
    - Interdiction de répondre par un vague rappel texte *« il faudra mieux vérifier »*.
    - Pointer le **fichier exact du plugin** (`agents/<nom>.md`, `scripts/<script>.py` ou `rules/AGENTS.md`) et formuler **1 correction structurelle, générique et minimale** (supprimer une règle contradictoire, ajuster un seuil selon le procédé, ajouter un contrôle manquant dans un script, ou clarifier un contrat d'interface).
 
+## Boucle RCA Workflow Automatique (`WORKFLOW_GAP`, `v5.0.2`)
+- **Déclenchement parallèle immédiat** : dès qu'une revue humaine crée des tickets `CR` (`specs/CHANGE_REQUESTS.json`) sur des défauts échappés aux audits, lancer **`cad-workflow-retrospective`** en parallèle du travail technique pour rédiger l'analyse cause-racine d'audit (**`WORKFLOW_GAP`**) : *quel contrôle manquait ou était trop permissif ?* + **proposer le test déterministe précis** à ajouter au moteur (`dfm_geometry_auditor.py`, `dfa_fastener_access_auditor.py`, `run_cad_gates.py` ou `cad_forensic_audit.py`).
+
 ## Budget Exécution Rapide (`≤ 5` Tours)
 - **Regard neuf ultra-rapide** : `1` commande shell consolidée (lecture reçus Gate 4, `sha256`, nb features/sketches, liste des planches finales) → `1–2` `read_file` sur les planches contact clés → **1 verdict ≤ 15 lignes** + signature `retrospective` (`≤ 5` tours totaux).
 

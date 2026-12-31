@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Generic Adversarial Anti-Cheat Forensic Auditor (v4.3.0)
+CAD Engineering Studio — Generic Adversarial Anti-Cheat Forensic Auditor (v4.4.0)
 =================================================================================
 100 % project-agnostic, strictly read-only forensic scanner built for
 `cad-redteam-auditor`, `cad-workflow-retrospective` (Agent #17), and ACTIVE
@@ -232,10 +232,11 @@ def audit_change_requests(project_dir):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generic Adversarial Anti-Cheat Forensic CAD Auditor v4.3.0")
+    parser = argparse.ArgumentParser(description="Generic Adversarial Anti-Cheat Forensic CAD Auditor v4.4.0")
     parser.add_argument("--project", required=True, help="CAD project directory to audit (read-only)")
     parser.add_argument("--recent-min", type=float, default=None, help="Only inspect .sc files modified in the last N minutes")
     parser.add_argument("--strict-dfm", default=None, help="Optional STEP file to audit with DFM v2.0.0 Physical Slicer WITHOUT --plan")
+    parser.add_argument("--strict-native", action="store_true", help="VETO if any printed/machined part in print_manufacturing_plan.json lacks a native .sc source file")
     parser.add_argument("--build-axis", default="+Z", help="Build axis used with --strict-dfm (default +Z)")
     parser.add_argument("--process", default="sla", choices=["sla", "fdm", "cnc"], help="Process for --strict-dfm")
     args = parser.parse_args()
@@ -245,6 +246,17 @@ def main():
     sc_reports, sc_vetoes, sc_warns, baks = audit_project_sc_files(proj_abs, only_recent_min=args.recent_min)
     ledger_vetoes = audit_review_ledger_integrity(proj_abs)
     cr_vetoes, cr_report = audit_change_requests(proj_abs)
+    specs_root_present = cad_spec_manager.find_specs_root(proj_abs) is not None
+    orphans, _ = gates_mod.audit_orphan_printed_steps(proj_abs)
+    native_vetoes = []
+    native_warns = []
+    if orphans:
+        sample = ", ".join(f"{o['part_id']}({o['expected_native_sc']})" for o in orphans[:6])
+        msg = f"ORPHAN_PRINTED_STEP_NO_NATIVE_SC: {len(orphans)} printed/machined part(s) lack a native .sc source file ({sample})"
+        if args.strict_native or specs_root_present:
+            native_vetoes.append(msg)
+        else:
+            native_warns.append(msg)
     host, host_warns = sample_host_health()
 
     dfm_strict_res = None
@@ -260,12 +272,12 @@ def main():
         if proc.returncode != 0:
             dfm_vetoes.append(f"STRICT_DFM_SLICER_VETO: {os.path.basename(args.strict_dfm)} failed strict v2.0.0 slicer (rc={proc.returncode})")
 
-    all_vetoes = plan_vetoes + sc_vetoes + ledger_vetoes + cr_vetoes + dfm_vetoes
-    all_warns = plan_warns + sc_warns + host_warns
+    all_vetoes = plan_vetoes + sc_vetoes + ledger_vetoes + cr_vetoes + native_vetoes + dfm_vetoes
+    all_warns = plan_warns + sc_warns + native_warns + host_warns
     verdict = "VETO" if all_vetoes else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/cad_forensic_audit v4.3.0",
+        "tool": "cad-engineering-studio/cad_forensic_audit v4.4.0",
         "project": proj_abs,
         "verdict": verdict,
         "mandatory_action": (
@@ -279,6 +291,7 @@ def main():
         "sc_files_audited": len(sc_reports),
         "sc_reports": sc_reports[:25],
         "stray_bak_files": baks[:10],
+        "orphan_printed_steps": orphans,
         "strict_dfm": dfm_strict_res,
         "change_requests": cr_report,
     }
