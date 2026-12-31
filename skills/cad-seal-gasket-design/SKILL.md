@@ -61,8 +61,8 @@ Toutes les cotes sont pilotées par les paramètres maîtres suivants (zéro chi
      - `jeu_pcb` (`0,20 mm`) + `levre_interieure` (`1,00 – 1,20 mm`) + `W_gorge` (`2,20 – 2,50 mm`) + `mur_exterieur` (`1,50 – 1,60 mm`) = **`4,90 – 5,50 mm`**.
    - **Lèvre intérieure (`>= 1,00 mm`, recommandé `1,10 – 1,20 mm`) :** empêche le joint de glisser vers l'électronique et sert de barrière anti-poussière/anti-flash.
    - **Mur extérieur (`>= 1,50 mm`) :** encaisse la pression latérale du joint + sert de feuillure / plan de fermeture du couvercle.
-3. **Continuité géométrique 360° :**
-   - Boucle strictement fermée, **zéro angle vif** (`R_int >= 1,50 mm`, idéal `2,0 – 3,0 mm`), raccords **G1 tangents** minimum (G2 sur contournements courbes).
+3. **Continuité géométrique 360° & Interdiction des Pics Aigus (`v4.5.3`) :**
+   - Boucle strictement fermée, **zéro pic aigu / zéro `V` pointu** : pour tout joint cordon mousse/EPDM `Ø 2 mm` (ou joint plat découpé sur trappe), imposer un **rayon de virage généreux `R_gorge ≥ 5,0 – 8,0 mm` sur 100 % des sommets** (y compris au sommet d'un toit `45°` d'impression : un arc tangent **`R 6–8 mm`** en haut d'un toit `△ 45°` s'imprime `0`-support avec `< 2 mm` de crête et permet au joint de se poser proprement sans plier ni sortir de sa gorge !). Raccords **G1 tangents** minimum (G2 sur contournements courbes).
    - **Zéro rupture de rigole** par un trou de vis, un passage de câble ou une encoche.
 
 ---
@@ -86,6 +86,14 @@ Choisir explicitement l'une de ces 3 topologies selon la géométrie de la pièc
 ### Topologie 3 — Rigole + Languette de Compression (« Chicane IP67 »)
 - **Principe :** le capot/couvercle imprimé porte une **languette continue** (`W_languette = W_gorge - 1,0 mm`, ex. `1,50 mm` dans une rigole de `2,50 mm`) qui descend comprimer le joint au fond de la rigole tout en créant une **chicane labyrinthique + auto-centrage mécanique**.
 - **Usage :** capots SLA sur coque SLA (boîtiers, ogives amovibles, coiffe optique SLA). Non applicable à un vitrage plat découpé 2D.
+
+### Topologie 4 — Playbook Porte / Trappe Technique & Aéro Élégante (Lobes Vis Tangents `G1/G2` + Zéro Pointe de Flèche — `v4.5.3`)
+- **Principe (COMPACITÉ + ÉLÉGANCE + ZÉRO PIC AIGU) :** sur toute trappe de visite (aile, fuselage, tube, boîtier), **INTERDICTION des grands pentagones pointus en « pointe de flèche » (`∨`)** qui gaspillent la surface et cassent le joint dans un angle aigu !
+- **Recette standard éprouvée (souple & adaptable) :**
+  1. **Ouverture utile compacte** : contour minimal propre autour de l'organe à sortir (coins arrondis `R ≥ 6 mm`, toit supérieur `△ ≤ 42°` côté `+build_axis` **arrondi au sommet par un arc tangent `R = 6–8 mm`** pour `0` support ET pose fluide du joint !).
+  2. **Rigole joint `360°` fluide** : offset constant lisse autour de l'ouverture (`R_gorge ≥ 5–8 mm` sur **100 %** des angles, `0` pointe aiguë !), passant proprement à l'intérieur des vis (vis 100 % hors-joint).
+  3. **Collerette & contour de porte à lobes tangents autour des vis (`G1`)** : au lieu d'un grand polygone baveux englobant les vis avec des coins morts, le contour extérieur de la porte **épouse l'ouverture utile et fait 4 jolis lobes/oreilles arrondis tangents (`R_lobe = R_tête_vis + 2,5..3,0 mm`, typ. `R 5,5–6,5 mm`) autour des vis** — gain de place, rigidité uniforme, aspect industriel/aéro propre !
+  4. **Rétention des écrous de porte fermée** : logements hexagonaux profonds *press-fit* (`≥ h_écrou + 0,5 mm`, `s_plat + 0,05..0,10 mm` + chanfrein `0,4 mm`) ou `Blind-Back` selon l'arbre de décision `cad-mechanical-patterns`.
 
 ---
 
