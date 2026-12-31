@@ -1194,7 +1194,128 @@ def main():
         assert "DETACHED_DEBRIS_SOLIDS" in dfm_v22 and "allow_multi_solid" in dfm_v22, "T42i missing DETACHED_DEBRIS_SOLIDS single-solid VETO in DFM v2.2.0"
         print("[PASS] T42 Zero-Legacy & Top-Down Escalation OK (100% 0-DOF sketches, machete VETO, legacy_* forbidden, rubber-stamp VETO, DETACHED_DEBRIS_SOLIDS VETO, Top-Down VETO banners)")
 
-        print("\n=== ALL 42/42 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR & V4.4 ZERO-LEGACY TESTS PASSED ===")
+        # 43. v5.0.0 Spec Lock & CR Ticketing (`cad_spec_manager.py`), CR Veto in Gates/Forensic,
+        #     OCCT Extraction Path & Fastener Protrusion Checks (`dfa_fastener_access_auditor v1.6.0`),
+        #     AGENTS.md < 4096 bytes & zero project-name leaks
+        scripts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
+        spec_mgr = os.path.join(scripts_dir, "cad_spec_manager.py")
+        forensic_sc = os.path.join(scripts_dir, "cad_forensic_audit.py")
+        gates_sc = os.path.join(scripts_dir, "run_cad_gates.py")
+        ws43 = os.path.join(tmp, "proj_t43")
+        sub43 = os.path.join(ws43, "module_a")
+        os.makedirs(sub43, exist_ok=True)
+
+        # 43a. Retro-compatible: no specs/ -> EXIT 0
+        p0 = subprocess.run([sys.executable, spec_mgr, "check", "--workspace", ws43, "--json"], capture_output=True, text=True)
+        assert p0.returncode == 0 and json.loads(p0.stdout)["status"] == "NO_SPECS", f"T43a retro-compat failed: {p0.returncode} {p0.stdout} {p0.stderr}"
+
+        # 43b. init-spec + add-cr -> check EXIT 2 until VERIFIED_3D / CLOSED
+        p_init = subprocess.run([sys.executable, spec_mgr, "init-spec", "--workspace", ws43, "--part", "CoverPlate", "--version", "v1", "--summary", "Generic cover"], capture_output=True, text=True)
+        assert p_init.returncode == 0 and os.path.isfile(os.path.join(ws43, "specs", "SPEC_CoverPlate.md")), f"T43b init-spec failed: {p_init.stdout} {p_init.stderr}"
+        p_add1 = subprocess.run([sys.executable, spec_mgr, "add-cr", "--workspace", ws43, "--part", "CoverPlate", "--title", "Straight gasket wall", "--impact", "FULL_REBUILD", "--test", "0 deg slope check"], capture_output=True, text=True)
+        assert p_add1.returncode == 0 and "CR-001" in p_add1.stdout, f"T43b add-cr1 failed: {p_add1.stdout} {p_add1.stderr}"
+        p_add2 = subprocess.run([sys.executable, spec_mgr, "add-cr", "--workspace", ws43, "--part", "BracketMount", "--title", "Flush bolt head", "--impact", "TARGETED", "--test", "protrusion <= 0.15 mm"], capture_output=True, text=True)
+        assert p_add2.returncode == 0 and "CR-002" in p_add2.stdout, f"T43b add-cr2 failed: {p_add2.stdout} {p_add2.stderr}"
+        p_chk_open = subprocess.run([sys.executable, spec_mgr, "check", "--workspace", ws43], capture_output=True, text=True)
+        assert p_chk_open.returncode == 2 and "CR-001" in p_chk_open.stdout and "MISSING_SPEC:BracketMount" in p_chk_open.stdout, f"T43b check should veto open CR & missing spec: {p_chk_open.returncode} {p_chk_open.stdout}"
+
+        # 43c. Forensic audit & run_cad_gates detect parent/current specs/CHANGE_REQUESTS.json -> OPEN_CHANGE_REQUESTS_VETO (EXIT 2)
+        with open(os.path.join(ws43, "print_manufacturing_plan.json"), "w", encoding="utf-8") as f:
+            json.dump({"parts": []}, f)
+        p_fa = subprocess.run([sys.executable, forensic_sc, "--project", sub43], capture_output=True, text=True)
+        assert p_fa.returncode == 2 and "OPEN_CHANGE_REQUESTS_VETO" in p_fa.stdout and "CR-001" in p_fa.stdout, f"T43c forensic failed to veto parent CR: {p_fa.returncode} {p_fa.stdout}"
+        p_rg = subprocess.run([sys.executable, gates_sc, "--project", ws43, "--skip-cots"], capture_output=True, text=True)
+        assert p_rg.returncode == 2 and "OPEN_CHANGE_REQUESTS_VETO" in p_rg.stdout and "CR-001" in p_rg.stdout, f"T43c run_cad_gates failed to veto open CR: {p_rg.returncode} {p_rg.stdout}"
+
+        # 43d. Close specs + verify tickets -> EXIT 0
+        subprocess.run([sys.executable, spec_mgr, "init-spec", "--workspace", ws43, "--part", "BracketMount"], check=True, capture_output=True, text=True)
+        p_in_spec = subprocess.run([sys.executable, spec_mgr, "set-cr", "--workspace", ws43, "--id", "CR-001", "--status", "IN_SPEC"], capture_output=True, text=True)
+        assert p_in_spec.returncode == 0
+        p_chk_inspec = subprocess.run([sys.executable, spec_mgr, "check", "--workspace", ws43], capture_output=True, text=True)
+        assert p_chk_inspec.returncode == 2 and "CR-001" in p_chk_inspec.stdout, f"T43d IN_SPEC must still veto: {p_chk_inspec.stdout}"
+        subprocess.run([sys.executable, spec_mgr, "set-cr", "--workspace", ws43, "--id", "CR-001", "--status", "VERIFIED_3D", "--evidence", "step ok"], check=True, capture_output=True, text=True)
+        subprocess.run([sys.executable, spec_mgr, "set-cr", "--workspace", ws43, "--id", "CR-002", "--status", "CLOSED", "--evidence", "protrusion 0.05 mm"], check=True, capture_output=True, text=True)
+        p_chk_ok = subprocess.run([sys.executable, spec_mgr, "check", "--workspace", ws43], capture_output=True, text=True)
+        assert p_chk_ok.returncode == 0 and "PASS" in p_chk_ok.stdout, f"T43d check should pass once verified/closed: {p_chk_ok.returncode} {p_chk_ok.stdout}"
+
+        # 43e. Real OCCT tests for audit_extraction_paths & audit_fastener_protrusion (dfa_fastener_access_auditor v1.6.0)
+        occt_py = os.environ.get("CAD_OCCT_PYTHON", os.path.expanduser("~/.local/share/cad-studio-occt-venv/bin/python"))
+        if os.path.isfile(occt_py):
+            occt_snippet = "\n".join([
+                "import json, os, sys",
+                f"sys.path.insert(0, {scripts_dir!r})",
+                "from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox",
+                "from OCP.gp import gp_Pnt",
+                "from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs",
+                "import dfa_fastener_access_auditor as dfa",
+                f"d = {ws43!r}",
+                "def w(shape, name):",
+                "    p = os.path.join(d, name)",
+                "    wr = STEPControl_Writer()",
+                "    wr.Transfer(shape, STEPControl_AsIs)",
+                "    wr.Write(p)",
+                "    return p",
+                "part = BRepPrimAPI_MakeBox(gp_Pnt(0,0,0), gp_Pnt(6,6,6)).Solid()",
+                "blocker = BRepPrimAPI_MakeBox(gp_Pnt(-2,-2,12), gp_Pnt(8,8,16)).Solid()",
+                "side_wall = BRepPrimAPI_MakeBox(gp_Pnt(10,-2,0), gp_Pnt(14,8,20)).Solid()",
+                "p_step = w(part, 'p43.step')",
+                "b_step = w(blocker, 'b43.step')",
+                "s_step = w(side_wall, 's43.step')",
+                "skin = BRepPrimAPI_MakeBox(gp_Pnt(-10,-10,0), gp_Pnt(10,10,10)).Solid()",
+                "bolt_ok = BRepPrimAPI_MakeBox(gp_Pnt(-1.5,-1.5,2), gp_Pnt(1.5,1.5,10.05)).Solid()",
+                "bolt_bad = BRepPrimAPI_MakeBox(gp_Pnt(-1.5,-1.5,2), gp_Pnt(1.5,1.5,11.2)).Solid()",
+                "sk_step = w(skin, 'skin43.step')",
+                "bo_step = w(bolt_ok, 'bolt_ok.step')",
+                "bb_step = w(bolt_bad, 'bolt_bad.step')",
+                "ext_cfg = os.path.join(d, 'ext43.json')",
+                "with open(ext_cfg, 'w') as f:",
+                "    json.dump([",
+                "        {'name':'ClearOut','part_step':p_step,'housing_step':s_step,'axis':[0,0,1],'distance_mm':20.0,'step_mm':4.0,'max_clash_mm3':0.05},",
+                "        {'name':'BlockedOut','part_step':p_step,'housing_step':b_step,'axis':[0,0,1],'distance_mm':20.0,'step_mm':4.0,'max_clash_mm3':0.05},",
+                "    ], f)",
+                "er = dfa.audit_extraction_paths(ext_cfg)",
+                "assert er['results'][0]['verdict'] == 'PASS' and er['results'][1]['verdict'] == 'VETO', er",
+                "assert any('EXTRACTION_PATH_BLOCKED' in e for e in er['results'][1]['errors']), er",
+                "fst_cfg = os.path.join(d, 'fst43.json')",
+                "with open(fst_cfg, 'w') as f:",
+                "    json.dump([",
+                "        {'name':'BoltFlush','bolt_step':bo_step,'skin_step':sk_step,'outward_axis':[0,0,1],'max_protrusion_mm':0.15,'expected_head_side':'outer'},",
+                "        {'name':'BoltOut','bolt_step':bb_step,'skin_step':sk_step,'outward_axis':[0,0,1],'max_protrusion_mm':0.15,'expected_head_side':'outer'},",
+                "    ], f)",
+                "fr = dfa.audit_fastener_protrusion(fst_cfg)",
+                "assert fr['results'][0]['verdict'] == 'PASS' and fr['results'][1]['verdict'] == 'VETO', fr",
+                "assert any('FASTENER_OUTSIDE_PROTRUSION' in e for e in fr['results'][1]['errors']), fr",
+                "print('OCCT_T43_OK')",
+            ])
+            p_occt = subprocess.run([occt_py, "-c", occt_snippet], capture_output=True, text=True)
+            assert p_occt.returncode == 0 and "OCCT_T43_OK" in p_occt.stdout, f"T43e OCCT checks failed: {p_occt.stdout} {p_occt.stderr}"
+
+        # 43f. AGENTS.md strictly < 4096 bytes + zero project leaks in v5.0 touched files
+        plugin_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        agents_sz = os.path.getsize(os.path.join(plugin_root, "rules", "AGENTS.md"))
+        assert agents_sz < 4096, f"T43f rules/AGENTS.md too large: {agents_sz} >= 4096 bytes"
+        leak_tokens = ("STRYX", "VTOL", "KST", "Aile_V10", "06_Aile", "05_Troncon", "08_Reservoir")
+        for rel in (
+            "rules/AGENTS.md",
+            "scripts/cad_spec_manager.py",
+            "scripts/dfa_fastener_access_auditor.py",
+            "scripts/run_cad_gates.py",
+            "scripts/cad_forensic_audit.py",
+            "skills/cad-seal-gasket-design/SKILL.md",
+            "skills/cad-mechanical-patterns/SKILL.md",
+            "skills/cad-engineering-pipeline/SKILL.md",
+            "agents/cad-architect-sketch.md",
+            "agents/cad-architecture-change-gate.md",
+            "agents/cad-master-orchestrator.md",
+            "agents/cad-expert-fasteners-hardware.md",
+            "agents/cad-expert-dfa-assembly-bom.md",
+        ):
+            txt = open(os.path.join(plugin_root, rel), encoding="utf-8").read()
+            hits = [tok for tok in leak_tokens if tok in txt]
+            assert not hits, f"T43f project leak {hits} in {rel}"
+        print(f"[PASS] T43 v5.0 Spec Lock/CR Manager, CR Veto, OCCT Extraction/Protrusion & AGENTS.md ({agents_sz} B < 4096 B) OK")
+
+        print("\n=== ALL 43/43 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY & V5.0 SPEC/CR TESTS PASSED ===")
 
 
 if __name__ == "__main__":

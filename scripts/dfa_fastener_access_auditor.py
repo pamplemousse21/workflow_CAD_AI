@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality, Connector-First & 6-DOF Auditor v1.5.4
+DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality, Connector-First & 6-DOF Auditor v1.6.0
 ======================================================================================
 Generic executable OCCT B-Rep auditor (Pure Python OCP via occt_backend.py, zero FreeCAD) for CAD Engineering Studio.
 Closes the 3 real-world mechanical assembly failure modes that static 0.000 mm3 checks miss:
@@ -733,6 +733,273 @@ def audit_harness_connector_sweep(hc, base_dir, shape_cache):
     }
 
 
+def _resolve_spec_step_path(raw_path, cfg_dir):
+    if os.path.isabs(raw_path):
+        return os.path.normpath(raw_path)
+    cand1 = os.path.normpath(os.path.join(cfg_dir, raw_path))
+    if os.path.exists(cand1):
+        return cand1
+    if os.path.basename(cfg_dir) == "specs":
+        cand2 = os.path.normpath(os.path.join(os.path.dirname(cfg_dir), raw_path))
+        if os.path.exists(cand2):
+            return cand2
+    return cand1
+
+
+def _load_spec_items(cfg_path):
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("checks", "items", "extraction_paths", "fasteners"):
+            if isinstance(data.get(key), list):
+                return data[key]
+    raise ValueError(f"Invalid spec JSON format in {cfg_path}: expected list or dict with 'checks' list")
+
+
+def _auto_find_specs_file(base_dir, filename):
+    cur = os.path.abspath(base_dir)
+    for cand_root in (cur, os.path.dirname(cur)):
+        fp = os.path.join(cand_root, "specs", filename)
+        if os.path.isfile(fp):
+            return fp
+    return None
+
+
+def _max_projection_along_axis(shape, axis_unit, u_samples=8, v_samples=4):
+    """Exact max scalar projection of a shape onto `axis_unit` using vertices + face UV samples."""
+    pts = []
+    for vtx in shape.Vertexes:
+        pts.append(vtx.Point)
+    for face in shape.Faces:
+        try:
+            u0, u1, v0, v1 = face.ParameterRange
+        except Exception:
+            continue
+        if not all(math.isfinite(x) for x in (u0, u1, v0, v1)):
+            continue
+        for iu in range(u_samples + 1):
+            u = u0 + (u1 - u0) * (iu / float(u_samples))
+            for iv in range(v_samples + 1):
+                v = v0 + (v1 - v0) * (iv / float(v_samples))
+                try:
+                    pts.append(face.valueAt(u, v))
+                except Exception:
+                    continue
+    if pts:
+        return max(p.dot(axis_unit) for p in pts)
+    bb = shape.BoundBox
+    corners = [
+        App.Vector(x, y, z)
+        for x in (bb.XMin, bb.XMax)
+        for y in (bb.YMin, bb.YMax)
+        for z in (bb.ZMin, bb.ZMax)
+    ]
+    return max(c.dot(axis_unit) for c in corners)
+
+
+def audit_extraction_paths(extraction_cfg_path, shape_cache=None):
+    """
+    Deterministic straight-line extraction path clash auditor (v1.6.0).
+    Translates each `part_step` along `axis` from t = 0 to `distance_mm` by `step_mm`
+    and computes OCCT `common.Volume` against `housing_step`.
+    Emits VETO `EXTRACTION_PATH_BLOCKED` whenever any position exceeds `max_clash_mm3`.
+    """
+    cfg_abs = os.path.abspath(extraction_cfg_path)
+    cfg_dir = os.path.dirname(cfg_abs)
+    if shape_cache is None:
+        shape_cache = {}
+    items = _load_spec_items(cfg_abs)
+    results = []
+    veto_count = 0
+
+    for idx, item in enumerate(items):
+        name = str(item.get("name") or f"extraction_{idx}")
+        errors = []
+        max_hit = 0.0
+        blocked_t = None
+        steps_checked = 0
+        try:
+            part_path = _resolve_spec_step_path(item["part_step"], cfg_dir)
+            housing_path = _resolve_spec_step_path(item["housing_step"], cfg_dir)
+            axis_u = unit_vec(item["axis"])
+            distance_mm = float(item["distance_mm"])
+            step_mm = max(0.25, float(item.get("step_mm", 2.0)))
+            max_clash_mm3 = float(item.get("max_clash_mm3", 0.05))
+            if distance_mm < 0:
+                raise ValueError(f"distance_mm must be >= 0, got {distance_mm}")
+
+            part_sh = load_step_cached(part_path, shape_cache)
+            housing_sh = load_step_cached(housing_path, shape_cache)
+            part_sols = part_sh.Solids if len(part_sh.Solids) > 1 else [part_sh]
+            house_sols = housing_sh.Solids if len(housing_sh.Solids) > 1 else [housing_sh]
+
+            # Build sweep envelope to pre-clip large housing solids once
+            mbb = part_sh.BoundBox
+            end_off = axis_u * distance_mm
+            env_bb = type(mbb)(
+                mbb.XMin + min(0.0, end_off.x), mbb.YMin + min(0.0, end_off.y), mbb.ZMin + min(0.0, end_off.z),
+                mbb.XMax + max(0.0, end_off.x), mbb.YMax + max(0.0, end_off.y), mbb.ZMax + max(0.0, end_off.z),
+            )
+            clipped_house = _clip_obstacles_for_envelope(house_sols, env_bb)
+
+            ts = []
+            t = 0.0
+            while t < distance_mm - 1e-6:
+                ts.append(round(t, 4))
+                t += step_mm
+            ts.append(round(distance_mm, 4))
+
+            for t_mm in ts:
+                steps_checked += 1
+                off = axis_u * t_mm
+                vol = 0.0
+                for psol in part_sols:
+                    moved = psol.copy()
+                    moved.translate(off)
+                    mbb_s = moved.BoundBox
+                    for hsol in clipped_house:
+                        if mbb_s.intersect(hsol.BoundBox):
+                            vol += moved.common(hsol).Volume
+                if vol > max_hit:
+                    max_hit = vol
+                if vol > max_clash_mm3:
+                    blocked_t = t_mm
+                    errors.append(
+                        f"EXTRACTION_PATH_BLOCKED: {name} collides with housing at t={t_mm:.2f} mm "
+                        f"by {vol:.4f} mm3 (> {max_clash_mm3} mm3)"
+                    )
+                    break
+        except FileNotFoundError as exc:
+            errors.append(f"MISSING_STEP_FILE: {exc}")
+        except (KeyError, ValueError) as exc:
+            errors.append(f"INVALID_EXTRACTION_SPEC: {exc}")
+
+        verdict = "PASS" if not errors else "VETO"
+        if verdict != "PASS":
+            veto_count += 1
+        results.append({
+            "name": name,
+            "verdict": verdict,
+            "steps_checked": steps_checked,
+            "blocked_at_t_mm": blocked_t,
+            "max_clash_mm3": round(max_hit, 4),
+            "errors": errors,
+        })
+
+    return {
+        "spec_file": cfg_abs,
+        "verdict": "PASS" if veto_count == 0 else "VETO",
+        "total": len(results),
+        "passed": len(results) - veto_count,
+        "vetos": veto_count,
+        "results": results,
+    }
+
+
+def audit_fastener_protrusion(fasteners_cfg_path, shape_cache=None):
+    """
+    Deterministic fastener outer-skin protrusion auditor (v1.6.0).
+    Projects both `bolt_step` and the local region of `skin_step` (probe cylinder
+    radius `probe_radius_mm`, default 8.0 mm centered on bolt axis/CoM) onto
+    `outward_axis`. Emits VETO `FASTENER_OUTSIDE_PROTRUSION` if any bolt head or
+    threaded shank exceeds `max_protrusion_mm` beyond the outer skin.
+    """
+    cfg_abs = os.path.abspath(fasteners_cfg_path)
+    cfg_dir = os.path.dirname(cfg_abs)
+    if shape_cache is None:
+        shape_cache = {}
+    items = _load_spec_items(cfg_abs)
+    results = []
+    veto_count = 0
+
+    for idx, item in enumerate(items):
+        name = str(item.get("name") or f"fastener_{idx}")
+        errors = []
+        protrusion_mm = None
+        bolt_max_proj = None
+        skin_max_proj = None
+        expected_head_side = str(item.get("expected_head_side") or "outer")
+        try:
+            bolt_path = _resolve_spec_step_path(item["bolt_step"], cfg_dir)
+            skin_path = _resolve_spec_step_path(item["skin_step"], cfg_dir)
+            n_out = unit_vec(item["outward_axis"])
+            max_prot = float(item.get("max_protrusion_mm", 0.15))
+            probe_r = float(item.get("probe_radius_mm", 8.0))
+
+            bolt_sh = load_step_cached(bolt_path, shape_cache)
+            skin_sh = load_step_cached(skin_path, shape_cache)
+            skin_sols = skin_sh.Solids if len(skin_sh.Solids) > 1 else [skin_sh]
+
+            bc = bolt_sh.BoundBox.Center
+            # Span full skin + bolt range along n_out so the probe cylinder always slices the local skin wall
+            sbb = skin_sh.BoundBox
+            bbb = bolt_sh.BoundBox
+            all_corners = [
+                App.Vector(x, y, z)
+                for bb in (sbb, bbb)
+                for x in (bb.XMin, bb.XMax)
+                for y in (bb.YMin, bb.YMax)
+                for z in (bb.ZMin, bb.ZMax)
+            ]
+            proj_vals = [c.dot(n_out) for c in all_corners]
+            p_min = min(proj_vals) - 2.0
+            p_max = max(proj_vals) + 2.0
+            bc_proj = bc.dot(n_out)
+            probe_origin = bc + n_out * (p_min - bc_proj)
+            probe_h = max(1.0, p_max - p_min)
+            probe_cyl = Part.makeCylinder(probe_r, probe_h, probe_origin, n_out)
+
+            local_skin_parts = []
+            for hsol in skin_sols:
+                if probe_cyl.BoundBox.intersect(hsol.BoundBox):
+                    patch = probe_cyl.common(hsol)
+                    if not patch.isNull() and patch.Volume > 1e-6:
+                        local_skin_parts.append(patch)
+
+            if not local_skin_parts:
+                errors.append(
+                    f"FASTENER_SKIN_NOT_FOUND: No local skin intersection within R={probe_r:.1f} mm around {name}"
+                )
+            else:
+                local_skin = local_skin_parts[0] if len(local_skin_parts) == 1 else Part.makeCompound(local_skin_parts)
+                skin_max_proj = _max_projection_along_axis(local_skin, n_out)
+                bolt_max_proj = _max_projection_along_axis(bolt_sh, n_out)
+                protrusion_mm = bolt_max_proj - skin_max_proj
+                if protrusion_mm > max_prot + 1e-6:
+                    errors.append(
+                        f"FASTENER_OUTSIDE_PROTRUSION: {name} ({expected_head_side}) protrudes "
+                        f"+{protrusion_mm:.3f} mm beyond outer skin (> {max_prot:.3f} mm)"
+                    )
+        except FileNotFoundError as exc:
+            errors.append(f"MISSING_STEP_FILE: {exc}")
+        except (KeyError, ValueError) as exc:
+            errors.append(f"INVALID_FASTENER_SPEC: {exc}")
+
+        verdict = "PASS" if not errors else "VETO"
+        if verdict != "PASS":
+            veto_count += 1
+        results.append({
+            "name": name,
+            "verdict": verdict,
+            "expected_head_side": expected_head_side,
+            "bolt_outer_proj_mm": round(bolt_max_proj, 4) if bolt_max_proj is not None else None,
+            "skin_outer_proj_mm": round(skin_max_proj, 4) if skin_max_proj is not None else None,
+            "protrusion_mm": round(protrusion_mm, 4) if protrusion_mm is not None else None,
+            "errors": errors,
+        })
+
+    return {
+        "spec_file": cfg_abs,
+        "verdict": "PASS" if veto_count == 0 else "VETO",
+        "total": len(results),
+        "passed": len(results) - veto_count,
+        "vetos": veto_count,
+        "results": results,
+    }
+
+
 def _matches_filter(item, patterns):
     if not patterns:
         return True
@@ -741,16 +1008,26 @@ def _matches_filter(item, patterns):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision, Connector-First & 6-DOF Auditor v1.5.4")
-    parser.add_argument("--manifest", required=True, help="Path to JSON manifest describing joints, subassembly_sweeps, mechanism_chains, and assembly_all_pairs")
+    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision, Connector-First, Extraction-Path, Protrusion & 6-DOF Auditor v1.6.0")
+    parser.add_argument("--manifest", default=None, help="Path to JSON manifest describing joints, subassembly_sweeps, mechanism_chains, and assembly_all_pairs")
+    parser.add_argument("--extraction-spec", default=None, help="Optional JSON spec for straight-line extraction path checks (auto-detected if <workspace>/specs/extraction_checks.json exists)")
+    parser.add_argument("--fastener-spec", default=None, help="Optional JSON spec for outer-skin fastener protrusion checks (auto-detected if <workspace>/specs/fastener_checks.json exists)")
     parser.add_argument("--filter", default=None, help="Optional comma-separated case-insensitive ID/path filter for fast targeted checks (not for full certification)")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON output report path")
     args = parser.parse_args()
 
-    manifest_path = os.path.abspath(args.manifest)
-    base_dir = os.path.dirname(manifest_path)
-    with open(manifest_path, "r", encoding="utf-8") as f:
-        manifest = json.load(f)
+    if not args.manifest and not args.extraction_spec and not args.fastener_spec:
+        parser.error("at least one of --manifest, --extraction-spec, or --fastener-spec is required")
+
+    manifest_path = os.path.abspath(args.manifest) if args.manifest else None
+    base_dir = os.path.dirname(manifest_path) if manifest_path else os.path.dirname(os.path.abspath(args.extraction_spec or args.fastener_spec))
+    manifest = {}
+    if manifest_path:
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+
+    ext_spec_path = os.path.abspath(args.extraction_spec) if args.extraction_spec else _auto_find_specs_file(base_dir, "extraction_checks.json")
+    fast_spec_path = os.path.abspath(args.fastener_spec) if args.fastener_spec else _auto_find_specs_file(base_dir, "fastener_checks.json")
 
     filter_patterns = [p.strip().lower() for p in (args.filter or "").split(",") if p.strip()]
     shape_cache = {}
@@ -766,8 +1043,8 @@ def main():
     asms = [a for a in manifest.get("assembly_all_pairs", []) if _matches_filter(a, filter_patterns)]
     hconns = [h for h in manifest.get("harness_connector_sweeps", []) if _matches_filter(h, filter_patterns)]
     filt_tag = f" [FILTERED: {','.join(filter_patterns)}]" if filter_patterns else ""
-    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS & CONNECTOR-FIRST AUDITOR v1.5.4{filt_tag} ===")
-    print(f"Manifest: {manifest_path} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s), {len(hconns)} harness/connector sweep(s))")
+    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS, EXTRACTION, PROTRUSION & CONNECTOR-FIRST AUDITOR v1.6.0{filt_tag} ===")
+    print(f"Manifest: {manifest_path or '<none>'} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s), {len(hconns)} harness/connector sweep(s))")
     default_hw_steps = manifest.get("assembly_hardware_steps") or None
     for joint in joints:
         try:
@@ -853,11 +1130,48 @@ def main():
         for err in hres["errors"]:
             print(f"        -> {err}")
 
-    total_checks = len(results) + len(sweep_results) + len(mech_results) + len(asm_results) + len(hconn_results)
+    extraction_results = []
+    if ext_spec_path and not filter_patterns:
+        ext_report = audit_extraction_paths(ext_spec_path, shape_cache=shape_cache)
+        extraction_results = ext_report["results"]
+        print(f"  [SPEC] extraction_checks: {ext_spec_path} ({ext_report['total']} check(s))")
+        for er in extraction_results:
+            tag = "PASS" if er["verdict"] == "PASS" else "VETO"
+            if er["verdict"] != "PASS":
+                veto_count += 1
+            print(f"  [{tag}] [EXTRACTION] {er['name']} (max_clash={er['max_clash_mm3']} mm3)")
+            for err in er["errors"]:
+                print(f"        -> {err}")
+
+    protrusion_results = []
+    if fast_spec_path and not filter_patterns:
+        fast_report = audit_fastener_protrusion(fast_spec_path, shape_cache=shape_cache)
+        protrusion_results = fast_report["results"]
+        print(f"  [SPEC] fastener_checks: {fast_spec_path} ({fast_report['total']} check(s))")
+        for fr in protrusion_results:
+            tag = "PASS" if fr["verdict"] == "PASS" else "VETO"
+            if fr["verdict"] != "PASS":
+                veto_count += 1
+            pm = f"{fr['protrusion_mm']:+.3f} mm" if fr["protrusion_mm"] is not None else "n/a"
+            print(f"  [{tag}] [PROTRUSION] {fr['name']} (protrusion={pm})")
+            for err in fr["errors"]:
+                print(f"        -> {err}")
+
+    total_checks = (
+        len(results)
+        + len(sweep_results)
+        + len(mech_results)
+        + len(asm_results)
+        + len(hconn_results)
+        + len(extraction_results)
+        + len(protrusion_results)
+    )
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.5.4",
+        "version": "1.6.0",
         "manifest": manifest_path,
+        "extraction_spec": ext_spec_path if extraction_results else None,
+        "fastener_spec": fast_spec_path if protrusion_results else None,
         "filtered": bool(filter_patterns),
         "filter_patterns": filter_patterns,
         "unique_steps_loaded": len(shape_cache),
@@ -867,6 +1181,8 @@ def main():
         "total_mechanisms": len(mech_results),
         "total_all_pairs_assemblies": len(asm_results),
         "total_harness_connector_sweeps": len(hconn_results),
+        "total_extraction_paths": len(extraction_results),
+        "total_fastener_protrusions": len(protrusion_results),
         "passed": total_checks - veto_count,
         "vetos": veto_count,
         "verdict": "PASS" if veto_count == 0 else "VETO",
@@ -875,6 +1191,8 @@ def main():
         "mechanism_chains": mech_results,
         "assembly_all_pairs": asm_results,
         "harness_connector_sweeps": hconn_results,
+        "extraction_paths": extraction_results,
+        "fastener_protrusions": protrusion_results,
     }
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:

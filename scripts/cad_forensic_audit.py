@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Generic Adversarial Anti-Cheat Forensic Auditor (v4.2.0)
+CAD Engineering Studio — Generic Adversarial Anti-Cheat Forensic Auditor (v4.3.0)
 =================================================================================
 100 % project-agnostic, strictly read-only forensic scanner built for
 `cad-redteam-auditor`, `cad-workflow-retrospective` (Agent #17), and ACTIVE
@@ -33,6 +33,7 @@ import time
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
+import cad_spec_manager
 import run_cad_gates as gates_mod
 
 BYPASS_KEYS = ("allow_floating_islands", "legacy_sketch_ok", "legacy_max_features")
@@ -219,8 +220,19 @@ def audit_review_ledger_integrity(project_dir):
     return vetoes
 
 
+def audit_change_requests(project_dir):
+    """Hard-VETO if `<workspace>/specs/CHANGE_REQUESTS.json` exists with OPEN/IN_SPEC CRs or missing SPEC_<Part>.md."""
+    specs_root = cad_spec_manager.find_specs_root(project_dir)
+    if not specs_root:
+        return [], None
+    res = cad_spec_manager.check_workspace(specs_root)
+    if res["ok"]:
+        return [], res
+    return [cad_spec_manager.format_check_summary(res)], res
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Generic Adversarial Anti-Cheat Forensic CAD Auditor v4.2.0")
+    parser = argparse.ArgumentParser(description="Generic Adversarial Anti-Cheat Forensic CAD Auditor v4.3.0")
     parser.add_argument("--project", required=True, help="CAD project directory to audit (read-only)")
     parser.add_argument("--recent-min", type=float, default=None, help="Only inspect .sc files modified in the last N minutes")
     parser.add_argument("--strict-dfm", default=None, help="Optional STEP file to audit with DFM v2.0.0 Physical Slicer WITHOUT --plan")
@@ -232,6 +244,7 @@ def main():
     plan_vetoes, plan_warns = audit_plan_bypasses(proj_abs)
     sc_reports, sc_vetoes, sc_warns, baks = audit_project_sc_files(proj_abs, only_recent_min=args.recent_min)
     ledger_vetoes = audit_review_ledger_integrity(proj_abs)
+    cr_vetoes, cr_report = audit_change_requests(proj_abs)
     host, host_warns = sample_host_health()
 
     dfm_strict_res = None
@@ -247,12 +260,12 @@ def main():
         if proc.returncode != 0:
             dfm_vetoes.append(f"STRICT_DFM_SLICER_VETO: {os.path.basename(args.strict_dfm)} failed strict v2.0.0 slicer (rc={proc.returncode})")
 
-    all_vetoes = plan_vetoes + sc_vetoes + ledger_vetoes + dfm_vetoes
+    all_vetoes = plan_vetoes + sc_vetoes + ledger_vetoes + cr_vetoes + dfm_vetoes
     all_warns = plan_warns + sc_warns + host_warns
     verdict = "VETO" if all_vetoes else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/cad_forensic_audit v4.2.0",
+        "tool": "cad-engineering-studio/cad_forensic_audit v4.3.0",
         "project": proj_abs,
         "verdict": verdict,
         "mandatory_action": (
@@ -267,6 +280,7 @@ def main():
         "sc_reports": sc_reports[:25],
         "stray_bak_files": baks[:10],
         "strict_dfm": dfm_strict_res,
+        "change_requests": cr_report,
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
     sys.exit(0 if verdict == "PASS" else 2)

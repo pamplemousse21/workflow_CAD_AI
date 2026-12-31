@@ -58,7 +58,8 @@ Pour éviter de perdre du temps en allers-retours lorsqu'on corrige une pièce e
    - Charger la référence rapide via `skill_reference {"skill":"solidcraft-modeling"}`.
 5. Déléguer le pilotage global à **`cad-master-orchestrator`** (ou suivre ce pipeline directement en invoquant les sous-agents listés ci-dessous via `invoke_subagent`).
 
-### Étape 1 — PRD, Registre Fabrication/Orientation (`print_manufacturing_plan.json`), Paramètres Maîtres & Master Sketches (`cad-architect-sketch` + DFM/SLA → R1)
+### Étape 1 — Porte CP0 Spec Lock, PRD, Registre Fabrication/Orientation (`print_manufacturing_plan.json`), Paramètres Maîtres & Master Sketches (`cad-architect-sketch` + DFM/SLA → R1)
+- **Source de Vérité `CP0 Spec Lock` (`v5.0`)** : avant tout Master Sketch ou rebuild, verrouiller `<workspace>/specs/SPEC_<Piece>.md` via `scripts/cad_spec_manager.py init-spec` (passé à chaque sous-agent `0k`) et consigner chaque changement dans `<workspace>/specs/CHANGE_REQUESTS.json` (`OPEN_CHANGE_REQUESTS_VETO` bloquant dans `run_cad_gates.py v2.6` et `cad_forensic_audit.py v4.3.0`).
 - Si la conception comporte une étanchéité, une façade optique, un capot ou un réservoir, **charger et appliquer le skill `cad-seal-gasket-design`** dès le Master Sketch (joint continu `2,0 mm` en rigole, butée franche, compacité maximale, zéro bague superflue, passages fils/soudures intégrés).
 - Invoquer **`cad-architect-sketch`** (co-signé par `cad-expert-materials-dfm` / `cad-expert-sla-slicing`) pour produire :
   - le **PRD** (exigences fonctionnelles, masses max, marges ≥ 30 %, thermique, connecteurs/durites, volume imprimante) ;

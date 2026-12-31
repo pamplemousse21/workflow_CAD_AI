@@ -48,6 +48,10 @@ Toutes les cotes sont pilotées par les paramètres maîtres suivants (zéro chi
 ```
 
 ### Règles de Calcul & Garde-Fous Non-Négociables
+> [!CAUTION]
+> **LOI ABSOLUE GORGE DE JOINT DROITE (`v5.0`) :**
+> Les **parois latérales**, le **fond** et le **mur d'appui** de toute gorge de joint / feuillure DOIVENT rester **100 % droits et perpendiculaires au plan du joint** (**`0°` de pente, zéro chanfrein ou biseau SLA *dans* la cavité de joint**). La rampe d'impression SLA `45°` (corbel anti-surplomb) se place **exclusivement *sous / derrière* le bloc de feuillure**, **JAMAIS** à l'intérieur de la rigole !
+
 1. **Largeur de rigole (`W_gorge`) :**
    - `W_gorge = W_joint + 2 × jeu_gorge` avec **`jeu_gorge ∈ [0,10 ; 0,20] mm` par côté** :
      - Pour joint `2,00 mm` → rigole **`2,20 – 2,40 mm`** *(standard compact)*.

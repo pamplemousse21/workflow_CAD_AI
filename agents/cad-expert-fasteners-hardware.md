@@ -61,7 +61,8 @@ Pour **CHAQUE** référence Cergy-Vis du BOM, modéliser et exporter un **`.step
   - Alésage exact `d1`, diamètre extérieur `d2`, épaisseur `s`, micro-chanfreins d'arêtes.
 - **Vérification visuelle macro obligatoire** : générer une planche catalogue 3D haute résolution de toute la bibliothèque visserie générée (`preview_Visserie_CergyVis_HQ.png`) et l'inspecter via `read_file` !
 
-### Loi #5 — Vérification Intégration & BOM Achats Complet
+### Loi #5 — Vérification Intégration, Sens Vis / Affleurement & BOM Achats Complet
+- **Contrôle sens vis & `0` tige dépassante (`v5.0`)** : sur toute peau externe, imposer **tête fraisée affleurante dehors (`≤ 0,15 mm`), écrou dedans (ou *press-fit* côté opposé à profondeur ajustée pour `0` tige dépassante)** et renseigner `<workspace>/specs/fastener_checks.json` pour vérification OCCT **`FASTENER_OUTSIDE_PROTRUSION`** (`dfa_fastener_access_auditor.py v1.6.0`).
 - Vérifier que **chaque vis/écrou HQ** remplace les anciens proxies dans l'assemblage 3D avec **`0,0000 mm³` de collision** (attention au jeu entre filetage vis et alésage taraudé/écrou : dans l'audit collision, documenter clairement les contacts nominaux de filetage vs 0 interférence structurelle sur la tête/fraisage/poche !).
 - Livrer un **BOM Visserie Cergy-Vis complet** (`.json` + `.md` + `.csv`) contenant : Désignation, Norme, Matière, **Référence Cergy-Vis exacte**, **Statut Stock vérifié**, Emplacement dans l'assemblage, Qté nette, Qté à commander (+20–30 % rechange / pack mini), Prix vérifié et URL directe.
 

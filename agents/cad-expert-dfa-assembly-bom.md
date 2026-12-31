@@ -13,8 +13,10 @@ Tu valides de manière **strictement indépendante du bâtisseur** qu'un humain 
 
 ## Tes 4 Contrôles Bloquants
 
-1. **Audit Exécutable `dfa_fastener_access_auditor.py v1.5.0` (`EXIT 0` STRICT)**
-   - Vérifier `<projet>/dfa_joints_manifest.json` (100 % des pièces vissées couvertes, zéro chemin `scratch/`) et exécuter `run_cad_gates.py --project <proj> --parts <ids> --require-dfa` :
+1. **Audit Exécutable `dfa_fastener_access_auditor.py v1.6.0` (`EXIT 0` STRICT)**
+   - Vérifier `<projet>/dfa_joints_manifest.json` (100 % des pièces vissées couvertes, zéro chemin `scratch/`), ainsi que `<workspace>/specs/extraction_checks.json` et `<workspace>/specs/fastener_checks.json` si présents, et exécuter `run_cad_gates.py --project <proj> --parts <ids> --require-dfa` :
+     - **Dégagement d'extraction droite (`EXTRACTION_PATH_BLOCKED`, `v1.6.0`)** : vérifier par translation OCCT pas-à-pas (`audit_extraction_paths`) que chaque organe démontable sort en ligne droite sur `distance_mm` sans aucune collision (`≤ max_clash_mm3`) ;
+     - **Sens vis & affleurement peau externe (`FASTENER_OUTSIDE_PROTRUSION`, `v1.6.0`)** : vérifier (tête fraisée affleurante dehors, écrou dedans, **`0` tige dépassante**) qu'aucune tête ni tige ne dépasse de plus de `max_protrusion_mm` (`≤ 0,15 mm`) hors de la peau locale ;
      - **Zéro écrou/vis oublié dans l'assemblage final (`MISSING_ASSEMBLY_HARDWARE_COVERAGE` bloquant en livraison complète `--require-dfa`)** : déclarer `assembly_hardware_steps` (au niveau racine du manifeste ou par joint) pour prouver par `OCCT` que **100 % des vis ET des écrous/inserts** du manifeste (ainsi que les axes/roulements) sont physiquement présents dans l'assemblage maître `.sc`/`.step` — jamais de puits ou trous vides visuellement ! ;
      - **Zéro « bateau dans la bouteille »** : balayage 3D continu jusqu'à l'air libre (`+25 mm`) avec `already_installed_steps` + couloir doigt/pince (`Ø 10–14 × 25 mm`) ;
      - **Couloir tournevis/clé Allen jusqu'à l'air libre extérieur** (`Ø 6 × max(80 mm, BBox + 25 mm) = 0,000 mm³`) ;

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.1.0
+CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.6.0
 ==================================================================
 100 % domain-agnostic executable quality gate runner for ANY mechanical/hardware CAD
 project (robotics, enclosures, mechanisms, aerospace, CNC, FDM/SLA). Ensures NO gate is
@@ -59,6 +59,9 @@ import time
 import zipfile
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+import cad_spec_manager
 DFM_SCRIPT = os.path.join(SCRIPT_DIR, "dfm_geometry_auditor.py")
 DFA_SCRIPT = os.path.join(SCRIPT_DIR, "dfa_fastener_access_auditor.py")
 COTS_SCRIPT = os.path.join(SCRIPT_DIR, "cots_passport_auditor.py")
@@ -1046,6 +1049,26 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
     return ok, {"status": "PASS" if ok else "VETO", "mode": mode_label, "passed": passed, "total": len(audited_parts or []), "failed": failed}
 
 
+def run_change_requests_gate(project_dir):
+    specs_root = cad_spec_manager.find_specs_root(project_dir)
+    if not specs_root:
+        return True, {"status": "SKIPPED_NO_SPECS"}
+    print("\n=== [GATE CR] Spec Lock & Change Requests Verification (`specs/CHANGE_REQUESTS.json`) ===")
+    res = cad_spec_manager.check_workspace(specs_root)
+    summary = cad_spec_manager.format_check_summary(res)
+    if res["ok"]:
+        print(f"  [PASS] {summary}")
+        return True, {"status": "PASS", "specs_root": specs_root, "total_tickets": res["total_tickets"]}
+    print(f"  [VETO] {summary}")
+    return False, {
+        "status": "OPEN_CHANGE_REQUESTS_VETO",
+        "specs_root": specs_root,
+        "missing_specs": res.get("missing_specs", []),
+        "open_tickets": res.get("open_tickets", []),
+        "summary": summary,
+    }
+
+
 def write_certification_receipt(project_dir, audited_parts, mode):
     cert_path = os.path.join(project_dir, ".cad_gates_certified.json")
     existing = {}
@@ -1082,7 +1105,7 @@ def write_certification_receipt(project_dir, audited_parts, mode):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.2.1 (DFM + DFA SHA-256 Cache + COTS + Reviews + Fast-Track)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.6.0 (DFM + DFA + COTS + CR Lock + Reviews + Fast-Track)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
     parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
     parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
@@ -1138,16 +1161,17 @@ def main():
         fast_track=args.fast_track and not args.require_reviews,
     )
 
-    all_ok = ok1 and ok2 and ok3 and ok4
+    ok_cr, r_cr = run_change_requests_gate(project_dir)
+    all_ok = ok1 and ok2 and ok3 and ok4 and ok_cr
     if all_ok and (args.require_reviews or args.fast_track) and parts:
         write_certification_receipt(project_dir, parts, "full" if args.require_reviews else "fast_track")
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.3.0",
+        "version": "2.6.0",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
-        "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4},
+        "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4, "change_requests": r_cr},
     }
     if args.print_hashes and parts:
         hashes_out = {}
@@ -1162,7 +1186,7 @@ def main():
             json.dump(summary, f, indent=2)
 
     print("\n============================================================")
-    print(f"UNIFIED CAD GATES VERDICT: {summary['verdict']} (DFM={r1['status']} | DFA={r2['status']} | COTS={r3['status']} | REVIEWS={r4['status']})")
+    print(f"UNIFIED CAD GATES VERDICT: {summary['verdict']} (DFM={r1['status']} | DFA={r2['status']} | COTS={r3['status']} | REVIEWS={r4['status']} | CR={r_cr['status']})")
     if not all_ok:
         print("------------------------------------------------------------")
         print("[PROTOCOLE OBLIGATOIRE SUR VETO — ZÉRO COUP DE MACHETTE / CORRECTIF DU CORRECTIF]")
