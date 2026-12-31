@@ -931,9 +931,9 @@ def main():
             }},
         }, pdata)
         assert out_t35_sh.get("decision") == "deny", f"T35d allowed shell plan bypass: {out_t35_sh}"
-        # Attempt 4: explicit human approval in lastUserInput -> ALLOWED!
+        # Attempt 4: explicit human approval in lastUserInput (including natural French phrasing) -> ALLOWED!
         out_t35_ok, _ = run_hook({
-            **base, "lastUserInput": "ok autorise supports sur cette pièce", "hookEventName": "PreToolUse",
+            **base, "lastUserInput": "ok petits supports externes sur cette pièce", "hookEventName": "PreToolUse",
             "toolCall": {"id": "t35e", "name": "edit_file", "args": {
                 "Path": plan_t35,
                 "Target": '"supports_policy": "ZERO_SUPPORT"',

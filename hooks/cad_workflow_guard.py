@@ -89,7 +89,9 @@ USER_OVERRIDE_PHRASES = (
 )
 
 PLAN_OVERRIDE_PHRASES = (
-    "autorise supports", "allow_floating_islands", "human_approved_waiver",
+    "autorise supports", "autorise les supports", "ok supports", "ok pour supports",
+    "valide les supports", "petits supports", "supports externes", "avec supports",
+    "allow_floating_islands", "human_approved_waiver",
     "modifie print_manufacturing_plan", "assouplir plan", "supports_allowed",
     "minimal_internal_supports",
 )
