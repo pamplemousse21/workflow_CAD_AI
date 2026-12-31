@@ -1480,7 +1480,174 @@ def main():
         assert os.path.getsize(os.path.join(plugin_root, "rules", "AGENTS.md")) < 4096
         print("[PASS] T45 v5.0.2 Global Hardware Library (DIN985 2 AP214 colors, DIN7991, idempotence, lookup, validate) OK")
 
-        print("\n=== ALL 45/45 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR & V5.0.2 CAPTIVE-NUT/HW-LIB TESTS PASSED ===")
+        # 46. v5.0.3 Subassembly-Scoped SolidCraft GUI Guard (`INCOMPLETE_SUBASSEMBLY_VETO`, pre_finish SHA-256 & intact global lock)
+        ws46 = os.path.join(tmp, "proj_t46")
+        os.makedirs(ws46, exist_ok=True)
+        a1_step = os.path.join(ws46, "A1.step")
+        a2_step = os.path.join(ws46, "A2.step")
+        b1_step = os.path.join(ws46, "B1.step")
+        with open(os.path.join(ws46, "print_manufacturing_plan.json"), "w", encoding="utf-8") as f:
+            json.dump({"parts": [
+                {"part_id": "A1", "step_file": "A1.step", "sc_file": "A1.sc", "subassembly": "sub_A", "coupled_parts": ["A2"], "process": "SLA", "build_axis": "+Z"},
+                {"part_id": "A2", "step_file": "A2.step", "sc_file": "A2.sc", "subassembly": "sub_A", "coupled_parts": ["A1"], "process": "SLA", "build_axis": "+Z"},
+                {"part_id": "B1", "step_file": "B1.step", "sc_file": "B1.sc", "subassembly": "sub_B", "process": "SLA", "build_axis": "+Z"},
+            ]}, f)
+        base46 = {**base, "conversationId": "conv-t46", "workspacePaths": [ws46], "cwd": ws46}
+        run_hook({**base46, "hookEventName": "PreToolUse", "toolCall": {"id": "t46p", "name": "run_command", "args": {"CommandLine": "python3 build_ab.py"}}}, pdata)
+        with open(a1_step, "w", encoding="utf-8") as f:
+            f.write("ISO-10303-21; /* A1 V1 */")
+        with open(a2_step, "w", encoding="utf-8") as f:
+            f.write("ISO-10303-21; /* A2 V1 */")
+        with open(b1_step, "w", encoding="utf-8") as f:
+            f.write("ISO-10303-21; /* B1 V1 DIRTY */")
+        run_hook({**base46, "hookEventName": "PostToolUse", "toolCall": {"id": "t46p", "name": "run_command", "args": {"CommandLine": "python3 build_ab.py"}}}, pdata)
+
+        # Certify ONLY sub_A in pre_finish mode (NO Zebra, NO #17, NO #18, global parts={})
+        with open(os.path.join(ws46, ".cad_gates_certified.json"), "w", encoding="utf-8") as f:
+            json.dump({
+                "runner": "run_cad_gates.py",
+                "version": "2.8.0",
+                "parts": {},
+                "subassemblies": {
+                    "sub_A": {
+                        "passed": True,
+                        "mode": "pre_finish",
+                        "parts": {"A1.step": sha256_file(a1_step), "A2.step": sha256_file(a2_step)},
+                        "coupled_complete": True,
+                        "timestamp": "2026-12-31T22:00:00Z",
+                    }
+                },
+            }, f)
+
+        sc_full_a = os.path.join(ws46, "sub_A_review.sc")
+        with zipfile.ZipFile(sc_full_a, "w") as zf:
+            zf.writestr("document.json", json.dumps({"bodies": [{"name": "A1"}, {"name": "A2"}]}))
+        with open(f"{sc_full_a}.subassembly.json", "w", encoding="utf-8") as f:
+            json.dump({"subassembly": "sub_A", "project_dir": ws46, "included_parts": ["A1", "A2"]}, f)
+
+        sc_inc_a = os.path.join(ws46, "sub_A_incomplete.sc")
+        with zipfile.ZipFile(sc_inc_a, "w") as zf:
+            zf.writestr("document.json", json.dumps({"bodies": [{"name": "A1"}]}))
+        with open(f"{sc_inc_a}.subassembly.json", "w", encoding="utf-8") as f:
+            json.dump({"subassembly": "sub_A", "project_dir": ws46, "included_parts": ["A1"]}, f)
+
+        sc_auto_a = os.path.join(ws46, "sub_A_auto.sc")
+        with zipfile.ZipFile(sc_auto_a, "w") as zf:
+            zf.writestr("document.json", json.dumps({"bodies": [{"name": "A1"}, {"name": "A2"}]}))
+
+        sc_spoof_a = os.path.join(ws46, "sub_A_spoof.sc")
+        with zipfile.ZipFile(sc_spoof_a, "w") as zf:
+            zf.writestr("document.json", json.dumps({"bodies": [{"name": "A1"}]}))
+        with open(f"{sc_spoof_a}.subassembly.json", "w", encoding="utf-8") as f:
+            json.dump({"subassembly": "sub_A", "project_dir": ws46, "included_parts": ["A1", "A2"]}, f)
+
+        # T46a: complete sub_A (manifest) -> ALLOWED even while sub_B (B1) is uncertified & no #17/#18!
+        out_46a, _ = run_hook({**base46, "hookEventName": "PreToolUse", "toolCall": {"id": "t46a", "name": "run_command", "args": {"CommandLine": f"solidcraft {sc_full_a}"}}}, pdata)
+        assert out_46a.get("decision") == "allow", f"T46a blocked certified complete sub_A: {out_46a}"
+        # T46b: incomplete sub_A (A1 alone without coupled A2) -> HARD DENY INCOMPLETE_SUBASSEMBLY_VETO!
+        out_46b, _ = run_hook({**base46, "hookEventName": "PreToolUse", "toolCall": {"id": "t46b", "name": "run_command", "args": {"CommandLine": f"solidcraft {sc_inc_a}"}}}, pdata)
+        assert out_46b.get("decision") == "deny" and "INCOMPLETE_SUBASSEMBLY_VETO" in out_46b.get("reason", "") and "A2" in out_46b.get("reason", "") and "B1" not in out_46b.get("reason", ""), f"T46b failed: {out_46b}"
+        # T46c: complete sub_A auto-detected from .sc bodies (no manifest) -> ALLOWED!
+        out_46c, _ = run_hook({**base46, "hookEventName": "PreToolUse", "toolCall": {"id": "t46c", "name": "run_command", "args": {"CommandLine": f"solidcraft {sc_auto_a}"}}}, pdata)
+        assert out_46c.get("decision") == "allow", f"T46c failed auto-detected sub_A: {out_46c}"
+        # T46d: bare A1.sc without manifest (coupled A2 missing) -> INCOMPLETE_SUBASSEMBLY_VETO!
+        out_46d, _ = run_hook({**base46, "hookEventName": "PreToolUse", "toolCall": {"id": "t46d", "name": "run_command", "args": {"CommandLine": f"solidcraft {os.path.join(ws46, 'A1.sc')}"}}}, pdata)
+        assert out_46d.get("decision") == "deny" and "INCOMPLETE_SUBASSEMBLY_VETO" in out_46d.get("reason", "") and "A2" in out_46d.get("reason", ""), f"T46d failed: {out_46d}"
+        # T46e: spoofed manifest claiming A2 when .sc only holds A1 -> INCOMPLETE_SUBASSEMBLY_VETO!
+        out_46e, _ = run_hook({**base46, "hookEventName": "PreToolUse", "toolCall": {"id": "t46e", "name": "run_command", "args": {"CommandLine": f"solidcraft {sc_spoof_a}"}}}, pdata)
+        assert out_46e.get("decision") == "deny" and "INCOMPLETE_SUBASSEMBLY_VETO" in out_46e.get("reason", ""), f"T46e allowed spoofed manifest: {out_46e}"
+        # T46f: 1-byte edit to A1.step invalidates sub_A SHA-256 -> DENIED with exact sub_A command (no mention of B1)
+        with open(a1_step, "w", encoding="utf-8") as f:
+            f.write("ISO-10303-21; /* A1 V2 */")
+        out_46f, _ = run_hook({**base46, "hookEventName": "PreToolUse", "toolCall": {"id": "t46f", "name": "run_command", "args": {"CommandLine": f"solidcraft {sc_full_a}"}}}, pdata)
+        assert out_46f.get("decision") == "deny" and "A1.step" in out_46f.get("reason", "") and "--subassembly sub_A --pre-finish" in out_46f.get("reason", "") and "B1.step" not in out_46f.get("reason", ""), f"T46f failed: {out_46f}"
+        # T46g: restore A1.step -> Full_Assembly.sc MUST STAY DENIED while B1 is uncertified!
+        with open(a1_step, "w", encoding="utf-8") as f:
+            f.write("ISO-10303-21; /* A1 V1 */")
+        out_46g, _ = run_hook({**base46, "hookEventName": "PreToolUse", "toolCall": {"id": "t46g", "name": "run_command", "args": {"CommandLine": f"solidcraft {os.path.join(ws46, 'Full_Assembly.sc')}"}}}, pdata)
+        assert out_46g.get("decision") == "deny" and "B1.step" in out_46g.get("reason", ""), f"T46g leaked Full_Assembly.sc: {out_46g}"
+        print("[PASS] T46 v5.0.3 Subassembly-Scoped GUI Guard OK (complete sub_A allowed, incomplete/spoofed/stale vetoed, Full_Assembly stays locked)")
+
+        # 47. v5.0.3 CLI `run_cad_gates.py --subassembly sub_A --pre-finish` (scoped CR + coupled check + non-corrupting cert receipt)
+        ws47 = os.path.join(tmp, "proj_t47")
+        os.makedirs(os.path.join(ws47, "specs"), exist_ok=True)
+        occt_t47 = "\n".join([
+            "import os",
+            "from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox",
+            "from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs",
+            "from OCP.gp import gp_Pnt",
+            f"d = {ws47!r}",
+            "for nm, dx, dy, dz in (('A1.step', 20, 20, 10), ('A2.step', 16, 16, 8), ('B1.step', 12, 12, 6)):",
+            "    wr = STEPControl_Writer()",
+            "    wr.Transfer(BRepPrimAPI_MakeBox(gp_Pnt(0,0,0), gp_Pnt(dx,dy,dz)).Solid(), STEPControl_AsIs)",
+            "    wr.Write(os.path.join(d, nm))",
+            "print('OCCT_T47_OK')",
+        ])
+        p47_gen = subprocess.run([occt_py44, "-c", occt_t47], capture_output=True, text=True)
+        assert p47_gen.returncode == 0 and "OCCT_T47_OK" in p47_gen.stdout, f"T47 STEP gen failed: {p47_gen.stdout} {p47_gen.stderr}"
+        clean_sc_doc = {"features": [{"id": 1, "name": "MS1_Clean", "type": "sketch", "suppressed": False, "sketch": {"points": [{"fixed": True}, {"fixed": False}], "curves": [{"type": "line"}], "constraints": [{"type": "horizontal"}, {"type": "distance_x"}]}}]}
+        for nm in ("A1.sc", "A2.sc", "B1.sc"):
+            with zipfile.ZipFile(os.path.join(ws47, nm), "w") as zf:
+                zf.writestr("document.json", json.dumps(clean_sc_doc))
+        with open(os.path.join(ws47, "print_manufacturing_plan.json"), "w", encoding="utf-8") as f:
+            json.dump({"parts": [
+                {"part_id": "A1", "step_file": "A1.step", "sc_file": "A1.sc", "subassembly": "sub_A", "coupled_parts": ["A2"], "process": "SLA", "build_axis": "+Z", "supports_policy": "ZERO_SUPPORT"},
+                {"part_id": "A2", "step_file": "A2.step", "sc_file": "A2.sc", "subassembly": "sub_A", "coupled_parts": ["A1"], "process": "SLA", "build_axis": "+Z", "supports_policy": "ZERO_SUPPORT"},
+                {"part_id": "B1", "step_file": "B1.step", "sc_file": "B1.sc", "subassembly": "sub_B", "process": "SLA", "build_axis": "+Z", "supports_policy": "ZERO_SUPPORT"},
+            ]}, f)
+        # CR-001 OPEN on independent B1 (no SPEC_B1.md!), CR-002 VERIFIED_3D on A1 (with SPEC_A1.md)
+        subprocess.run([sys.executable, spec_mgr, "init-spec", "--workspace", ws47, "--part", "A1"], check=True, capture_output=True, text=True)
+        subprocess.run([sys.executable, spec_mgr, "add-cr", "--workspace", ws47, "--part", "B1", "--title", "Unfinished sub_B tweak", "--impact", "TARGETED", "--test", "check B1"], check=True, capture_output=True, text=True)
+        subprocess.run([sys.executable, spec_mgr, "add-cr", "--workspace", ws47, "--part", "A1", "--title", "Verified A1 feature", "--impact", "TARGETED", "--test", "check A1"], check=True, capture_output=True, text=True)
+        subprocess.run([sys.executable, spec_mgr, "set-cr", "--workspace", ws47, "--id", "CR-002", "--status", "VERIFIED_3D", "--evidence", "A1 ok"], check=True, capture_output=True, text=True)
+
+        env47 = dict(os.environ)
+        env47["CAD_OCCT_PYTHON"] = occt_py44
+        p47_ok = subprocess.run([sys.executable, gates_sc, "--project", ws47, "--subassembly", "sub_A", "--pre-finish", "--skip-cots"], env=env47, capture_output=True, text=True)
+        assert p47_ok.returncode == 0, f"T47a --subassembly sub_A --pre-finish failed: {p47_ok.stdout}\n{p47_ok.stderr}"
+        cert47 = json.load(open(os.path.join(ws47, ".cad_gates_certified.json"), encoding="utf-8"))
+        assert cert47.get("parts") == {}, f"T47b global parts must stay untouched: {cert47}"
+        sub47 = (cert47.get("subassemblies") or {}).get("sub_A")
+        assert sub47 and sub47["passed"] is True and sub47["mode"] == "pre_finish" and sub47["coupled_complete"] is True, f"T47c bad subassemblies receipt: {cert47}"
+        assert sub47["parts"]["A1.step"] == sha256_file(os.path.join(ws47, "A1.step")) and sub47["parts"]["A2.step"] == sha256_file(os.path.join(ws47, "A2.step")), f"T47d SHA mismatch: {sub47}"
+        assert "B1.step" not in sub47["parts"], f"T47d leaked B1 into sub_A receipt: {sub47}"
+
+        # Add OPEN CR on A1 -> MUST veto sub_A with EXIT 2!
+        subprocess.run([sys.executable, spec_mgr, "add-cr", "--workspace", ws47, "--part", "A1", "--title", "Open A1 blocker", "--impact", "TARGETED", "--test", "recheck A1"], check=True, capture_output=True, text=True)
+        p47_cr = subprocess.run([sys.executable, gates_sc, "--project", ws47, "--subassembly", "sub_A", "--pre-finish", "--skip-cots"], env=env47, capture_output=True, text=True)
+        assert p47_cr.returncode == 2 and "OPEN_CHANGE_REQUESTS_VETO" in p47_cr.stdout and "CR-003" in p47_cr.stdout, f"T47e failed to veto open CR on sub_A: {p47_cr.returncode} {p47_cr.stdout}"
+        subprocess.run([sys.executable, spec_mgr, "set-cr", "--workspace", ws47, "--id", "CR-003", "--status", "CLOSED", "--evidence", "done"], check=True, capture_output=True, text=True)
+
+        # Missing coupled part A2.step on disk -> EXIT 2!
+        a2_backup = open(os.path.join(ws47, "A2.step"), "rb").read()
+        os.remove(os.path.join(ws47, "A2.step"))
+        p47_miss = subprocess.run([sys.executable, gates_sc, "--project", ws47, "--subassembly", "sub_A", "--pre-finish", "--skip-cots"], env=env47, capture_output=True, text=True)
+        assert p47_miss.returncode == 2 and "INCOMPLETE_SUBASSEMBLY_STEP_MISSING" in p47_miss.stdout, f"T47f failed to veto missing coupled A2.step: {p47_miss.returncode} {p47_miss.stdout}"
+        with open(os.path.join(ws47, "A2.step"), "wb") as f:
+            f.write(a2_backup)
+
+        # Unknown subassembly -> EXIT 2!
+        p47_unk = subprocess.run([sys.executable, gates_sc, "--project", ws47, "--subassembly", "unknown_grp", "--pre-finish", "--skip-cots"], env=env47, capture_output=True, text=True)
+        assert p47_unk.returncode == 2 and "SUBASSEMBLY_UNKNOWN_OR_EMPTY" in p47_unk.stdout, f"T47g failed to veto unknown subassembly: {p47_unk.returncode} {p47_unk.stdout}"
+
+        # Verify AGENTS.md < 4096 B & zero project leaks across v5.0.3 modified files
+        agents_sz_47 = os.path.getsize(os.path.join(plugin_root, "rules", "AGENTS.md"))
+        assert agents_sz_47 < 4096, f"T47h rules/AGENTS.md >= 4096 bytes: {agents_sz_47}"
+        v503_files = (
+            "rules/AGENTS.md",
+            "hooks/cad_workflow_guard.py",
+            "scripts/run_cad_gates.py",
+            "scripts/cad_spec_manager.py",
+            "agents/cad-master-orchestrator.md",
+            "skills/cad-engineering-pipeline/SKILL.md",
+        )
+        for rel in v503_files:
+            txt_v = open(os.path.join(plugin_root, rel), encoding="utf-8").read()
+            hits_v = [tok for tok in leak_tokens if tok in txt_v]
+            assert not hits_v, f"T47h project leak {hits_v} in {rel}"
+        print(f"[PASS] T47 v5.0.3 CLI run_cad_gates --subassembly --pre-finish OK (scoped CR, coupled veto, non-corrupting cert, AGENTS.md={agents_sz_47} B)")
+
+        print("\n=== ALL 47/47 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB & V5.0.3 SUBASSEMBLY-GUARD TESTS PASSED ===")
 
 
 if __name__ == "__main__":

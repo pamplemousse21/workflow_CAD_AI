@@ -241,11 +241,14 @@ def set_cr(workspace, cr_id, status, evidence=None, rationale=None):
     return found, path
 
 
-def check_workspace(workspace, part=None):
+def check_workspace(workspace, part=None, parts=None):
     """
     Validate SPEC_<Part>.md presence and CR ticket closure for `workspace`.
     Returns a structured dict with `ok` (bool), `verdict` ("PASS"|"VETO"),
     `status`, `missing_specs`, `open_tickets`, `checked_parts`, `cr_file`.
+    When `parts` (iterable of part names/stems/group IDs) is supplied, scopes
+    the check strictly to CR tickets referencing those identifiers (without
+    failing on unrelated subassemblies or requiring specs for unticketed parts).
     """
     ws_abs = os.path.abspath(workspace)
     cr_path = cr_file_path(ws_abs)
@@ -284,7 +287,11 @@ def check_workspace(workspace, part=None):
                 "error": str(exc),
             }
 
-    if part_filter:
+    if parts is not None:
+        norm_set = {str(p).strip().lower() for p in parts if str(p).strip()}
+        scoped_tickets = [t for t in tickets if str(t.get("part") or "").strip().lower() in norm_set]
+        concerned_parts = sorted({str(t.get("part") or "").strip() for t in scoped_tickets if str(t.get("part") or "").strip()})
+    elif part_filter:
         scoped_tickets = [t for t in tickets if str(t.get("part") or "").strip() == part_filter]
         concerned_parts = [part_filter]
     else:

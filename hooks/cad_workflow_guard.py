@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Non-Bypassable Runtime Workflow Guard (v3.3.0)
+CAD Engineering Studio — Non-Bypassable Runtime Workflow Guard (v5.0.3)
 =======================================================================
 100 % domain-agnostic Antigravity lifecycle hook (`hooks.json`) that makes
 short-circuiting CAD quality gates, wasting xhigh models on read-only audits,
@@ -61,6 +61,7 @@ import shlex
 import sys
 import tempfile
 import time
+import zipfile
 
 CERT_FILENAME = ".cad_gates_certified.json"
 PLAN_FILENAME = "print_manufacturing_plan.json"
@@ -364,6 +365,392 @@ def extract_gui_target_files(cmd, _depth=0):
 
 
 ASSEMBLY_NAME_RE = re.compile(r"(?:assemblage|assembly|complet|full_asm|master_asm)", re.IGNORECASE)
+
+
+def resolve_part_subassembly(part):
+    """Deterministic subassembly resolver: `subassembly` -> `module` -> normalized `part_id` prefix."""
+    if not isinstance(part, dict):
+        return ""
+    for key in ("subassembly", "module"):
+        val = part.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    pid = str(part.get("part_id") or "").strip()
+    if not pid:
+        return ""
+    m = re.match(r"^(\d{2}[a-z]?)_", pid, re.IGNORECASE)
+    if m:
+        return m.group(1).lower()
+    prefix = pid.split("_", 1)[0]
+    return re.sub(r"[^a-z0-9-]+", "_", prefix.lower()).strip("_")
+
+
+def _match_plan_part_by_token(token, plan_parts):
+    tok = str(token or "").strip()
+    if not tok:
+        return None
+    tok_low = tok.lower()
+    tok_base = os.path.basename(tok_low)
+    tok_stem = os.path.splitext(tok_base)[0]
+    for p in plan_parts:
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get("part_id") or "").strip().lower()
+        srel = str(p.get("step_file") or "").strip().lower()
+        sbase = os.path.basename(srel)
+        sstem = os.path.splitext(sbase)[0]
+        screl = str(p.get("sc_file") or p.get("native_sc") or "").strip().lower()
+        scbase = os.path.basename(screl)
+        scstem = os.path.splitext(scbase)[0]
+        if tok_low in (pid, srel, sbase, sstem, screl, scbase, scstem):
+            return p
+        if tok_base in (sbase, scbase) or (tok_stem and tok_stem in (pid, sstem, scstem)):
+            return p
+    return None
+
+
+def _expand_subassembly_group(plan_parts, group_id):
+    """Return `(required_parts, missing_declared_tokens)` for `group_id` including transitive `coupled_parts`."""
+    target_low = str(group_id or "").strip().lower()
+    if not target_low:
+        return [], []
+    valid_parts = [p for p in (plan_parts or []) if isinstance(p, dict) and p.get("part_id") and p.get("step_file")]
+    id_to_idx = {id(p): i for i, p in enumerate(valid_parts)}
+    seed_indices = [i for i, p in enumerate(valid_parts) if resolve_part_subassembly(p).strip().lower() == target_low]
+    if not seed_indices:
+        return [], []
+    selected = set(seed_indices)
+    queue = list(seed_indices)
+    missing_declared = []
+    while queue:
+        idx = queue.pop(0)
+        p = valid_parts[idx]
+        coupled = p.get("coupled_parts") or []
+        if isinstance(coupled, str):
+            coupled = [coupled]
+        if not isinstance(coupled, list):
+            continue
+        for ctok in coupled:
+            cp = _match_plan_part_by_token(ctok, valid_parts)
+            if cp is None:
+                missing_declared.append(str(ctok))
+            else:
+                cidx = id_to_idx[id(cp)]
+                if cidx not in selected:
+                    selected.add(cidx)
+                    queue.append(cidx)
+    return [valid_parts[i] for i in sorted(selected)], missing_declared
+
+
+def _resolve_gui_target_path(tgt, roots, cwd=None):
+    if not tgt:
+        return ""
+    if os.path.isabs(tgt):
+        return os.path.abspath(tgt)
+    cands = []
+    if cwd:
+        cands.append(os.path.abspath(os.path.join(cwd, tgt)))
+    for r in (roots or []):
+        cands.append(os.path.abspath(os.path.join(r, tgt)))
+    for c in cands:
+        if os.path.exists(c):
+            return c
+    return cands[0] if cands else os.path.abspath(tgt)
+
+
+def _find_project_dir_for_sc(sc_abs, roots):
+    cur = os.path.dirname(os.path.abspath(sc_abs))
+    norm_roots = [os.path.abspath(r) for r in (roots or [])]
+    for _ in range(5):
+        if os.path.isfile(os.path.join(cur, PLAN_FILENAME)):
+            return cur
+        if cur in norm_roots:
+            break
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return None
+
+
+def _load_subassembly_manifest(sc_abs):
+    for cand in (f"{sc_abs}.subassembly.json", f"{os.path.splitext(sc_abs)[0]}.subassembly.json"):
+        if os.path.isfile(cand):
+            return cand, load_json_safe(cand)
+    return None, None
+
+
+def _extract_sc_member_refs(sc_abs):
+    """Extract body names and imported STEP/file references from a SolidCraft `.sc` (ZIP or JSON)."""
+    refs = set()
+    if not sc_abs or not os.path.isfile(sc_abs):
+        return refs
+
+    def _walk_json(obj):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                kl = str(k).lower()
+                if kl in ("step_file", "source_file", "import_path", "filepath", "file_path", "path", "file") and isinstance(v, str):
+                    if v.lower().endswith((".step", ".stp", ".sc")):
+                        refs.add(v.strip())
+                elif kl == "bodies" and isinstance(v, list):
+                    for b in v:
+                        if isinstance(b, str) and b.strip():
+                            refs.add(b.strip())
+                        elif isinstance(b, dict) and isinstance(b.get("name"), str) and b["name"].strip():
+                            refs.add(b["name"].strip())
+                elif kl == "model_bodies" and isinstance(v, list):
+                    for b in v:
+                        if isinstance(b, dict) and isinstance(b.get("name"), str) and b["name"].strip():
+                            refs.add(b["name"].strip())
+                elif kl in ("name", "body_name", "component_name") and isinstance(v, str):
+                    if obj.get("type") in ("import", "step_import", "insert", "component") or str(obj.get("kind") or "").lower() in ("import", "step_import", "insert", "component"):
+                        refs.add(v.strip())
+                else:
+                    _walk_json(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                _walk_json(item)
+
+    try:
+        if zipfile.is_zipfile(sc_abs):
+            with zipfile.ZipFile(sc_abs, "r") as zf:
+                for nm in zf.namelist():
+                    if not nm.endswith(".json"):
+                        continue
+                    low = nm.lower()
+                    if any(tok in low for tok in ("document", "timeline", "design", "model")):
+                        try:
+                            data = json.loads(zf.read(nm).decode("utf-8", errors="ignore"))
+                            _walk_json(data)
+                        except Exception:
+                            continue
+        else:
+            with open(sc_abs, "r", encoding="utf-8", errors="ignore") as f:
+                raw = f.read()
+            data, _ = json.JSONDecoder().raw_decode(raw.lstrip())
+            _walk_json(data)
+    except Exception:
+        return refs
+    return refs
+
+
+def _check_subassembly_cr_veto(project_dir, group_id, required_parts):
+    """Check `specs/CHANGE_REQUESTS.json` strictly for tickets matching `group_id` or `required_parts`."""
+    try:
+        scripts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import cad_spec_manager
+        specs_root = cad_spec_manager.find_specs_root(project_dir)
+        if not specs_root:
+            return None
+        scoped_names = {str(group_id).strip()}
+        for p in required_parts:
+            if p.get("part_id"):
+                scoped_names.add(str(p["part_id"]).strip())
+            srel = str(p.get("step_file") or "").strip()
+            if srel:
+                bn = os.path.basename(srel)
+                scoped_names.add(bn)
+                stem = os.path.splitext(bn)[0]
+                if stem:
+                    scoped_names.add(stem)
+        res = cad_spec_manager.check_workspace(specs_root, parts=scoped_names)
+        if not res["ok"]:
+            return cad_spec_manager.format_check_summary(res)
+    except Exception:
+        return None
+    return None
+
+
+def _format_subassembly_veto(group_id, project_dir, code, details):
+    proj_disp = project_dir or "<projet>"
+    grp_disp = group_id or "<group_id>"
+    return (
+        f"VETO SOUS-ENSEMBLE ({code}) — sous-ensemble `{grp_disp}` : {details}\n"
+        f"ACTION REQUISE : ouvrir le sous-ensemble COMPLET (toutes pièces couplées présentes) et certifier via :\n"
+        f"  python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py "
+        f"--project {proj_disp} --subassembly {grp_disp} --pre-finish"
+    )
+
+
+def evaluate_subassembly_gui_launch(gui_targets, roots, cwd=None):
+    """
+    v5.0.3 Subassembly-Scoped SolidCraft GUI Guard:
+      - Returns None when launch is Cas A (full assembly / non-subassembly file / legacy plan),
+        preserving 100% strict global workspace lock.
+      - Returns {"allow": True} or {"allow": False, "reason": "..."} when launch is Cas B
+        (identified single subassembly review `.sc`, via companion `<file>.subassembly.json`
+        or clear `.sc` member/plan mapping).
+    """
+    if not gui_targets:
+        return None
+    if any(not str(t).lower().endswith(".sc") for t in gui_targets):
+        return None
+
+    resolved_specs = []
+    for tgt in gui_targets:
+        sc_abs = _resolve_gui_target_path(tgt, roots, cwd)
+        man_path, man_data = _load_subassembly_manifest(sc_abs)
+        if man_path is not None:
+            if not isinstance(man_data, dict):
+                return {"allow": False, "reason": _format_subassembly_veto(None, None, "INVALID_SUBASSEMBLY_MANIFEST", f"manifeste illisible : {man_path}")}
+            grp = str(man_data.get("subassembly") or "").strip()
+            pdir = str(man_data.get("project_dir") or "").strip()
+            pdir = os.path.abspath(pdir if os.path.isabs(pdir) else os.path.join(os.path.dirname(man_path), pdir)) if pdir else (_find_project_dir_for_sc(sc_abs, roots) or os.path.dirname(sc_abs))
+            plan = load_json_safe(os.path.join(pdir, PLAN_FILENAME))
+            if not grp or not isinstance(plan, dict) or not isinstance(plan.get("parts"), list):
+                return {"allow": False, "reason": _format_subassembly_veto(grp, pdir, "INVALID_SUBASSEMBLY_MANIFEST", f"manifeste invalide ou {PLAN_FILENAME} absent dans {pdir}")}
+            inc_raw = man_data.get("included_parts")
+            if not isinstance(inc_raw, list):
+                return {"allow": False, "reason": _format_subassembly_veto(grp, pdir, "INCOMPLETE_SUBASSEMBLY_VETO", f"`included_parts` manquant dans {man_path}")}
+            resolved_specs.append(("manifest", sc_abs, pdir, grp, plan["parts"], inc_raw))
+            continue
+
+        # No companion manifest: never treat explicit full-assembly filenames as Cas B
+        if ASSEMBLY_NAME_RE.search(os.path.basename(sc_abs)):
+            return None
+        pdir = _find_project_dir_for_sc(sc_abs, roots)
+        if not pdir:
+            return None
+        plan = load_json_safe(os.path.join(pdir, PLAN_FILENAME))
+        if not isinstance(plan, dict) or not isinstance(plan.get("parts"), list):
+            return None
+        plan_parts = [p for p in plan["parts"] if isinstance(p, dict) and p.get("part_id") and p.get("step_file")]
+        # Only enter Cas B without manifest when the plan explicitly declares `subassembly` or `coupled_parts`
+        has_explicit_sub_meta = any(p.get("subassembly") or p.get("coupled_parts") for p in plan_parts)
+        if not has_explicit_sub_meta:
+            return None
+
+        sc_refs = _extract_sc_member_refs(sc_abs)
+        matched_parts = []
+        seen_ids = set()
+        for ref in sc_refs:
+            mp = _match_plan_part_by_token(ref, plan_parts)
+            if mp is not None and id(mp) not in seen_ids:
+                seen_ids.add(id(mp))
+                matched_parts.append(mp)
+        if not matched_parts:
+            # Direct part .sc launch fallback (e.g. `solidcraft A1.sc` when A1 has coupled_parts A2)
+            mp = _match_plan_part_by_token(os.path.basename(sc_abs), plan_parts)
+            if mp is not None and (mp.get("subassembly") or mp.get("coupled_parts")):
+                matched_parts = [mp]
+        if not matched_parts:
+            return None
+        matched_groups = {resolve_part_subassembly(p) for p in matched_parts if resolve_part_subassembly(p)}
+        if len(matched_groups) != 1:
+            return None
+        grp = next(iter(matched_groups))
+        # Ensure at least one part in this group explicitly declares subassembly/coupled_parts
+        grp_parts, _ = _expand_subassembly_group(plan_parts, grp)
+        if not any(p.get("subassembly") or p.get("coupled_parts") for p in grp_parts):
+            return None
+        resolved_specs.append(("auto", sc_abs, pdir, grp, plan_parts, [p["part_id"] for p in matched_parts]))
+
+    if not resolved_specs:
+        return None
+    # Multiple GUI targets must all resolve to the exact same (project_dir, subassembly)
+    uniq_keys = {(s[2], s[3].lower()) for s in resolved_specs}
+    if len(uniq_keys) != 1:
+        return None
+
+    mode_src, sc_abs, pdir, grp, plan_parts, inc_raw = resolved_specs[0]
+    required_parts, missing_declared = _expand_subassembly_group(plan_parts, grp)
+    if not required_parts:
+        return {"allow": False, "reason": _format_subassembly_veto(grp, pdir, "SUBASSEMBLY_UNKNOWN_OR_EMPTY", f"groupe `{grp}` introuvable dans {PLAN_FILENAME}")}
+    if missing_declared:
+        return {"allow": False, "reason": _format_subassembly_veto(grp, pdir, "INCOMPLETE_SUBASSEMBLY_VETO", f"pièce(s) couplée(s) inconnue(s) dans le plan : {', '.join(missing_declared)}")}
+
+    included_ids = set()
+    for tok in inc_raw:
+        mp = _match_plan_part_by_token(tok, plan_parts)
+        if mp is not None:
+            included_ids.add(mp["part_id"])
+
+    # Anti-tamper cross-check: if manifest was supplied AND the .sc on disk actually contains parseable
+    # body/import refs matching plan parts, require those parsed members to cover every coupled part too!
+    if mode_src == "manifest":
+        sc_refs = _extract_sc_member_refs(sc_abs)
+        parsed_ids = set()
+        for ref in sc_refs:
+            mp = _match_plan_part_by_token(ref, plan_parts)
+            if mp is not None:
+                parsed_ids.add(mp["part_id"])
+        if parsed_ids:
+            included_ids = included_ids & parsed_ids
+
+    missing_coupled = [p["part_id"] for p in required_parts if p["part_id"] not in included_ids]
+    if missing_coupled:
+        return {
+            "allow": False,
+            "reason": _format_subassembly_veto(
+                grp, pdir, "INCOMPLETE_SUBASSEMBLY_VETO",
+                f"pièce(s) couplée(s) manquante(s) dans `{os.path.basename(sc_abs)}` : {', '.join(missing_coupled)}",
+            ),
+        }
+
+    # Check exact SHA-256 certification in subassemblies[grp] OR global parts[]
+    cert = load_json_safe(os.path.join(pdir, CERT_FILENAME))
+    sub_entry = ((cert.get("subassemblies") or {}).get(grp)) if isinstance(cert, dict) and isinstance(cert.get("subassemblies"), dict) else None
+    sub_entry_valid = (
+        isinstance(sub_entry, dict)
+        and sub_entry.get("passed") is True
+        and sub_entry.get("coupled_complete") is True
+        and isinstance(sub_entry.get("parts"), dict)
+    )
+    sub_parts_map = sub_entry["parts"] if sub_entry_valid else {}
+    global_parts_map = (cert.get("parts") or {}) if isinstance(cert, dict) and isinstance(cert.get("parts"), dict) else {}
+
+    uncert_parts = []
+    all_covered_by_sub_prefinish = sub_entry_valid and (sub_entry.get("mode") == "pre_finish")
+    for p in required_parts:
+        pid = p["part_id"]
+        sp = os.path.abspath(os.path.join(pdir, p["step_file"]))
+        sbase = os.path.basename(sp)
+        if not os.path.isfile(sp):
+            uncert_parts.append(f"{sbase} (ABSENT sur disque)")
+            all_covered_by_sub_prefinish = False
+            continue
+        try:
+            cur_sha = sha256_file(sp)
+        except OSError:
+            uncert_parts.append(f"{sbase} (illisible)")
+            all_covered_by_sub_prefinish = False
+            continue
+        sub_sha = sub_parts_map.get(sbase) or sub_parts_map.get(sp) or sub_parts_map.get(p["step_file"])
+        in_sub = bool(sub_entry_valid and sub_sha == cur_sha)
+        if not in_sub:
+            all_covered_by_sub_prefinish = False
+        grec = global_parts_map.get(sp)
+        if not grec:
+            for k, v in global_parts_map.items():
+                if os.path.abspath(k) == sp:
+                    grec = v
+                    break
+        in_global = bool(isinstance(grec, dict) and grec.get("verdict") == "PASS" and grec.get("sha256") == cur_sha)
+        if not in_sub and not in_global:
+            uncert_parts.append(f"{sbase} ({pid}, sha={cur_sha[:10]})")
+
+    if uncert_parts:
+        return {
+            "allow": False,
+            "reason": _format_subassembly_veto(
+                grp, pdir, "SUBASSEMBLY_UNCERTIFIED_VETO",
+                f"pièce(s) non certifiée(s) sur son SHA-256 actuel : {', '.join(uncert_parts)}",
+            ),
+        }
+
+    # Check open CR tickets strictly for this subassembly unless covered by a certified pre_finish receipt
+    if not all_covered_by_sub_prefinish:
+        cr_veto = _check_subassembly_cr_veto(pdir, grp, required_parts)
+        if cr_veto:
+            return {
+                "allow": False,
+                "reason": _format_subassembly_veto(grp, pdir, "OPEN_CHANGE_REQUESTS_VETO", cr_veto),
+            }
+
+    return {"allow": True}
 
 
 def filter_uncertified_for_gui_targets(uncertified, gui_targets):
@@ -718,7 +1105,7 @@ def is_cad_active_conv(state, conv_id):
 
 def load_state(state_path):
     default = {
-        "version": "3.3.0",
+        "version": "5.0.3",
         "dirty_steps": {},
         "certified_hashes": {},
         "invoked_reviewers": {},
@@ -1642,12 +2029,18 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
     if is_gui_launch or is_delivery_pkg:
         if has_explicit_user_override(payload):
             return {"decision": "allow"}
+        gui_targets = extract_gui_target_files(cmd) if (is_gui_launch and not is_delivery_pkg) else []
+        if is_gui_launch and not is_delivery_pkg:
+            sub_res = evaluate_subassembly_gui_launch(gui_targets, roots, payload.get("cwd"))
+            if sub_res is not None:
+                if sub_res["allow"]:
+                    return {"decision": "allow"}
+                return {"decision": "deny", "reason": sub_res["reason"]}
         uncertified = reconcile_dirty_steps(state, roots, now)
         save_state(state_path, state)
         if uncertified:
             blocking = uncertified
             if is_gui_launch and not is_delivery_pkg:
-                gui_targets = extract_gui_target_files(cmd)
                 blocking = filter_uncertified_for_gui_targets(uncertified, gui_targets)
             if blocking:
                 label = "Ouverture SolidCraft GUI" if is_gui_launch else "Packaging Livrable PDF/ZIP"

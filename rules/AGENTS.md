@@ -1,4 +1,4 @@
-# Gouvernance & Routage — CAD Engineering Studio (`v5.0.2`, 18 Agents)
+# Gouvernance & Routage — CAD Engineering Studio (`v5.0.3`, 18 Agents)
 
 Glossaire commun. Détails dans **`agents/*.md`** et **`skills/*/SKILL.md`**.
 
@@ -29,5 +29,5 @@ Glossaire commun. Détails dans **`agents/*.md`** et **`skills/*/SKILL.md`**.
 
 1. **ZÉRO LEGACY, `0 DOF`, `CP0 SPEC/CR` & Sous-Assemblage** : verrouiller `specs/` avant Master Sketch ; repartir de zéro (Top-Down, **`0` STEP orphelin sans `.sc`**), esquisses `0 DOF/0 Fix`, micro-blocs + `--section`. **Sur échec DFM/DFA : 0 machette → cause racine + refonte.** **`LOOKUP-FIRST` visserie AP214** (`cad_hardware_library.py`) ; **0 certif pièce nue** (`DFA v1.7` sous-assemblage + `captive_nut_checks.json`).
 2. **Suivi Visuel, Vulkan AVANT Finition & RCA** : point court AVANT/APRÈS chaque agent + planche 2×2 (`flash`, `0` PNG parent) ; ouvrir Vulkan AVANT `#18`. Sur `CR` humain post-audit → **`#17` `WORKFLOW_GAP`** en parallèle. Compromis : STOP + mini-histoire + options.
-3. **Verrou Anti-Triche (`hooks.json` + `run_cad_gates v2.7`)** : bloque jusqu'à `EXIT 0` (`DETACHED_DEBRIS_SOLIDS`, `OPEN_CHANGE_REQUESTS_VETO`, `FLOATING_OR_UNCAPTIVE_NUT_VETO`, `ORPHAN_PRINTED_STEP_NO_NATIVE_SC`) + `zebra` & `#17`. Forensique `v4.4` actif.
+3. **Verrou Anti-Triche (`hooks.json v5.0.3` + `run_cad_gates v2.8`)** : `EXIT 0` requis (`DETACHED_DEBRIS_SOLIDS`, `OPEN_CHANGE_REQUESTS_VETO`, `FLOATING_OR_UNCAPTIVE_NUT_VETO`, `ORPHAN_PRINTED_STEP_NO_NATIVE_SC`). Revue Vulkan scopée `--subassembly <g> --pre-finish` (`INCOMPLETE_SUBASSEMBLY_VETO` si couplée absente ; global intact) + `zebra` & `#17` final.
 4. **Hygiène RAM, ETA & Smart-Zone (`0k`/jalon)** : RAM `≥18%` (`--cli` si MCP `≥4 Go`), `0` `.bak*`, `flash`/`pro`, `cad_eta_learner.py`. Parent mince + `milestone_state.py` + relais `0k` (`150k`/`220k`).

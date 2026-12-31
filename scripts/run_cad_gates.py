@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.7.0
+CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.8.0
 ==================================================================
 100 % domain-agnostic executable quality gate runner for ANY mechanical/hardware CAD
 project (robotics, enclosures, mechanisms, aerospace, CNC, FDM/SLA). Ensures NO gate is
@@ -49,12 +49,14 @@ Usage:
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 
@@ -152,6 +154,216 @@ def load_plan_parts(project_dir, part_filter=None):
         if not parts:
             return plan_path, [], f"part_filter matched 0 parts in plan: {part_filter}"
     return plan_path, parts, None
+
+
+def resolve_part_subassembly(part):
+    """Deterministic subassembly group resolver: `subassembly` -> `module` -> normalized `part_id` prefix."""
+    if not isinstance(part, dict):
+        return ""
+    for key in ("subassembly", "module"):
+        val = part.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    pid = str(part.get("part_id") or "").strip()
+    if not pid:
+        return ""
+    m = re.match(r"^(\d{2}[a-z]?)_", pid, re.IGNORECASE)
+    if m:
+        return m.group(1).lower()
+    prefix = pid.split("_", 1)[0]
+    return re.sub(r"[^a-z0-9-]+", "_", prefix.lower()).strip("_")
+
+
+def _match_part_by_token(token, all_parts):
+    tok = str(token or "").strip()
+    if not tok:
+        return None
+    tok_low = tok.lower()
+    tok_base = os.path.basename(tok_low)
+    tok_stem = os.path.splitext(tok_base)[0]
+    for p in all_parts:
+        pid = str(p.get("part_id") or "").strip().lower()
+        srel = str(p.get("step_file") or "").strip().lower()
+        sbase = os.path.basename(srel)
+        sstem = os.path.splitext(sbase)[0]
+        screl = str(p.get("sc_file") or p.get("native_sc") or "").strip().lower()
+        scbase = os.path.basename(screl)
+        scstem = os.path.splitext(scbase)[0]
+        if tok_low in (pid, srel, sbase, sstem, screl, scbase, scstem):
+            return p
+        if tok_base in (sbase, scbase) or (tok_stem and tok_stem in (pid, sstem, scstem)):
+            return p
+    return None
+
+
+def resolve_subassembly_parts(all_parts, group_id, project_dir):
+    """
+    Resolve all parts belonging to `<group_id>` + transitive `coupled_parts[]`.
+    Returns `(scoped_parts, group_key, error_message)`.
+    """
+    target = str(group_id or "").strip()
+    if not target:
+        return [], target, "SUBASSEMBLY_UNKNOWN_OR_EMPTY: empty --subassembly group id"
+    target_low = target.lower()
+    seed_indices = [
+        i for i, p in enumerate(all_parts)
+        if resolve_part_subassembly(p).strip().lower() == target_low
+    ]
+    if not seed_indices:
+        avail = sorted({resolve_part_subassembly(p) for p in all_parts if resolve_part_subassembly(p)})
+        return (
+            [],
+            target,
+            f"SUBASSEMBLY_UNKNOWN_OR_EMPTY: groupe '{target}' inconnu ou vide dans print_manufacturing_plan.json (groupes connus: {', '.join(avail) or 'aucun'})",
+        )
+
+    id_to_idx = {id(p): i for i, p in enumerate(all_parts)}
+    selected = set(seed_indices)
+    queue = list(seed_indices)
+    missing_coupled = []
+    while queue:
+        idx = queue.pop(0)
+        p = all_parts[idx]
+        coupled = p.get("coupled_parts") or []
+        if isinstance(coupled, str):
+            coupled = [coupled]
+        if not isinstance(coupled, list):
+            continue
+        for ctok in coupled:
+            cp = _match_part_by_token(ctok, all_parts)
+            if cp is None:
+                missing_coupled.append(f"{p['part_id']}->{ctok}")
+            else:
+                cidx = id_to_idx[id(cp)]
+                if cidx not in selected:
+                    selected.add(cidx)
+                    queue.append(cidx)
+
+    if missing_coupled:
+        return (
+            [],
+            target,
+            f"INCOMPLETE_SUBASSEMBLY_COUPLED_MISSING: pièce(s) couplée(s) introuvable(s) dans print_manufacturing_plan.json ({', '.join(missing_coupled)})",
+        )
+
+    scoped_parts = [all_parts[i] for i in sorted(selected)]
+    missing_steps = []
+    for p in scoped_parts:
+        sp = os.path.join(project_dir, p["step_file"])
+        if not os.path.exists(sp):
+            missing_steps.append(f"{p['part_id']} ({p['step_file']})")
+    if missing_steps:
+        return (
+            scoped_parts,
+            target,
+            f"INCOMPLETE_SUBASSEMBLY_STEP_MISSING: pièce(s) du sous-ensemble '{target}' absente(s) sur disque : {', '.join(missing_steps)}",
+        )
+    return scoped_parts, target, None
+
+
+def _ref_matches_subassembly(ref_str, exact_tokens, base_tokens, stem_tokens):
+    if not ref_str:
+        return False
+    low = str(ref_str).lower()
+    bn = os.path.basename(low)
+    st = os.path.splitext(bn)[0]
+    if bn in base_tokens or (st and st in stem_tokens):
+        return True
+    for tok in exact_tokens:
+        if tok and re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", low):
+            return True
+    return False
+
+
+def _filter_spec_json_for_subassembly(spec_path, scoped_parts, all_parts, group_id, tmp_dir):
+    """
+    Create a scoped temporary JSON containing only spec checks relevant to `<group_id>`
+    (skipping checks explicitly targeting OTHER independent subassemblies).
+    Returns `(path_to_use_or_None, temp_path_to_cleanup_or_None)`.
+    """
+    if not spec_path or not os.path.exists(spec_path):
+        return None, None
+    try:
+        with open(spec_path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:
+        return spec_path, None
+
+    wrapper_key = None
+    items = None
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, dict):
+        for k in ("checks", "items", "extraction_paths", "fasteners", "captive_nuts", "nuts"):
+            if isinstance(raw.get(k), list):
+                wrapper_key = k
+                items = raw[k]
+                break
+    if items is None:
+        return spec_path, None
+
+    scoped_ids = {id(p) for p in scoped_parts}
+    other_parts = [p for p in all_parts if id(p) not in scoped_ids]
+
+    def _tokens(plist):
+        ex, bs, st = set(), set(), set()
+        for p in plist:
+            pid = str(p.get("part_id") or "").strip().lower()
+            if pid:
+                ex.add(pid)
+                st.add(pid)
+            srel = str(p.get("step_file") or "").strip().lower()
+            if srel:
+                bn = os.path.basename(srel)
+                bs.add(bn)
+                stem = os.path.splitext(bn)[0]
+                st.add(stem)
+                ex.add(stem)
+        return ex, bs, st
+
+    s_ex, s_bs, s_st = _tokens(scoped_parts)
+    o_ex, o_bs, o_st = _tokens(other_parts)
+    grp_low = str(group_id or "").strip().lower()
+
+    kept = []
+    for item in items:
+        if not isinstance(item, dict):
+            kept.append(item)
+            continue
+        item_grp = str(item.get("subassembly") or item.get("group") or "").strip().lower()
+        if item_grp:
+            if item_grp == grp_low:
+                kept.append(item)
+            continue
+        refs = set()
+        _extract_step_paths(item, refs)
+        for pk in ("part", "part_id"):
+            pv = item.get(pk)
+            if isinstance(pv, str) and pv.strip():
+                refs.add(pv.strip())
+        if any(_ref_matches_subassembly(r, s_ex, s_bs, s_st) for r in refs):
+            kept.append(item)
+            continue
+        if refs and any(_ref_matches_subassembly(r, o_ex, o_bs, o_st) for r in refs):
+            continue
+        # Fallback: check id/name only if no part/step reference matched either side
+        id_refs = [str(item.get(k) or "") for k in ("id", "name") if item.get(k)]
+        if any(_ref_matches_subassembly(r, s_ex, s_bs, s_st) for r in id_refs):
+            kept.append(item)
+            continue
+        if id_refs and any(_ref_matches_subassembly(r, o_ex, o_bs, o_st) for r in id_refs):
+            continue
+        kept.append(item)
+
+    if len(kept) == len(items):
+        return spec_path, None
+    if not kept:
+        return None, None
+    fd, tp = tempfile.mkstemp(prefix=".tmp_spec_sub_", suffix=".json", dir=tmp_dir)
+    out_obj = {**raw, wrapper_key: kept} if wrapper_key else kept
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(out_obj, f, indent=2, ensure_ascii=False)
+    return tp, tp
 
 
 def _dfm_cache_key(step_path, part_dict, dfm_script_sha):
@@ -422,11 +634,41 @@ def audit_orphan_printed_steps(project_dir, parts=None):
     return orphans, checked
 
 
-def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=None, dfa_jobs=4, use_cache=True):
+def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=None, dfa_jobs=4, use_cache=True, subassembly_ctx=None):
     manifest_path = os.path.join(project_dir, "dfa_joints_manifest.json")
     captive_spec_path = _find_specs_json(project_dir, "captive_nut_checks.json")
     ext_spec_path = _find_specs_json(project_dir, "extraction_checks.json")
     fast_spec_path = _find_specs_json(project_dir, "fastener_checks.json")
+    temp_spec_files = []
+    if subassembly_ctx:
+        all_plan_parts = subassembly_ctx.get("all_parts") or audited_parts
+        grp_id = subassembly_ctx.get("group_id") or ""
+        filtered_specs = []
+        for sp_cand in (captive_spec_path, ext_spec_path, fast_spec_path):
+            used_p, tmp_p = _filter_spec_json_for_subassembly(sp_cand, audited_parts, all_plan_parts, grp_id, project_dir)
+            if tmp_p:
+                temp_spec_files.append(tmp_p)
+            filtered_specs.append(used_p)
+        captive_spec_path, ext_spec_path, fast_spec_path = filtered_specs
+    try:
+        return _run_dfa_gate_inner(
+            project_dir, audited_parts, manifest_path, captive_spec_path, ext_spec_path, fast_spec_path,
+            require_dfa=require_dfa, joint_filter=joint_filter, dfa_jobs=dfa_jobs,
+            use_cache=use_cache, subassembly_ctx=subassembly_ctx,
+        )
+    finally:
+        for tfp in temp_spec_files:
+            try:
+                if os.path.exists(tfp):
+                    os.remove(tfp)
+            except OSError:
+                pass
+
+
+def _run_dfa_gate_inner(
+    project_dir, audited_parts, manifest_path, captive_spec_path, ext_spec_path, fast_spec_path,
+    require_dfa=False, joint_filter=None, dfa_jobs=4, use_cache=True, subassembly_ctx=None,
+):
     extra_spec_args = []
     if captive_spec_path:
         extra_spec_args.extend(["--captive-nut-spec", captive_spec_path])
@@ -480,48 +722,52 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
 
     filtered_data = data
     if joint_filter:
+        if subassembly_ctx:
+            s_ex = {str(p.get("part_id") or "").strip().lower() for p in audited_parts if p.get("part_id")}
+            s_bs = {os.path.basename(str(p.get("step_file") or "")).lower() for p in audited_parts if p.get("step_file")}
+            s_st = {os.path.splitext(b)[0] for b in s_bs if b} | s_ex
+            s_ex |= {os.path.splitext(b)[0] for b in s_bs if b}
+            def _tok_hit(ref_val):
+                return _ref_matches_subassembly(ref_val, s_ex, s_bs, s_st)
+        else:
+            def _tok_hit(ref_val):
+                return any(tok in ref_val for tok in joint_filter)
+
         sub_joints = [
             j for j in data.get("joints", [])
-            if any(
-                tok in j["id"] or any(tok in s for s in _joint_step_refs(j))
-                for tok in joint_filter
-            )
+            if _tok_hit(j["id"]) or any(_tok_hit(s) for s in _joint_step_refs(j))
         ]
         sub_sweeps = [
             sw for sw in data.get("subassembly_sweeps", [])
-            if any(
-                tok in sw["id"]
-                or any(tok in s for s in sw.get("moving_steps", []))
-                or any(tok in s for s in sw.get("already_installed_steps", []))
-                for tok in joint_filter
-            )
+            if _tok_hit(sw["id"])
+            or any(_tok_hit(s) for s in sw.get("moving_steps", []))
+            or any(_tok_hit(s) for s in sw.get("already_installed_steps", []))
         ]
         sub_mechs = [
             mc for mc in data.get("mechanism_chains", [])
-            if any(
-                tok in mc["id"]
-                or any(tok in s for p in mc.get("check_pairs", []) for s in (p.get("a_steps", []) + p.get("b_steps", [])))
-                for tok in joint_filter
-            )
+            if _tok_hit(mc["id"])
+            or any(_tok_hit(s) for p in mc.get("check_pairs", []) for s in (p.get("a_steps", []) + p.get("b_steps", [])))
         ]
         sub_asms = [
             a for a in data.get("assembly_all_pairs", [])
-            if any(
-                tok in a["id"]
-                or tok in a.get("step", "")
-                or any(tok in c.get("step", "") for c in a.get("components", []))
-                for tok in joint_filter
-            )
+            if _tok_hit(a["id"])
+            or _tok_hit(a.get("step", ""))
+            or any(_tok_hit(c.get("step", "")) for c in a.get("components", []))
         ]
         sub_hconns = [
             h for h in data.get("harness_connector_sweeps", [])
-            if any(
-                tok in h["id"]
-                or any(tok in s for s in (h.get("host_steps", []) + h.get("cable_steps", [])))
-                for tok in joint_filter
-            )
+            if _tok_hit(h["id"])
+            or any(_tok_hit(s) for s in (h.get("host_steps", []) + h.get("cable_steps", [])))
         ]
         if not sub_joints and not sub_sweeps and not sub_mechs and not sub_asms and not sub_hconns:
+            if extra_spec_args:
+                p = subprocess.run(occt_cmd(DFA_SCRIPT, *extra_spec_args), env=occt_env(), capture_output=True, text=True)
+                for ln in p.stdout.splitlines():
+                    print("  " + ln)
+                if p.returncode != 0:
+                    if p.stderr.strip():
+                        print("  STDERR:", p.stderr.strip()[:600])
+                    return False, {"status": "VETO", "reason": "spec_check_veto"}
             if require_dfa:
                 print(f"  [VETO] Aucun joint/sweep/mécanisme DFA ne correspond au filtre {joint_filter} avec --require-dfa !")
                 return False, {"status": "VETO", "reason": "0 matching DFA entries for --parts filter"}
@@ -546,8 +792,10 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
     # Prevents certifying a multi-part assembly with assembly_all_pairs == [] (which lets cables stab
     # into solid bulkheads, bearings collide with plates, and added screws float/clash undetected!).
     total_manifest_joints = len(data.get("joints", []))
-    is_full_asm_delivery = (not joint_filter) or (
-        total_manifest_joints >= 2 and len(filtered_data.get("joints", [])) >= total_manifest_joints
+    is_full_asm_delivery = (not subassembly_ctx) and (
+        (not joint_filter) or (
+            total_manifest_joints >= 2 and len(filtered_data.get("joints", [])) >= total_manifest_joints
+        )
     )
     if (
         require_dfa
@@ -1008,6 +1256,95 @@ def inspect_sc_feature_count(sc_path):
     return q["features"] if isinstance(q, dict) else None
 
 
+def _audit_part_sc_quality(project_dir, part, sc_parts_counts, rec=None, allow_stem_lookup=False):
+    """Run executable `.sc` semantic anti-patch & 0-DOF sketch hygiene checks for a single part."""
+    errs = []
+    sc_rel = part.get("sc_file") or part.get("native_sc") or (rec.get("sc_file") if isinstance(rec, dict) else None)
+    sc_abs = None
+    if sc_rel:
+        sc_abs = os.path.abspath(sc_rel if os.path.isabs(sc_rel) else os.path.join(project_dir, sc_rel))
+    elif allow_stem_lookup:
+        stem = os.path.splitext(os.path.basename(str(part.get("step_file") or "")))[0]
+        if stem:
+            cand = os.path.abspath(os.path.join(project_dir, f"{stem}.sc"))
+            if os.path.isfile(cand):
+                sc_abs = cand
+    if not sc_abs:
+        return errs
+    shared_n = max(sc_parts_counts.get(sc_abs, 1), int(part.get("parts_in_sc") or 1))
+    sc_q = inspect_sc_quality(sc_abs, parts_count=shared_n if shared_n > 1 else None)
+    if not isinstance(sc_q, dict):
+        return errs
+    struct_cnt = sc_q.get("structural_features", sc_q["features"])
+    per_part = sc_q.get("structural_per_part", float(struct_cnt))
+    n_sc_parts = sc_q.get("parts_in_sc", 1)
+    max_per_part = int(part.get("max_features") or sc_q.get("recommended_max_per_part", 100))
+    if per_part > max_per_part:
+        errs.append(
+            f"TIMELINE_BLOAT_EXCEEDED ({struct_cnt} structural features / {n_sc_parts} pièce(s) = {per_part}/pièce > {max_per_part}/pièce "
+            f"[{sc_q.get('complexity_tier','standard')}] ; congés/chanfreins={sc_q.get('finish_features',0)} & plans={sc_q.get('construction_features',0)} exclus — "
+            "simplifier le Master Sketch ou dissocier la pièce en plusieurs pièces simples !)"
+        )
+    if sc_q.get("raw_boxes", 0) >= 8 or sc_q.get("patch_named", 0) >= 4:
+        errs.append(f"LATE_PATCH_BOX_PILEUP (raw_boxes={sc_q.get('raw_boxes',0)}, patch_named={sc_q.get('patch_named',0)} — eliminate ad-hoc patch cuts/boxes!)")
+    if sc_q.get("late_joins_after_cuts") or sc_q.get("machete_zone_overcuts"):
+        errs.append(
+            f"TIMELINE_MACHETE_REWORK (late_joins={sc_q.get('late_joins_after_cuts', [])[:3]}, "
+            f"zone_overcuts={sc_q.get('machete_zone_overcuts', {})} — ZÉRO LEGACY : repartir proprement DE ZÉRO en Top-Down avec des features simples !)"
+        )
+    if sc_q["excess_fix"]:
+        sample = ", ".join(f"{n}(fix={fp}+{fc})" for n, fp, fc in sc_q["excess_fix"][:3])
+        errs.append(f"SKETCH_EXCESS_FIXED_ENTITIES ({len(sc_q['excess_fix'])} sketch(es) with Fix hors origine: {sample})")
+    if sc_q["unconstrained"]:
+        sample = ", ".join(f"{n}({k} crv, cstr=0)" for n, k in sc_q["unconstrained"][:4])
+        errs.append(
+            f"UNCONSTRAINED_SKETCH ({len(sc_q['unconstrained'])}/{sc_q['sketches']} esquisse(s) sans contraintes, "
+            f"taux={sc_q.get('constrained_sketch_pct', 0)}% : {sample} — TOUTES les esquisses doivent être 100 % contraintes, zéro exception legacy !)"
+        )
+    if sc_q.get("dof_open"):
+        sample = ", ".join(f"{n}(dof={d})" for n, d in sc_q["dof_open"][:4])
+        errs.append(f"SKETCH_OPEN_DOF ({sample} — 0 DOF exigé sur toutes les esquisses !)")
+    if sc_q.get("detached_split_bodies"):
+        sample = ", ".join(sc_q["detached_split_bodies"][:4])
+        errs.append(
+            f"SC_DETACHED_SPLIT_BODIES ({len(sc_q['detached_split_bodies'])} corps détaché(s)/orphelin(s) dans .sc : {sample} — "
+            "ancrer/fusionner dans le solide principal, 0 fragment omis à l'export STEP !)"
+        )
+    return errs
+
+
+def run_pre_finish_sc_gate(project_dir, audited_parts):
+    """Run CFA / 0-DOF / anti-patch `.sc` hygiene checks in pre-finish Vulkan review mode (no ledger / #17 / #18 required)."""
+    print("\n=== [GATE 4/4] Pre-Finish `.sc` Hygiene / 0-DOF Check (Vulkan Review Scoped — no #17/#18 required) ===")
+    sc_parts_counts = {}
+    plan_file = os.path.join(project_dir, "print_manufacturing_plan.json")
+    all_plan_parts = audited_parts or []
+    if os.path.exists(plan_file):
+        try:
+            with open(plan_file, "r", encoding="utf-8") as pf:
+                all_plan_parts = json.load(pf).get("parts", all_plan_parts)
+        except Exception:
+            pass
+    for pp in all_plan_parts:
+        srel = pp.get("sc_file") or pp.get("native_sc")
+        if srel:
+            sabs = os.path.abspath(srel if os.path.isabs(srel) else os.path.join(project_dir, srel))
+            sc_parts_counts[sabs] = sc_parts_counts.get(sabs, 0) + 1
+    passed, failed = 0, []
+    for part in (audited_parts or []):
+        pid = part["part_id"]
+        errs = _audit_part_sc_quality(project_dir, part, sc_parts_counts, allow_stem_lookup=True)
+        if errs:
+            failed.append({"part_id": pid, "errors": errs})
+            print(f"  [VETO] {pid:42s} | {', '.join(errs)}")
+        else:
+            passed += 1
+            print(f"  [PASS] {pid:42s} | pre_finish (.sc 0-DOF / anti-patch OK)")
+    ok = len(failed) == 0
+    print(f"  -> GATE 4 VERDICT: {'PASS' if ok else 'VETO'} ({passed}/{len(audited_parts or [])} PASS, {len(failed)} VETO, mode=PRE_FINISH)")
+    return ok, {"status": "PASS" if ok else "VETO", "mode": "PRE_FINISH", "passed": passed, "total": len(audited_parts or []), "failed": failed}
+
+
 def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fast_track=False):
     ledger_path = os.path.join(project_dir, "cad_review_ledger.json")
     mode_label = "FAST-TRACK RETOUCHE" if fast_track else "FULL"
@@ -1070,47 +1407,7 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
 
                 # 1b. Executable `.sc` Semantic Anti-Patch & Sketch Hygiene Audit (v2.4.0:
                 #     1 counter = 1 part, fillets/chamfers/construction_planes EXCLUDED from structural cap!)
-                sc_rel = part.get("sc_file") or (rec.get("sc_file") if isinstance(rec, dict) else None)
-                if sc_rel:
-                    sc_abs = os.path.abspath(sc_rel if os.path.isabs(sc_rel) else os.path.join(project_dir, sc_rel))
-                    shared_n = max(sc_parts_counts.get(sc_abs, 1), int(part.get("parts_in_sc") or 1))
-                    sc_q = inspect_sc_quality(sc_abs, parts_count=shared_n if shared_n > 1 else None)
-                    if isinstance(sc_q, dict):
-                        struct_cnt = sc_q.get("structural_features", sc_q["features"])
-                        per_part = sc_q.get("structural_per_part", float(struct_cnt))
-                        n_sc_parts = sc_q.get("parts_in_sc", 1)
-                        max_per_part = int(part.get("max_features") or sc_q.get("recommended_max_per_part", 100))
-                        if per_part > max_per_part:
-                            errs.append(
-                                f"TIMELINE_BLOAT_EXCEEDED ({struct_cnt} structural features / {n_sc_parts} pièce(s) = {per_part}/pièce > {max_per_part}/pièce "
-                                f"[{sc_q.get('complexity_tier','standard')}] ; congés/chanfreins={sc_q.get('finish_features',0)} & plans={sc_q.get('construction_features',0)} exclus — "
-                                "simplifier le Master Sketch ou dissocier la pièce en plusieurs pièces simples !)"
-                            )
-                        if sc_q.get("raw_boxes", 0) >= 8 or sc_q.get("patch_named", 0) >= 4:
-                            errs.append(f"LATE_PATCH_BOX_PILEUP (raw_boxes={sc_q.get('raw_boxes',0)}, patch_named={sc_q.get('patch_named',0)} — eliminate ad-hoc patch cuts/boxes!)")
-                        if sc_q.get("late_joins_after_cuts") or sc_q.get("machete_zone_overcuts"):
-                            errs.append(
-                                f"TIMELINE_MACHETE_REWORK (late_joins={sc_q.get('late_joins_after_cuts', [])[:3]}, "
-                                f"zone_overcuts={sc_q.get('machete_zone_overcuts', {})} — ZÉRO LEGACY : repartir proprement DE ZÉRO en Top-Down avec des features simples !)"
-                            )
-                        if sc_q["excess_fix"]:
-                            sample = ", ".join(f"{n}(fix={fp}+{fc})" for n, fp, fc in sc_q["excess_fix"][:3])
-                            errs.append(f"SKETCH_EXCESS_FIXED_ENTITIES ({len(sc_q['excess_fix'])} sketch(es) with Fix hors origine: {sample})")
-                        if sc_q["unconstrained"]:
-                            sample = ", ".join(f"{n}({k} crv, cstr=0)" for n, k in sc_q["unconstrained"][:4])
-                            errs.append(
-                                f"UNCONSTRAINED_SKETCH ({len(sc_q['unconstrained'])}/{sc_q['sketches']} esquisse(s) sans contraintes, "
-                                f"taux={sc_q.get('constrained_sketch_pct', 0)}% : {sample} — TOUTES les esquisses doivent être 100 % contraintes, zéro exception legacy !)"
-                            )
-                        if sc_q.get("dof_open"):
-                            sample = ", ".join(f"{n}(dof={d})" for n, d in sc_q["dof_open"][:4])
-                            errs.append(f"SKETCH_OPEN_DOF ({sample} — 0 DOF exigé sur toutes les esquisses !)")
-                        if sc_q.get("detached_split_bodies"):
-                            sample = ", ".join(sc_q["detached_split_bodies"][:4])
-                            errs.append(
-                                f"SC_DETACHED_SPLIT_BODIES ({len(sc_q['detached_split_bodies'])} corps détaché(s)/orphelin(s) dans .sc : {sample} — "
-                                "ancrer/fusionner dans le solide principal, 0 fragment omis à l'export STEP !)"
-                            )
+                errs.extend(_audit_part_sc_quality(project_dir, part, sc_parts_counts, rec=rec))
 
                 # 2. Visual / Surface Audit (mandatory in BOTH full AND fast-track; skipped ONLY if internal_hidden=true)
                 if not part.get("internal_hidden", False):
@@ -1157,16 +1454,33 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
     return ok, {"status": "PASS" if ok else "VETO", "mode": mode_label, "passed": passed, "total": len(audited_parts or []), "failed": failed}
 
 
-def run_change_requests_gate(project_dir):
+def run_change_requests_gate(project_dir, scoped_parts=None, group_id=None):
     specs_root = cad_spec_manager.find_specs_root(project_dir)
     if not specs_root:
         return True, {"status": "SKIPPED_NO_SPECS"}
-    print("\n=== [GATE CR] Spec Lock & Change Requests Verification (`specs/CHANGE_REQUESTS.json`) ===")
-    res = cad_spec_manager.check_workspace(specs_root)
+    label = f" — subassembly={group_id}" if group_id else ""
+    print(f"\n=== [GATE CR] Spec Lock & Change Requests Verification (`specs/CHANGE_REQUESTS.json`{label}) ===")
+    if scoped_parts is not None:
+        scoped_names = set()
+        if group_id:
+            scoped_names.add(str(group_id).strip())
+        for p in scoped_parts:
+            if p.get("part_id"):
+                scoped_names.add(str(p["part_id"]).strip())
+            srel = str(p.get("step_file") or "").strip()
+            if srel:
+                bn = os.path.basename(srel)
+                scoped_names.add(bn)
+                stem = os.path.splitext(bn)[0]
+                if stem:
+                    scoped_names.add(stem)
+        res = cad_spec_manager.check_workspace(specs_root, parts=scoped_names)
+    else:
+        res = cad_spec_manager.check_workspace(specs_root)
     summary = cad_spec_manager.format_check_summary(res)
     if res["ok"]:
         print(f"  [PASS] {summary}")
-        return True, {"status": "PASS", "specs_root": specs_root, "total_tickets": res["total_tickets"]}
+        return True, {"status": "PASS", "specs_root": specs_root, "total_tickets": res["total_tickets"], "scoped": bool(scoped_parts is not None)}
     print(f"  [VETO] {summary}")
     return False, {
         "status": "OPEN_CHANGE_REQUESTS_VETO",
@@ -1175,6 +1489,10 @@ def run_change_requests_gate(project_dir):
         "open_tickets": res.get("open_tickets", []),
         "summary": summary,
     }
+
+
+def _now_iso_utc():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def write_certification_receipt(project_dir, audited_parts, mode):
@@ -1186,7 +1504,8 @@ def write_certification_receipt(project_dir, audited_parts, mode):
                 existing = json.load(f)
         except Exception:
             existing = {}
-    parts_map = existing.get("parts", {}) if isinstance(existing, dict) else {}
+    parts_map = existing.get("parts", {}) if isinstance(existing, dict) and isinstance(existing.get("parts"), dict) else {}
+    sub_map = existing.get("subassemblies", {}) if isinstance(existing, dict) and isinstance(existing.get("subassemblies"), dict) else {}
     now = time.time()
     for part in (audited_parts or []):
         sp = os.path.abspath(os.path.join(project_dir, part["step_file"]))
@@ -1202,20 +1521,65 @@ def write_certification_receipt(project_dir, audited_parts, mode):
             }
     payload = {
         "runner": "run_cad_gates.py",
-        "version": "2.3.0",
+        "version": "2.8.0",
         "project": os.path.abspath(project_dir),
         "updated_at": now,
         "parts": parts_map,
     }
+    if sub_map:
+        payload["subassemblies"] = sub_map
     with open(cert_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2, ensure_ascii=False)
     print(f"  [CERT] Receipt SHA-256 écrit : {cert_path} ({len(audited_parts or [])} pièce(s))")
 
 
+def write_subassembly_receipt(project_dir, group_id, audited_parts, mode, coupled_complete=True):
+    """
+    Write scoped subassembly certification under `.cad_gates_certified.json["subassemblies"][<group_id>]`
+    WITHOUT modifying or faking the global `parts` certification map.
+    """
+    cert_path = os.path.join(project_dir, ".cad_gates_certified.json")
+    existing = {}
+    if os.path.exists(cert_path):
+        try:
+            with open(cert_path, "r", encoding="utf-8") as f:
+                existing = json.load(f)
+        except Exception:
+            existing = {}
+    parts_map = existing.get("parts", {}) if isinstance(existing, dict) and isinstance(existing.get("parts"), dict) else {}
+    sub_map = existing.get("subassemblies", {}) if isinstance(existing, dict) and isinstance(existing.get("subassemblies"), dict) else {}
+    now = time.time()
+    step_hashes = {}
+    for part in (audited_parts or []):
+        sp = os.path.abspath(os.path.join(project_dir, part["step_file"]))
+        if os.path.exists(sp):
+            step_hashes[os.path.basename(sp)] = sha256_file(sp)
+    sub_map[group_id] = {
+        "passed": True,
+        "mode": mode,
+        "parts": step_hashes,
+        "coupled_complete": bool(coupled_complete),
+        "timestamp": _now_iso_utc(),
+    }
+    payload = {
+        "runner": "run_cad_gates.py",
+        "version": "2.8.0",
+        "project": os.path.abspath(project_dir),
+        "updated_at": now,
+        "parts": parts_map,
+        "subassemblies": sub_map,
+    }
+    with open(cert_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, ensure_ascii=False)
+    print(f"  [CERT-SUB] Sous-ensemble '{group_id}' certifié ({mode}, {len(step_hashes)} pièce(s), global intact) : {cert_path}")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.7.0 (DFM + DFA + Captive-Nut + COTS + CR Lock + Native .sc + Reviews + Fast-Track)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.8.0 (DFM + DFA + Captive-Nut + COTS + CR Lock + Native .sc + Reviews + Fast-Track + Subassembly)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
     parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
+    parser.add_argument("--subassembly", default=None, help="Optional subassembly group_id: audit ONLY this group + its coupled_parts and write .cad_gates_certified.json['subassemblies'][group_id] without touching global certification")
+    parser.add_argument("--pre-finish", action="store_true", help="Pre-finish Vulkan review mode (used with --subassembly): checks DFM + CFA/.sc 0-DOF + DFA/OCCT + scoped CR without requiring Agent #17/#18 or review ledger")
     parser.add_argument("--require-dfa", action="store_true", help="VETO if dfa_joints_manifest.json is absent or an audited part has 0 DFA entries")
     parser.add_argument("--require-reviews", action="store_true", help="VETO if cad_review_ledger.json is missing, stale (SHA-256 mismatch), or lacks independent receipts + Agent #17")
     parser.add_argument("--strict-native", action="store_true", help="VETO if any printed/machined part in print_manufacturing_plan.json lacks a native .sc source file")
@@ -1223,15 +1587,32 @@ def main():
     parser.add_argument("--jobs", type=int, default=smart_default_jobs(), help="Parallel workers for Gate 1 DFM & Gate 2 DFA shards (auto-scaled to CPU & MemAvailable, up to 12)")
     parser.add_argument("--no-cache", action="store_true", help="Disable SHA-256 DFM & DFA caches and force cold re-audit of all parts/joints")
     parser.add_argument("--skip-cots", action="store_true", help="Skip Gate 3 (COTS passport) during rapid non-COTS iterations")
-    parser.add_argument("--print-hashes", action="store_true", help="Print current STEP SHA-256 hashes (standalone: print & exit 0; combined with --require-dfa/--require-reviews/--fast-track: run gates AND print hashes)")
+    parser.add_argument("--print-hashes", action="store_true", help="Print current STEP SHA-256 hashes (standalone: print & exit 0; combined with --require-dfa/--require-reviews/--fast-track/--subassembly: run gates AND print hashes)")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON summary output path")
     args = parser.parse_args()
 
     project_dir = os.path.abspath(args.project)
-    part_filter = [x.strip() for x in args.parts.split(",") if x.strip()] if args.parts else None
-    plan_path, parts, plan_err = load_plan_parts(project_dir, part_filter)
+    sub_group = args.subassembly.strip() if args.subassembly else None
+    subassembly_ctx = None
+    if sub_group:
+        plan_path, all_parts, plan_err = load_plan_parts(project_dir, None)
+        if plan_err:
+            print(f"  [VETO] {plan_err}")
+            sys.exit(2)
+        parts, sub_group, sub_err = resolve_subassembly_parts(all_parts, sub_group, project_dir)
+        if sub_err:
+            print(f"  [VETO] {sub_err}")
+            if args.json_out:
+                with open(args.json_out, "w", encoding="utf-8") as f:
+                    json.dump({"runner": "run_cad_gates.py", "version": "2.8.0", "project": project_dir, "subassembly": sub_group, "verdict": "VETO", "error": sub_err}, f, indent=2)
+            sys.exit(2)
+        part_filter = [p["part_id"] for p in parts]
+        subassembly_ctx = {"group_id": sub_group, "all_parts": all_parts, "scoped_parts": parts}
+    else:
+        part_filter = [x.strip() for x in args.parts.split(",") if x.strip()] if args.parts else None
+        plan_path, parts, plan_err = load_plan_parts(project_dir, part_filter)
 
-    hashes_only = args.print_hashes and not (args.require_dfa or args.require_reviews or args.fast_track or args.json_out)
+    hashes_only = args.print_hashes and not (args.require_dfa or args.require_reviews or args.fast_track or sub_group or args.json_out)
     if hashes_only:
         if plan_err:
             print(f"ERROR: {plan_err}", file=sys.stderr)
@@ -1246,12 +1627,12 @@ def main():
     # Run Gates 1 (DFM parallel), 2 (DFA), and 3 (COTS) concurrently for 3x-4x speedup!
     with ThreadPoolExecutor(max_workers=3) as gate_ex:
         f1 = gate_ex.submit(run_dfm_gate, project_dir, plan_path, parts, plan_err, args.jobs, not args.no_cache)
-        if args.fast_track and not args.require_dfa:
+        if args.fast_track and not args.require_dfa and not sub_group:
             f2 = None
             ok2, r2 = True, {"status": "SKIPPED_FAST_TRACK"}
         else:
-            f2 = gate_ex.submit(run_dfa_gate, project_dir, parts, args.require_dfa, part_filter, args.jobs, not args.no_cache)
-        if args.skip_cots or args.fast_track:
+            f2 = gate_ex.submit(run_dfa_gate, project_dir, parts, args.require_dfa, part_filter, args.jobs, not args.no_cache, subassembly_ctx)
+        if args.skip_cots or (args.fast_track and not sub_group):
             f3 = None
             ok3, r3 = True, {"status": "SKIPPED"}
         else:
@@ -1263,14 +1644,17 @@ def main():
         if f3 is not None:
             ok3, r3 = f3.result()
 
-    ok4, r4 = run_review_ledger_gate(
-        project_dir,
-        parts,
-        require_reviews=args.require_reviews,
-        fast_track=args.fast_track and not args.require_reviews,
-    )
+    if sub_group and args.pre_finish and not args.require_reviews:
+        ok4, r4 = run_pre_finish_sc_gate(project_dir, parts)
+    else:
+        ok4, r4 = run_review_ledger_gate(
+            project_dir,
+            parts,
+            require_reviews=args.require_reviews,
+            fast_track=args.fast_track and not args.require_reviews,
+        )
 
-    ok_cr, r_cr = run_change_requests_gate(project_dir)
+    ok_cr, r_cr = run_change_requests_gate(project_dir, scoped_parts=parts if sub_group else None, group_id=sub_group)
 
     orphans, n_checked_native = audit_orphan_printed_steps(project_dir, parts)
     specs_root_present = cad_spec_manager.find_specs_root(project_dir) is not None
@@ -1287,16 +1671,22 @@ def main():
             print(f"\n  [WARN] ORPHAN_PRINTED_STEP_NO_NATIVE_SC: {len(orphans)}/{n_checked_native} pièce(s) sans .sc native détectée : {sample} (utilisez --strict-native ou specs/ pour bloquer)")
 
     all_ok = ok1 and ok2 and ok3 and ok4 and ok_cr and ok_native
-    if all_ok and (args.require_reviews or args.fast_track) and parts:
+    if all_ok and sub_group and parts:
+        sub_mode = "full" if (args.require_reviews and not args.pre_finish) else "pre_finish"
+        write_subassembly_receipt(project_dir, sub_group, parts, sub_mode, coupled_complete=True)
+    elif all_ok and (args.require_reviews or args.fast_track) and parts:
         write_certification_receipt(project_dir, parts, "full" if args.require_reviews else "fast_track")
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.7.0",
+        "version": "2.8.0",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
         "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4, "change_requests": r_cr, "native_sc": r_native},
     }
+    if sub_group:
+        summary["subassembly"] = sub_group
+        summary["mode"] = "full" if (args.require_reviews and not args.pre_finish) else "pre_finish"
     if args.print_hashes and parts:
         hashes_out = {}
         for part in parts:
