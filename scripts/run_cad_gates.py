@@ -748,7 +748,8 @@ def inspect_sc_quality(sc_path, parts_count=None):
         zone_cut_counts = {}
         patch_re = re.compile(r"(?:^|_)(?:fix|patch|tweak|hack|bandaid|shim)(?:_|\d|$)", re.IGNORECASE)
         zone_re = re.compile(r"\b(bay|servo|hatch|trappe|pocket|slot|notch|rail|baie|berceau|cavity|mount|boss|housing)\b", re.IGNORECASE)
-        two_dof_cstr = {"coincident", "concentric", "midpoint", "symmetry", "fix", "fixed"}
+        fastener_join_re = re.compile(r"(?:^|_)(?:vis|screw|bolt|nut|ecrou|washer|rondelle|head|headbase|headdome|tete|dome|shank|thread|filet|pin|axe|bearing|roulement)(?:_|\d|$)", re.IGNORECASE)
+        two_dof_cstr = {"coincident", "concentric", "midpoint", "symmetry", "symmetric", "collinear", "fix", "fixed"}
         finish_types = {"fillet", "chamfer", "edge_blend", "blend", "draft", "variable_fillet", "face_fillet"}
         constr_types = {
             "construction_plane", "construction_axis", "construction_point",
@@ -785,7 +786,7 @@ def inspect_sc_quality(sc_path, parts_count=None):
                 for zt in set(tokens_z):
                     if zone_re.fullmatch(zt):
                         zone_cut_counts[zt] = zone_cut_counts.get(zt, 0) + 1
-            elif is_join_feat and seen_cuts >= 10 and total_active >= 25 and idx_f >= int(0.70 * total_active):
+            elif is_join_feat and not fastener_join_re.search(fname) and seen_cuts >= 10 and total_active >= 25 and idx_f >= int(0.70 * total_active):
                 late_joins_after_cuts.append(fname)
 
             if ftype == "loft":
