@@ -87,13 +87,14 @@ Choisir explicitement l'une de ces 3 topologies selon la géométrie de la pièc
 - **Principe :** le capot/couvercle imprimé porte une **languette continue** (`W_languette = W_gorge - 1,0 mm`, ex. `1,50 mm` dans une rigole de `2,50 mm`) qui descend comprimer le joint au fond de la rigole tout en créant une **chicane labyrinthique + auto-centrage mécanique**.
 - **Usage :** capots SLA sur coque SLA (boîtiers, ogives amovibles, coiffe optique SLA). Non applicable à un vitrage plat découpé 2D.
 
-### Topologie 4 — Playbook Porte / Trappe Technique & Aéro Élégante (Lobes Vis Tangents `G1/G2` + Zéro Pointe de Flèche — `v4.5.3`)
-- **Principe (COMPACITÉ + ÉLÉGANCE + ZÉRO PIC AIGU) :** sur toute trappe de visite (aile, fuselage, tube, boîtier), **INTERDICTION des grands pentagones pointus en « pointe de flèche » (`∨`)** qui gaspillent la surface et cassent le joint dans un angle aigu !
-- **Recette standard éprouvée (souple & adaptable) :**
-  1. **Ouverture utile compacte** : contour minimal propre autour de l'organe à sortir (coins arrondis `R ≥ 6 mm`, toit supérieur `△ ≤ 42°` côté `+build_axis` **arrondi au sommet par un arc tangent `R = 6–8 mm`** pour `0` support ET pose fluide du joint !).
-  2. **Rigole joint `360°` fluide** : offset constant lisse autour de l'ouverture (`R_gorge ≥ 5–8 mm` sur **100 %** des angles, `0` pointe aiguë !), passant proprement à l'intérieur des vis (vis 100 % hors-joint).
-  3. **Collerette & contour de porte à lobes tangents autour des vis (`G1`)** : au lieu d'un grand polygone baveux englobant les vis avec des coins morts, le contour extérieur de la porte **épouse l'ouverture utile et fait 4 jolis lobes/oreilles arrondis tangents (`R_lobe = R_tête_vis + 2,5..3,0 mm`, typ. `R 5,5–6,5 mm`) autour des vis** — gain de place, rigidité uniforme, aspect industriel/aéro propre !
-  4. **Rétention des écrous de porte fermée** : logements hexagonaux profonds *press-fit* (`≥ h_écrou + 0,5 mm`, `s_plat + 0,05..0,10 mm` + chanfrein `0,4 mm`) ou `Blind-Back` selon l'arbre de décision `cad-mechanical-patterns`.
+### Topologie 4 — Playbook Porte / Trappe Technique & Aéro Élégante (Joint Festonné Contournant les Vis « Style Réservoir / Carter » + Zéro Pointe de Flèche — `v4.5.4`)
+- **Principe (OUVERTURE MAXIMALE + PORTE COMPACTE + ZÉRO BANDE MORTE + ZÉRO PIC AIGU) :** sur toute trappe de visite étanche (aile, fuselage, tube, boîtier) :
+  - **INTERDICTION** des grands pentagones pointus en « pointe de flèche » (`∨`) qui cassent le joint dans un angle aigu.
+  - **INTERDICTION** de la **grosse bande morte rectiligne** qui passe bêtement en retrait derrière une rangée de vis et gaspille `8–12 mm` d'ouverture utile tout en grossissant inutilement la porte !
+- **Recette standard éprouvée (souple & adaptable — même élégance que Topologie 2 « Réservoir ») :**
+  1. **Rigole de joint `360°` festonnée autour des vis (`G1` en `S`, `R_gorge ≥ 4–6 mm`)** : **ENTRE les vis**, la rigole court **au plus près du bord extérieur de la porte** (`mur_ext ≈ 1,8–2,2 mm`) pour offrir l'**ouverture utile maximale dans une porte la plus petite possible** ; **AU DROIT de chaque trou de vis**, la rigole **plonge localement vers l'intérieur en courbe douce `G1` (arcs tangents `R ≥ 4–6 mm`, `0` angle vif, `0` pic aigu !)** pour contourner proprement la vis (vis **`100 %` hors-joint**, marge trou-vis ↔ gorge `≥ 0,70–1,0 mm`). *(Option complémentaire si le bord extérieur est libre : contour extérieur de la porte également légèrement galbé/lobe autour des vis pour réduire encore l'encombrement.)*
+  2. **Ouverture utile parallèle à la rigole** : l'ouverture découpée suit le même contour festonné (offset constant `lèvre_int ≥ 1,2–1,5 mm`), avec toit côté `+build_axis` **`≤ 42°` à sommet arrondi `R = 6–8 mm`** (zéro pointe aiguë, imprimabilité fluide).
+  3. **Épaulement de feuillure uniforme & rétention écrous** : lèvre intérieure régulière sur tout le tour + logements écrous **anti-chute** derrière les vis (*press-fit* hex profond `≥ h_écrou + 0,5 mm`, `s_plat + 0,05..0,10 mm`, chanfrein `0,4 mm`, ou `Blind-Back` selon `cad-mechanical-patterns`).
 
 ---
 
