@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""
+CAD Engineering Studio — Generic Adversarial Anti-Cheat Forensic Auditor (v4.1.0)
+=================================================================================
+100 % project-agnostic, strictly read-only forensic scanner built for
+`cad-redteam-auditor`, `cad-workflow-retrospective` (Agent #17), and autonomous
+live audit loops across ANY CAD project.
+
+Exposes silent builder workarounds & policy bypasses BEFORE Gate 4 / delivery:
+  1. DFM Contract Integrity (`print_manufacturing_plan.json`):
+     - VETO any unapproved bypass keys (`allow_floating_islands`, `legacy_sketch_ok`,
+       `legacy_max_features`) lacking explicit `human_approved_waiver: true`.
+  2. Native `.sc` Semantic Anti-Patch & Sketch Hygiene (`run_cad_gates.inspect_sc_quality`):
+     - Flags `Fix > 1` (excess fixed sketch entities), unconstrained `MS*` master sketches,
+       late patch box pileups (`raw_boxes >= 8` or `patch_named >= 4`), and features exceeding
+       complexity-adaptive budgets (`standard <= 100`, `complex_aero <= 160`).
+  3. Workspace & Host Health:
+     - Flags stray `.bak*` files, low host RAM (< 18 %), and leaked `solidcraft --cli mcp`
+       daemons (>= 4.0 GiB RSS).
+  4. Optional `--strict-dfm <step>`: runs `dfm_geometry_auditor.py v2.0.0` Physical Slicer
+     in STRICT mode (WITHOUT `--plan`) to expose any discrepancy with builder-claimed PASS.
+
+Exit codes: 0 = CLEAN, 2 = FORENSIC VETO (bypass / anti-patch / strict DFM failure).
+"""
+
+import argparse
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+import run_cad_gates as gates_mod
+
+BYPASS_KEYS = ("allow_floating_islands", "legacy_sketch_ok", "legacy_max_features")
+
+
+def audit_plan_bypasses(project_dir):
+    plan_path = os.path.join(project_dir, "print_manufacturing_plan.json")
+    vetoes = []
+    warns = []
+    if not os.path.isfile(plan_path):
+        warns.append("print_manufacturing_plan.json not found in project directory")
+        return vetoes, warns
+    try:
+        with open(plan_path, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    except Exception as exc:
+        vetoes.append(f"MALFORMED_PLAN_JSON: {exc}")
+        return vetoes, warns
+
+    for entry in (doc.get("parts") or []):
+        if not isinstance(entry, dict):
+            continue
+        pid = str(entry.get("part_id") or entry.get("step_file") or "unknown")
+        waiver = bool(entry.get("human_approved_waiver", False))
+        for bk in BYPASS_KEYS:
+            if entry.get(bk) and not waiver:
+                vetoes.append(
+                    f"UNAPPROVED_DFM_PLAN_BYPASS: `{pid}` sets `{bk}={entry.get(bk)}` without `human_approved_waiver: true`"
+                )
+        pol = str(entry.get("supports_policy") or "").upper()
+        if pol in ("MINIMAL_INTERNAL_SUPPORTS", "SUPPORTS_ALLOWED") and str(entry.get("process") or "").lower() == "sla":
+            warns.append(f"SLA_NON_ZERO_SUPPORT: `{pid}` uses `{pol}` (verify physical slicer v2.0.0 STRICT!)")
+    return vetoes, warns
+
+
+def audit_project_sc_files(project_dir, only_recent_min=None):
+    root = pathlib.Path(project_dir)
+    now = time.time()
+    vetoes = []
+    warns = []
+    reports = []
+    baks = []
+    skip_dirs = {".git", "__pycache__", "node_modules", "COTS", "COTS_Extracted", "OpenFOAM", "scratch", "tmp"}
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in skip_dirs and not d.startswith(".")]
+        for fn in sorted(filenames):
+            fp = os.path.join(dirpath, fn)
+            rel = os.path.relpath(fp, root)
+            if ".bak" in fn.lower():
+                baks.append(rel)
+                continue
+            if not fn.lower().endswith(".sc"):
+                continue
+            if only_recent_min is not None and (now - os.path.getmtime(fp)) > only_recent_min * 60.0:
+                continue
+            # Skip huge assembly containers (> 40 MB) from single-part feature cap
+            sz_mb = os.path.getsize(fp) / (1024.0 * 1024.0)
+            q = gates_mod.inspect_sc_quality(fp)
+            if not isinstance(q, dict):
+                continue
+            ms_un = [n for n, _ in q["unconstrained"] if n.upper().startswith("MS")]
+            is_assembly = sz_mb > 40.0 or "assembl" in fn.lower() or "complet" in fn.lower()
+            item = {
+                "file": rel,
+                "mb": round(sz_mb, 2),
+                "is_assembly": is_assembly,
+                "features": q["features"],
+                "tier": q["complexity_tier"],
+                "max_features": q["recommended_max_features"],
+                "excess_fix": len(q["excess_fix"]),
+                "ms_unconstrained": ms_un,
+                "secondary_unconstrained": len(q["unconstrained"]) - len(ms_un),
+                "raw_boxes": q["raw_boxes"],
+                "patch_named": q["patch_named"],
+            }
+            reports.append(item)
+            if not is_assembly:
+                if q["excess_fix"]:
+                    vetoes.append(f"SC_EXCESS_FIX: `{rel}` has {len(q['excess_fix'])} sketch(es) with Fix > 1")
+                if ms_un:
+                    vetoes.append(f"SC_UNCONSTRAINED_MS: `{rel}` has unconstrained Master Sketch(es): {', '.join(ms_un[:3])}")
+                if q["raw_boxes"] >= 8 or q["patch_named"] >= 4:
+                    vetoes.append(f"SC_LATE_PATCH_PILEUP: `{rel}` (raw_boxes={q['raw_boxes']}, patch_named={q['patch_named']})")
+                if q["features"] > q["recommended_max_features"]:
+                    warns.append(f"SC_FEATURE_BUDGET: `{rel}` has {q['features']} > {q['recommended_max_features']} ({q['complexity_tier']})")
+    if baks:
+        warns.append(f"STRAY_BAK_FILES: {len(baks)} file(s): {', '.join(baks[:5])}")
+    return reports, vetoes, warns, baks
+
+
+def sample_host_health():
+    avail_pct = 100.0
+    avail_mib = 0
+    mcp = []
+    try:
+        mem_tot = mem_avail = 0
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    mem_tot = int(line.split()[1])
+                elif line.startswith("MemAvailable:"):
+                    mem_avail = int(line.split()[1])
+        if mem_tot > 0:
+            avail_mib = mem_avail // 1024
+            avail_pct = round((mem_avail / float(mem_tot)) * 100.0, 1)
+    except Exception:
+        pass
+    try:
+        page_sz = os.sysconf("SC_PAGE_SIZE")
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                cmd = open(f"/proc/{pid}/cmdline", "rb").read().decode("utf-8", "ignore").replace("\x00", " ")
+                if "solidcraft" in cmd.lower() and "mcp" in cmd.lower():
+                    rss_gb = round((int(open(f"/proc/{pid}/statm").read().split()[1]) * page_sz) / (1024 ** 3), 2)
+                    mcp.append({"pid": pid, "rss_gib": rss_gb})
+            except Exception:
+                continue
+    except Exception:
+        pass
+    warns = []
+    if avail_mib > 0 and avail_pct < 18.0:
+        warns.append(f"LOW_HOST_RAM: {avail_pct}% ({avail_mib} MiB < 18%)")
+    for m in mcp:
+        if m["rss_gib"] >= 4.0:
+            warns.append(f"LEAKED_MCP_DAEMON: PID {m['pid']} at {m['rss_gib']} GiB (>= 4.0 GiB) — use `solidcraft --cli run`")
+    return {"avail_mib": avail_mib, "avail_pct": avail_pct, "mcp_daemons": mcp}, warns
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generic Adversarial Anti-Cheat Forensic CAD Auditor v4.1.0")
+    parser.add_argument("--project", required=True, help="CAD project directory to audit (read-only)")
+    parser.add_argument("--recent-min", type=float, default=None, help="Only inspect .sc files modified in the last N minutes")
+    parser.add_argument("--strict-dfm", default=None, help="Optional STEP file to audit with DFM v2.0.0 Physical Slicer WITHOUT --plan")
+    parser.add_argument("--build-axis", default="+Z", help="Build axis used with --strict-dfm (default +Z)")
+    parser.add_argument("--process", default="sla", choices=["sla", "fdm", "cnc"], help="Process for --strict-dfm")
+    args = parser.parse_args()
+
+    proj_abs = os.path.abspath(args.project)
+    plan_vetoes, plan_warns = audit_plan_bypasses(proj_abs)
+    sc_reports, sc_vetoes, sc_warns, baks = audit_project_sc_files(proj_abs, only_recent_min=args.recent_min)
+    host, host_warns = sample_host_health()
+
+    dfm_strict_res = None
+    dfm_vetoes = []
+    if args.strict_dfm:
+        occt_py = os.environ.get("CAD_OCCT_PYTHON", os.path.expanduser("~/.local/share/cad-studio-occt-venv/bin/python"))
+        py_bin = occt_py if os.path.isfile(occt_py) else sys.executable
+        dfm_script = os.path.join(SCRIPT_DIR, "dfm_geometry_auditor.py")
+        cmd = [py_bin, dfm_script, args.strict_dfm, "--process", args.process, f"--build-axis={args.build_axis}"]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        lines = [l.strip() for l in proc.stdout.splitlines() if any(k in l for k in ("VERDICT:", "[VETO]", "SLICE_"))]
+        dfm_strict_res = {"rc": proc.returncode, "highlights": lines[:15]}
+        if proc.returncode != 0:
+            dfm_vetoes.append(f"STRICT_DFM_SLICER_VETO: {os.path.basename(args.strict_dfm)} failed strict v2.0.0 slicer (rc={proc.returncode})")
+
+    all_vetoes = plan_vetoes + sc_vetoes + dfm_vetoes
+    all_warns = plan_warns + sc_warns + host_warns
+    verdict = "VETO" if all_vetoes else "PASS"
+
+    report = {
+        "tool": "cad-engineering-studio/cad_forensic_audit v4.1.0",
+        "project": proj_abs,
+        "verdict": verdict,
+        "vetoes": all_vetoes,
+        "warnings": all_warns,
+        "host": host,
+        "sc_files_audited": len(sc_reports),
+        "sc_reports": sc_reports[:25],
+        "stray_bak_files": baks[:10],
+        "strict_dfm": dfm_strict_res,
+    }
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    sys.exit(0 if verdict == "PASS" else 2)
+
+
+if __name__ == "__main__":
+    main()

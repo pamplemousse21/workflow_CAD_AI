@@ -970,7 +970,25 @@ def main():
         assert qp["raw_boxes"] == 9 and qp["patch_named"] == 9, f"T36c missed patch pileup: {qp}"
         print("[PASS] T36 Adaptive Complexity & Semantic Anti-Patch Audit OK (complex_aero=160 clean, raw patch boxes flagged)")
 
-        print("\n=== ALL 36/36 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM & V4.0 ANTI-CHEAT TESTS PASSED ===")
+        # 37. v4.1.0 Generic Forensic Auditor (`cad_forensic_audit.py`) & Gate-0 Anti-Bypass in `run_cad_gates.py`
+        import cad_forensic_audit as fa_mod
+        fa_dir = os.path.join(tmp, "proj_forensic_t37")
+        os.makedirs(fa_dir, exist_ok=True)
+        bad_plan_p = os.path.join(fa_dir, "print_manufacturing_plan.json")
+        with open(bad_plan_p, "w", encoding="utf-8") as f:
+            json.dump({"parts": [{"part_id": "Shell_A", "step_file": "Shell_A.step", "process": "SLA", "build_axis": "+Y", "supports_policy": "MINIMAL_INTERNAL_SUPPORTS", "allow_floating_islands": True}]}, f)
+        pv_bad, _ = fa_mod.audit_plan_bypasses(fa_dir)
+        assert len(pv_bad) == 1 and "UNAPPROVED_DFM_PLAN_BYPASS" in pv_bad[0], f"T37a missed unapproved bypass: {pv_bad}"
+        ok_g0, rep_g0 = gates_mod.run_dfm_gate(fa_dir, bad_plan_p, json.load(open(bad_plan_p))["parts"], None)
+        assert (not ok_g0) and "UNAPPROVED_DFM_PLAN_BYPASS" in str(rep_g0), f"T37b run_cad_gates Gate 0 did NOT VETO unapproved bypass: {rep_g0}"
+        # With clean ZERO_SUPPORT plan -> 0 vetoes!
+        with open(bad_plan_p, "w", encoding="utf-8") as f:
+            json.dump({"parts": [{"part_id": "Shell_A", "step_file": "Shell_A.step", "process": "SLA", "build_axis": "+Y", "supports_policy": "ZERO_SUPPORT"}]}, f)
+        pv_ok, _ = fa_mod.audit_plan_bypasses(fa_dir)
+        assert pv_ok == [], f"T37c false positive on clean ZERO_SUPPORT plan: {pv_ok}"
+        print("[PASS] T37 Generic Forensic Auditor & run_cad_gates Gate-0 Anti-Bypass VETO OK")
+
+        print("\n=== ALL 37/37 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM & V4.1 ANTI-CHEAT TESTS PASSED ===")
 
 
 if __name__ == "__main__":

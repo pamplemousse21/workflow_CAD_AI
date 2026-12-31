@@ -160,10 +160,29 @@ def _dfm_cache_key(step_path, part_dict, dfm_script_sha):
 
 
 def run_dfm_gate(project_dir, plan_path, parts, err, jobs=4, use_cache=True):
-    print(f"\n=== [GATE 1/4] DFM v1.8.1 --plan (Parallèle x{jobs} + Cache SHA-256) ===")
+    print(f"\n=== [GATE 1/4] DFM v2.0.0 Physical Slicer --plan (Parallèle x{jobs} + Cache SHA-256 + Anti-Cheat Plan Check) ===")
     if err:
         print(f"  [VETO] {err}")
         return False, {"status": "VETO", "reason": err}
+
+    # Gate 0 Anti-Cheat: reject unapproved bypass keys in print_manufacturing_plan.json BEFORE running DFM!
+    plan_bypasses = []
+    for p in (parts or []):
+        if not isinstance(p, dict):
+            continue
+        pid = p.get("part_id", "unknown")
+        waiver = bool(p.get("human_approved_waiver", False))
+        for bk in ("allow_floating_islands", "legacy_sketch_ok", "legacy_max_features"):
+            if p.get(bk) and not waiver:
+                plan_bypasses.append(f"{pid}:{bk}")
+    if plan_bypasses:
+        msg = (
+            "UNAPPROVED_DFM_PLAN_BYPASS dans print_manufacturing_plan.json ("
+            + ", ".join(plan_bypasses[:6])
+            + ") sans `human_approved_waiver: true` — supprimer les passe-droits et corriger la géométrie !"
+        )
+        print(f"  [VETO] {msg}")
+        return False, {"status": "VETO", "reason": msg}
 
     cache_path = os.path.join(project_dir, ".cad_dfm_cache.json")
     cache = {}
