@@ -783,6 +783,10 @@ def main():
             **base26, "transcriptPath": relay_tr, "hookEventName": "PreInvocation", "invocationNum": 0,
         }, pdata)
         assert "RELAIS AUTONOME OBLIGATOIRE" in json.dumps(out_t31_alert, ensure_ascii=False), f"T31a missed 220k tier-3 alert: {out_t31_alert}"
+        out_t31_rep, _ = run_hook({
+            **base26, "transcriptPath": relay_tr, "hookEventName": "PreInvocation", "invocationNum": 10,
+        }, pdata)
+        assert "RELAIS AUTONOME OBLIGATOIRE" in json.dumps(out_t31_rep, ensure_ascii=False), f"T31a2 missed 220k tier-3 repeat at inv 10: {out_t31_rep}"
         # Transfer guard_state from conv-t26 -> conv-t31-new (simulating context_relay.py)
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
         import context_relay

@@ -779,9 +779,10 @@ def evaluate_context_guard(payload, state, conv_id, is_sub, inv_num):
     if ctx_tokens < PARENT_CTX_RESET_TOKENS and prev_tier != 0:
         c_entry["parent_ctx_tier"] = 0
         changed = True
-    elif tier > prev_tier:
-        c_entry["parent_ctx_tier"] = tier
-        changed = True
+    elif tier > prev_tier or (tier == 3 and inv_num > 0 and inv_num % 10 == 0):
+        if tier != prev_tier:
+            c_entry["parent_ctx_tier"] = tier
+            changed = True
         tok_k = ctx_tokens // 1000
         relay_k = PARENT_CTX_RELAY_TOKENS // 1000
         crit_k = PARENT_CTX_CRIT_TOKENS // 1000
