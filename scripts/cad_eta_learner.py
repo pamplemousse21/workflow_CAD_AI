@@ -94,41 +94,69 @@ def telemetry_path(custom_path=None):
 
 def classify_operation(agent_type="", role_or_title="", complexity=""):
     """Deterministically map any CAD agent/role/milestone title to one of 12 generic typologies."""
-    a = (agent_type or "").lower().strip()
-    t = (role_or_title or "").lower().strip()
-    c = (complexity or "").lower().strip()
-    blob = f"{a} {t}"
+    a = (agent_type or "").lower().strip().strip('"').strip("'")
+    t = (role_or_title or "").lower().strip().strip('"').strip("'")
+    c = (complexity or "").lower().strip().strip('"').strip("'")
 
-    # Direct subagent TypeName mapping first
-    if "cad-architect-sketch" in a or any(k in t for k in ("master sketch", "mastersketch", "esquisse ma", "cp1")):
+    # 1. Exact CAD subagent TypeName routing (highest signal — never override with prompt noise)
+    if "cad-architect-sketch" in a:
         return "master_sketch"
-    if "cad-builder-cots" in a or any(k in t for k in ("cots", "passeport", "roulement", "bearing", "servo cots")):
+    if "cad-builder-cots" in a:
         return "cots_reconstruction"
-    if "cad-builder-harness-plumbing" in a or any(k in t for k in ("faisceau", "cablage", "câblage", "harness", "durite", "ombilical", "torsad", "twist", "wiring", "plumbing")):
+    if "cad-builder-harness-plumbing" in a:
         return "harness_plumbing_3d"
-    if "cad-expert-fem-thermal" in a or "cad-expert-aero-cfd" in a or any(k in t for k in ("openfoam", "calculix", "gmsh", "cfd", "fem", "thermique")):
+    if "cad-expert-fem-thermal" in a or "cad-expert-aero-cfd" in a:
         return "fem_cfd_sim"
-    if "cad-expert-sla-slicing" in a or any(k in t for k in ("slicing", "lychee", "ctb", "export prod")):
+    if "cad-expert-sla-slicing" in a:
         return "sla_slicing_pack"
-    if any(x in a for x in ("cad-expert-zebra-surface", "cad-architecture-change-gate", "cad-workflow-retrospective")) or any(
-        k in t for k in ("zebra", "zébrure", "change-gate", "change_gate", "retrospective", "rétrospective", "agent #17", "gate 4", "visuel", "visual", "zoom", "audit png")
-    ):
+    if any(x in a for x in ("cad-expert-zebra-surface", "cad-architecture-change-gate", "cad-workflow-retrospective")):
         return "audit_visual_gate4"
-    if any(x in a for x in ("cad-expert-materials-dfm", "cad-expert-dfa-assembly-bom", "cad-expert-fasteners-hardware", "cad-redteam-auditor")) or any(
-        k in t for k in ("dfm", "dfa", "run_cad_gates", "certification", "slicer", "sweep", "occt", "clash", "interference", "j5")
-    ):
+    if any(x in a for x in ("cad-expert-materials-dfm", "cad-expert-dfa-assembly-bom", "cad-expert-fasteners-hardware", "cad-redteam-auditor")):
         return "audit_dfm_dfa_gates"
-    if any(k in t for k in ("assemblage", "assembly", "swap", "maître", "maitre", "j4.2")):
+    if "cad-builder-classa-surface" in a:
+        return "build_3d_aero"
+    if "cad-builder-mechanical" in a:
+        if any(k in t for k in ("assemblage", "assembly", "re-swap", "swap final", "j4.2")):
+            return "master_assembly"
+        if any(k in t for k in ("trappe", "pont", "bride", "plaque", "equerre", "équerre", "spacer", "bague", "capot", "corne", "cnc", "bracket", "clamp", "hatch")):
+            return "build_3d_simple"
+        if any(k in t for k in ("aile", "wing", "loft", "fuselage", "nacelle", "treillis", "lattice", "gouverne", "carénage", "carenage", "aero", "aéro")):
+            return "build_3d_aero"
+        return "build_3d_complex"
+
+    # 2. Title / Role / Milestone-based classification (build/assembly intent BEFORE acceptance-criteria keywords)
+    if any(k in t for k in ("master sketch", "mastersketch", "esquisse ma", "cp1")):
+        return "master_sketch"
+    if any(k in t for k in ("cots", "passeport", "roulement", "bearing", "servo cots")):
+        return "cots_reconstruction"
+    if any(k in t for k in ("faisceau", "cablage", "câblage", "harness", "durite", "ombilical", "torsad", "twist", "wiring", "plumbing")):
+        return "harness_plumbing_3d"
+    if any(k in t for k in ("openfoam", "calculix", "gmsh", "cfd", "fem", "thermique")):
+        return "fem_cfd_sim"
+    if any(k in t for k in ("slicing", "lychee", "ctb", "export prod")):
+        return "sla_slicing_pack"
+    if any(k in t for k in ("assemblage", "assembly", "re-swap", "swap final", "maître", "maitre", "j4.2")):
         return "master_assembly"
-    if "cad-builder-classa-surface" in a or c == "complex_aero" or any(
-        k in t for k in ("aile", "wing", "loft", "fuselage", "nacelle", "treillis", "lattice", "gouverne", "carénage", "carenage", "class-a", "classa", "aero", "aéro", "coque", "shell")
+
+    # Explicit 3D build/refactor tasks must NEVER be misrouted to `audit_dfm_dfa_gates`
+    # just because their title lists an acceptance criterion like "(DFM v2.0 RC=0)"!
+    is_build_task = (
+        c == "complex_aero"
+        or any(k in t for k in ("refonte", "rebuild", "modélis", "modelis", "build", "natif solidcraft", "conception 3d", "j3."))
+    )
+    if not is_build_task:
+        if any(k in t for k in ("zebra", "zébrure", "change-gate", "change_gate", "retrospective", "rétrospective", "agent #17", "gate 4", "visuel", "visual", "zoom", "audit png", "j5")):
+            return "audit_visual_gate4"
+        if any(k in t for k in ("dfm", "dfa", "run_cad_gates", "certification", "slicer", "sweep", "occt", "clash", "interference", "audit", "forensic", "forensique")):
+            return "audit_dfm_dfa_gates"
+
+    if c == "complex_aero" or any(
+        k in t for k in ("aile", "wing", "loft", "fuselage", "nacelle", "treillis", "lattice", "gouverne", "carénage", "carenage", "class-a", "classa", "aero", "aéro")
     ):
         return "build_3d_aero"
-    if any(k in t for k in ("trappe", "pont", "bride", "plaque", "equerre", "équerre", "support", "spacer", "bague", "capot", "corne", "cnc", "2d", "bracket", "clamp", "hatch")):
+    if any(k in t for k in ("trappe", "pont", "bride", "plaque", "equerre", "équerre", "spacer", "bague", "capot", "corne", "cnc", "2d", "bracket", "clamp", "hatch")):
         return "build_3d_simple"
-    if "cad-builder-mechanical" in a or any(k in t for k in ("reservoir", "réservoir", "boitier", "boîtier", "chassis", "châssis", "baie", "spar", "longeron", "build 3d", "3d")):
-        return "build_3d_complex"
-    if any(k in t for k in ("prd", "spec", "benchmark", "contrat", "contract", "plan", "tda", "jalon 1", "j1")):
+    if any(k in t for k in ("prd", "spec", "benchmark", "contrat", "contract", "tda", "jalon 1", "j1")):
         return "benchmark_prd_spec"
     return "build_3d_complex"
 
@@ -246,7 +274,7 @@ def bootstrap_from_brain_history(brain_dir=None, days=30, store_path=None):
         if "invoke_subagent" not in txt:
             continue
         lines = txt.splitlines()
-        pending_invokes = {}
+        pending_invokes = []
         for l in lines:
             if "invoke_subagent" in l:
                 try:
@@ -256,18 +284,30 @@ def bootstrap_from_brain_history(brain_dir=None, days=30, store_path=None):
                 for tc in (rec.get("tool_calls") or []):
                     if tc.get("name") == "invoke_subagent":
                         a = tc.get("args") or {}
-                        pending_invokes[str(tc.get("id") or len(pending_invokes))] = {
-                            "type": str(a.get("TypeName") or ""),
-                            "role": str(a.get("Role") or ""),
-                            "model": str(a.get("Model") or ""),
-                        }
+                        def _unq(v):
+                            s = str(v or "").strip()
+                            if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+                                try:
+                                    return str(json.loads(s))
+                                except Exception:
+                                    return s.strip('"')
+                            return s
+                        pending_invokes.append({
+                            "type": _unq(a.get("TypeName")),
+                            "role": _unq(a.get("Role")),
+                            "model": _unq(a.get("Model")),
+                            "prompt_head": _unq(a.get("Prompt"))[:240],
+                        })
             elif "conversationId" in l and pending_invokes:
-                m = re.search(r'"conversationId"\s*:\s*"([0-9a-f-]{36})"', l)
+                try:
+                    rec = json.loads(l)
+                    blob = str(rec.get("content") or l)
+                except Exception:
+                    blob = l
+                m = re.search(r'"conversationId"\s*:\s*"([0-9a-f-]{36})"', blob)
                 if m:
                     cid = m.group(1)
-                    # Pop oldest pending invoke_subagent metadata
-                    first_k = next(iter(pending_invokes))
-                    sub_meta[cid] = pending_invokes.pop(first_k)
+                    sub_meta[cid] = pending_invokes.pop(0)
 
     scanned = 0
     added = 0
@@ -299,9 +339,10 @@ def bootstrap_from_brain_history(brain_dir=None, days=30, store_path=None):
         first_content = str(first.get("content") or "")[:600]
         agent_type = meta.get("type") or ""
         role = meta.get("role") or ""
+        prompt_head = meta.get("prompt_head") or ""
         # Require CAD-related agent or keywords so unrelated chats don't pollute CAD timings
         if not (agent_type.startswith("cad-") or any(
-            k in (role + " " + first_content).lower()
+            k in (role + " " + prompt_head + " " + first_content).lower()
             for k in ("solidcraft", ".step", ".sc", "dfm", "dfa", "sketch", "loft", "occt", "faisceau", "assembl", "zebra", "cots", "treillis", "lattice", "fuselage", "gouverne")
         )):
             continue
@@ -333,7 +374,7 @@ def bootstrap_from_brain_history(brain_dir=None, days=30, store_path=None):
         if active_sec < 10.0 or active_sec > 7200.0:
             continue
 
-        cat = classify_operation(agent_type, role or first_content[:180])
+        cat = classify_operation(agent_type, role or prompt_head or first_content[:200])
         if record_observation(
             category=cat,
             duration_sec=active_sec,

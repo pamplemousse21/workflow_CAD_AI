@@ -995,6 +995,8 @@ def main():
         assert eta_mod.classify_operation("cad-builder-classA-surface", "Loft wing shell") == "build_3d_aero"
         assert eta_mod.classify_operation("cad-builder-harness-plumbing", "Twisted wiring") == "harness_plumbing_3d"
         assert eta_mod.classify_operation("cad-expert-zebra-surface", "Visual check") == "audit_visual_gate4"
+        assert eta_mod.classify_operation("", "Refonte fuselage V2 (ZERO_SUPPORT DFM v2.0 RC=0)") == "build_3d_aero"
+        assert eta_mod.classify_operation("", "Re-swap assemblage final + DFA") == "master_assembly"
         # Record synthetic samples + duplicate ID deduplication
         assert eta_mod.record_observation("build_3d_aero", 600.0, agent_type="cad-builder-classA-surface", steps=45, obs_id="t38-1", store_path=eta_store)
         assert eta_mod.record_observation("build_3d_aero", 900.0, agent_type="cad-builder-classA-surface", steps=60, obs_id="t38-2", store_path=eta_store)
