@@ -1181,11 +1181,13 @@ def main():
         assert any("SC_UNCONSTRAINED_SKETCHES" in v for v in scv42) and any("SC_OPEN_DOF" in v for v in scv42) and any("SC_MACHETE_REWORK" in v for v in scv42), f"T42f forensic missed sketch/dof/machete VETO: {scv42}"
         lv42 = fa_mod.audit_review_ledger_integrity(fa42)
         assert any("STALE_RUBBERSTAMP_LEDGER" in v for v in lv42), f"T42g forensic missed stale prev_verdict rubber-stamp: {lv42}"
-        # Verify Top-Down escalation banner in run_cad_gates.py, dfm_geometry_auditor.py & dfa_fastener_access_auditor.py
+        # Verify Top-Down escalation banner & DETACHED_DEBRIS_SOLIDS VETO in gate scripts
         for sfn in ("run_cad_gates.py", "dfm_geometry_auditor.py", "dfa_fastener_access_auditor.py"):
             ssrc = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", sfn), encoding="utf-8").read()
             assert "TOP-DOWN" in ssrc and "MACHETTE" in ssrc, f"T42h missing Top-Down zero-machete escalation banner in {sfn}"
-        print("[PASS] T42 Zero-Legacy & Top-Down Escalation OK (100% 0-DOF sketches, machete VETO, legacy_* forbidden, rubber-stamp VETO, Top-Down VETO banners)")
+        dfm_v22 = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "dfm_geometry_auditor.py"), encoding="utf-8").read()
+        assert "DETACHED_DEBRIS_SOLIDS" in dfm_v22 and "allow_multi_solid" in dfm_v22, "T42i missing DETACHED_DEBRIS_SOLIDS single-solid VETO in DFM v2.2.0"
+        print("[PASS] T42 Zero-Legacy & Top-Down Escalation OK (100% 0-DOF sketches, machete VETO, legacy_* forbidden, rubber-stamp VETO, DETACHED_DEBRIS_SOLIDS VETO, Top-Down VETO banners)")
 
         print("\n=== ALL 42/42 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR & V4.4 ZERO-LEGACY TESTS PASSED ===")
 

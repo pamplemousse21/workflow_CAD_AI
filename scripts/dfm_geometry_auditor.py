@@ -2532,10 +2532,20 @@ def main(argv=None):
                 f"(vol={total_vol/1000.0:.1f} cm³ @ {rho} g/cm³ — design internal structural ribs/hollowing + drainage!)"
             )
 
+    allow_multi = bool(plan_entry and plan_entry.get("allow_multi_solid"))
+    if len(solids) > 1 and not allow_multi:
+        vols_mm3 = sorted((round(abs(float(s.Volume)), 2) for s in solids), reverse=True)
+        extra_str = ", ".join(f"{v} mm³" for v in vols_mm3[1:7])
+        veto_reasons.append(
+            f"DETACHED_DEBRIS_SOLIDS: {len(solids)} solids in single-part STEP "
+            f"(main={vols_mm3[0]} mm³ + {len(solids) - 1} detached body/debris: {extra_str}) — "
+            "ancrer/fusionner 100 % des bossages dans le solide principal (1 solide unique par pièce STEP) !"
+        )
+
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v2.0.0",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v2.2.0",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
         "build_axis": args.build_axis,
