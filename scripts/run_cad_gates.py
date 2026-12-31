@@ -173,7 +173,7 @@ def run_dfm_gate(project_dir, plan_path, parts, err, jobs=4, use_cache=True):
         pid = p.get("part_id", "unknown")
         waiver = bool(p.get("human_approved_waiver", False))
         for bk in ("allow_floating_islands", "legacy_sketch_ok", "legacy_max_features"):
-            if p.get(bk) and not waiver:
+            if p.get(bk) and (bk.startswith("legacy_") or not waiver):
                 plan_bypasses.append(f"{pid}:{bk}")
     if plan_bypasses:
         msg = (
@@ -742,14 +742,21 @@ def inspect_sc_quality(sc_path, parts_count=None):
         split_features = 0
         excess_fix = []
         unconstrained = []
+        dof_open = []
+        seen_cuts = 0
+        late_joins_after_cuts = []
+        zone_cut_counts = {}
         patch_re = re.compile(r"(?:^|_)(?:fix|patch|tweak|hack|bandaid|shim)(?:_|\d|$)", re.IGNORECASE)
+        zone_re = re.compile(r"\b(bay|servo|hatch|trappe|pocket|slot|notch|rail|baie|berceau|cavity|mount|boss|housing)\b", re.IGNORECASE)
+        two_dof_cstr = {"coincident", "concentric", "midpoint", "symmetry", "fix", "fixed"}
         finish_types = {"fillet", "chamfer", "edge_blend", "blend", "draft", "variable_fillet", "face_fillet"}
         constr_types = {
             "construction_plane", "construction_axis", "construction_point",
             "datum_plane", "datum_axis", "datum_point", "plane", "axis", "point", "coordinate_system",
         }
         split_types = {"split", "solid_split", "body_split", "split_body"}
-        for feat in active:
+        total_active = len(active)
+        for idx_f, feat in enumerate(active):
             if not isinstance(feat, dict):
                 continue
             ftype = str(feat.get("type") or feat.get("kind") or feat.get("featureType") or "").lower().strip()
@@ -760,12 +767,26 @@ def inspect_sc_quality(sc_path, parts_count=None):
                         ftype = str(fk).lower().strip()
                         break
             fname = str(feat.get("name") or feat.get("id") or "")
+            fn_low = fname.lower()
             if ftype in finish_types or any(ft in ftype for ft in ("fillet", "chamfer")):
                 finish_features += 1
             elif ftype in constr_types or ftype.startswith("construction_") or ftype.startswith("datum_"):
                 construction_features += 1
             elif ftype in split_types:
                 split_features += 1
+
+            # Detect Cut -> Join -> Cut late rework ("machete chopping")
+            op_str = str(feat.get("operation") or (feat.get("extrude") or {}).get("operation") if isinstance(feat.get("extrude"), dict) else "").lower()
+            is_cut_feat = (op_str == "cut") or fn_low.startswith("cut_") or "_cut_" in fn_low or fn_low.endswith("_cut")
+            is_join_feat = (op_str == "join") or fn_low.startswith("join_") or "_boss" in fn_low
+            if is_cut_feat:
+                seen_cuts += 1
+                tokens_z = re.split(r"[^a-z0-9]+", fn_low)
+                for zt in set(tokens_z):
+                    if zone_re.fullmatch(zt):
+                        zone_cut_counts[zt] = zone_cut_counts.get(zt, 0) + 1
+            elif is_join_feat and seen_cuts >= 10 and total_active >= 25 and idx_f >= int(0.70 * total_active):
+                late_joins_after_cuts.append(fname)
 
             if ftype == "loft":
                 lofts += 1
@@ -788,9 +809,28 @@ def inspect_sc_quality(sc_path, parts_count=None):
             if fix_pts > 1 or fix_cstr > 0:
                 excess_fix.append((sname, fix_pts, fix_cstr))
             real_crv = [c for c in crv if not (isinstance(c, dict) and c.get("construction"))]
-            if len(real_crv) >= 2 and len(cstr) == 0:
+            if len(real_crv) >= 1 and len(cstr) == 0:
                 unconstrained.append((sname, len(real_crv)))
+            sk_dof = sk.get("dof")
+            if isinstance(sk_dof, (int, float)) and sk_dof > 0:
+                dof_open.append((sname, int(sk_dof)))
+            elif len(cstr) > 0:
+                # Exact structural 2D DOF check for native SolidCraft sketches (which omit `dof` in JSON):
+                # vars = 2*nonfix_pts + circles - arcs (arc center/start/end shares 1 implicit equal-radius equation)
+                nonfix_pts = sum(1 for pt in pts if isinstance(pt, dict) and not pt.get("fixed"))
+                if nonfix_pts > 0:
+                    n_circ = sum(1 for c in crv if isinstance(c, dict) and c.get("type") == "circle")
+                    n_arc = sum(1 for c in crv if isinstance(c, dict) and c.get("type") == "arc")
+                    rem_dof = sum(
+                        2 if str(k.get("type", "")).lower() in two_dof_cstr else 1
+                        for k in cstr if isinstance(k, dict)
+                    )
+                    est_dof = max(0, (2 * nonfix_pts + n_circ - n_arc) - rem_dof)
+                    if est_dof > 0:
+                        dof_open.append((sname, int(est_dof)))
 
+        machete_zone_overcuts = {k: v for k, v in zone_cut_counts.items() if v >= 6}
+        constrained_ratio = round(100.0 * (sketches - len(unconstrained)) / float(sketches), 1) if sketches > 0 else 100.0
         structural_features = max(0, len(active) - finish_features - construction_features)
         detected_parts = 1
         bodies = data.get("bodies")
@@ -811,14 +851,18 @@ def inspect_sc_quality(sc_path, parts_count=None):
             "structural_per_part": structural_per_part,
             "sketches": sketches,
             "master_sketches": master_sketches,
+            "constrained_sketch_pct": constrained_ratio,
             "lofts": lofts,
             "raw_boxes": raw_boxes,
             "patch_named": patch_named,
+            "late_joins_after_cuts": late_joins_after_cuts,
+            "machete_zone_overcuts": machete_zone_overcuts,
             "complexity_tier": "complex_aero" if is_complex_aero else "standard",
             "recommended_max_per_part": max_per_part,
             "recommended_max_features": max_per_part * effective_parts,
             "excess_fix": excess_fix,
             "unconstrained": unconstrained,
+            "dof_open": dof_open,
         }
     except Exception:
         return None
@@ -901,7 +945,7 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
                         struct_cnt = sc_q.get("structural_features", sc_q["features"])
                         per_part = sc_q.get("structural_per_part", float(struct_cnt))
                         n_sc_parts = sc_q.get("parts_in_sc", 1)
-                        max_per_part = int(part.get("legacy_max_features") or part.get("max_features") or sc_q.get("recommended_max_per_part", 100))
+                        max_per_part = int(part.get("max_features") or sc_q.get("recommended_max_per_part", 100))
                         if per_part > max_per_part:
                             errs.append(
                                 f"TIMELINE_BLOAT_EXCEEDED ({struct_cnt} structural features / {n_sc_parts} pièce(s) = {per_part}/pièce > {max_per_part}/pièce "
@@ -910,21 +954,23 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
                             )
                         if sc_q.get("raw_boxes", 0) >= 8 or sc_q.get("patch_named", 0) >= 4:
                             errs.append(f"LATE_PATCH_BOX_PILEUP (raw_boxes={sc_q.get('raw_boxes',0)}, patch_named={sc_q.get('patch_named',0)} — eliminate ad-hoc patch cuts/boxes!)")
-                        if sc_q["excess_fix"] and not part.get("legacy_sketch_ok", False):
+                        if sc_q.get("late_joins_after_cuts") or sc_q.get("machete_zone_overcuts"):
+                            errs.append(
+                                f"TIMELINE_MACHETE_REWORK (late_joins={sc_q.get('late_joins_after_cuts', [])[:3]}, "
+                                f"zone_overcuts={sc_q.get('machete_zone_overcuts', {})} — ZÉRO LEGACY : repartir proprement DE ZÉRO en Top-Down avec des features simples !)"
+                            )
+                        if sc_q["excess_fix"]:
                             sample = ", ".join(f"{n}(fix={fp}+{fc})" for n, fp, fc in sc_q["excess_fix"][:3])
                             errs.append(f"SKETCH_EXCESS_FIXED_ENTITIES ({len(sc_q['excess_fix'])} sketch(es) with Fix hors origine: {sample})")
                         if sc_q["unconstrained"]:
-                            ms_un = [(n, k) for n, k in sc_q["unconstrained"] if n.upper().startswith("MS")]
-                            sec_heavy = [(n, k) for n, k in sc_q["unconstrained"] if (not n.upper().startswith("MS")) and k >= 6]
-                            if ms_un and not part.get("legacy_sketch_ok", False):
-                                sample = ", ".join(f"{n}({k} crv, cstr=0)" for n, k in ms_un[:3])
-                                errs.append(f"UNCONSTRAINED_MASTER_SKETCH ({sample})")
-                            elif sec_heavy and not part.get("legacy_sketch_ok", False):
-                                sample = ", ".join(f"{n}({k} crv, cstr=0)" for n, k in sec_heavy[:3])
-                                errs.append(f"UNCONSTRAINED_COMPLEX_SKETCH ({sample} — contraindre les esquisses >= 6 courbes !)")
-                            else:
-                                sample = ", ".join(f"{n}({k}crv)" for n, k in sc_q["unconstrained"][:4])
-                                print(f"  [WARN] {pid:42s} | {len(sc_q['unconstrained'])} secondary sketch(es) with cstr=0: {sample}")
+                            sample = ", ".join(f"{n}({k} crv, cstr=0)" for n, k in sc_q["unconstrained"][:4])
+                            errs.append(
+                                f"UNCONSTRAINED_SKETCH ({len(sc_q['unconstrained'])}/{sc_q['sketches']} esquisse(s) sans contraintes, "
+                                f"taux={sc_q.get('constrained_sketch_pct', 0)}% : {sample} — TOUTES les esquisses doivent être 100 % contraintes, zéro exception legacy !)"
+                            )
+                        if sc_q.get("dof_open"):
+                            sample = ", ".join(f"{n}(dof={d})" for n, d in sc_q["dof_open"][:4])
+                            errs.append(f"SKETCH_OPEN_DOF ({sample} — 0 DOF exigé sur toutes les esquisses !)")
 
                 # 2. Visual / Surface Audit (mandatory in BOTH full AND fast-track; skipped ONLY if internal_hidden=true)
                 if not part.get("internal_hidden", False):
@@ -1088,6 +1134,13 @@ def main():
 
     print("\n============================================================")
     print(f"UNIFIED CAD GATES VERDICT: {summary['verdict']} (DFM={r1['status']} | DFA={r2['status']} | COTS={r3['status']} | REVIEWS={r4['status']})")
+    if not all_ok:
+        print("------------------------------------------------------------")
+        print("[PROTOCOLE OBLIGATOIRE SUR VETO — ZÉRO COUP DE MACHETTE / CORRECTIF DU CORRECTIF]")
+        print("  1. INTERDICTION d'ajouter un Cut/Join/Boss de rattrapage en bout de timeline.")
+        print("  2. REMONTER EN TOP-DOWN (Porte A + 00_Master_Parameters.json + Master Sketches).")
+        print("  3. NOMMER LA CAUSE ARCHITECTURALE RACINE qui a provoqué ce défaut.")
+        print("  4. RETRAVAILLER L'ARCHITECTURE EN HAUT puis REDESCENDRE PROPREMENT DE ZÉRO (0 legacy, 100 % esquisses 0 DOF).")
     print("============================================================")
     sys.exit(0 if all_ok else 2)
 

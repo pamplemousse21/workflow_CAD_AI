@@ -2637,6 +2637,13 @@ def main(argv=None):
         render_diagnostic_png(shape, report, args.png)
         print(f"PNG written: {args.png}")
 
+    if verdict != "PASS":
+        print(
+            "[ESCALADE ARCHITECTURALE TOP-DOWN — ZÉRO COUP DE MACHETTE] "
+            "INTERDICTION de corriger ce VETO DFM par un Cut/Join/Boss local en bout d'arbre : "
+            "remonter EN HAUT (Porte A / Master Sketches), nommer la cause architecturale racine, "
+            "refondre l'architecture proprement et redescendre DE ZÉRO (100 % esquisses 0 DOF)."
+        )
     sys.exit(0 if verdict == "PASS" else 2)
 
 

@@ -881,6 +881,13 @@ def main():
             json.dump(report, f, indent=2)
 
     print(f"VERDICT: {report['verdict']} ({report['passed']}/{total_checks} PASS | VETOS={veto_count})")
+    if veto_count != 0:
+        print(
+            "[ESCALADE ARCHITECTURALE TOP-DOWN — ZÉRO COUP DE MACHETTE] "
+            "INTERDICTION de corriger ce VETO DFA par une encoche/découpe locale de rattrapage : "
+            "remonter EN HAUT (Porte A / implantation & Master Sketches), nommer la cause architecturale racine, "
+            "refondre l'architecture simplement et redescendre DE ZÉRO (100 % esquisses 0 DOF)."
+        )
     sys.exit(0 if veto_count == 0 else 2)
 
 

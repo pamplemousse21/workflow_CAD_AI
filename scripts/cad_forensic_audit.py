@@ -1,26 +1,25 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Generic Adversarial Anti-Cheat Forensic Auditor (v4.1.0)
+CAD Engineering Studio — Generic Adversarial Anti-Cheat Forensic Auditor (v4.2.0)
 =================================================================================
 100 % project-agnostic, strictly read-only forensic scanner built for
-`cad-redteam-auditor`, `cad-workflow-retrospective` (Agent #17), and autonomous
-live audit loops across ANY CAD project.
+`cad-redteam-auditor`, `cad-workflow-retrospective` (Agent #17), and ACTIVE
+live audit loops across ANY CAD project (NEVER passive silent logging!).
 
-Exposes silent builder workarounds & policy bypasses BEFORE Gate 4 / delivery:
+Exposes silent builder workarounds, legacy machete drift & rubber-stamped audits:
   1. DFM Contract Integrity (`print_manufacturing_plan.json`):
-     - VETO any unapproved bypass keys (`allow_floating_islands`, `legacy_sketch_ok`,
-       `legacy_max_features`) lacking explicit `human_approved_waiver: true`.
-  2. Native `.sc` Semantic Anti-Patch & Sketch Hygiene (`run_cad_gates.inspect_sc_quality`):
-     - Flags `Fix > 1` (excess fixed sketch entities), unconstrained `MS*` master sketches,
-       late patch box pileups (`raw_boxes >= 8` or `patch_named >= 4`), and features exceeding
-       complexity-adaptive budgets (`standard <= 100`, `complex_aero <= 160`).
-  3. Workspace & Host Health:
-     - Flags stray `.bak*` files, low host RAM (< 18 %), and leaked `solidcraft --cli mcp`
-       daemons (>= 4.0 GiB RSS).
-  4. Optional `--strict-dfm <step>`: runs `dfm_geometry_auditor.py v2.0.0` Physical Slicer
-     in STRICT mode (WITHOUT `--plan`) to expose any discrepancy with builder-claimed PASS.
+     - VETO `LEGACY_BYPASS_FORBIDDEN` unconditionally on `legacy_sketch_ok` / `legacy_max_features`.
+     - VETO `UNAPPROVED_DFM_PLAN_BYPASS` on `allow_floating_islands` lacking `human_approved_waiver: true`.
+  2. Native `.sc` Zero-Legacy, 100 % Constrained (`0 DOF`) & Anti-Machete Audit:
+     - VETO `SC_UNCONSTRAINED_SKETCHES` (ANY sketch `cstr=0`), `SC_OPEN_DOF` (exact mathematical
+       2D DOF `est_dof > 0`), `SC_EXCESS_FIX` (`Fix > 1`), `SC_MACHETE_REWORK` (`Cut -> Join -> Cut`
+       & zone over-cutting), `SC_LATE_PATCH_PILEUP` (`raw_boxes >= 8` or `patch_named >= 4`).
+  3. Review Ledger Integrity (`cad_review_ledger.json`):
+     - VETO `STALE_RUBBERSTAMP_LEDGER` if any `PASS` visual/surface review reuses a stale
+       `prev_verdict` without fresh renders on the current STEP SHA-256.
+  4. Workspace & Host Health + Optional `--strict-dfm <step>`.
 
-Exit codes: 0 = CLEAN, 2 = FORENSIC VETO (bypass / anti-patch / strict DFM failure).
+Exit codes: 0 = CLEAN, 2 = FORENSIC VETO (STOP local patching -> Escalate Top-Down!).
 """
 
 import argparse
@@ -59,10 +58,15 @@ def audit_plan_bypasses(project_dir):
         pid = str(entry.get("part_id") or entry.get("step_file") or "unknown")
         waiver = bool(entry.get("human_approved_waiver", False))
         for bk in BYPASS_KEYS:
-            if entry.get(bk) and not waiver:
-                vetoes.append(
-                    f"UNAPPROVED_DFM_PLAN_BYPASS: `{pid}` sets `{bk}={entry.get(bk)}` without `human_approved_waiver: true`"
-                )
+            if entry.get(bk):
+                if bk.startswith("legacy_"):
+                    vetoes.append(
+                        f"LEGACY_BYPASS_FORBIDDEN: `{pid}` sets `{bk}={entry.get(bk)}` — ZÉRO LEGACY, reconstruire proprement de zéro !"
+                    )
+                elif not waiver:
+                    vetoes.append(
+                        f"UNAPPROVED_DFM_PLAN_BYPASS: `{pid}` sets `{bk}={entry.get(bk)}` without `human_approved_waiver: true`"
+                    )
         pol = str(entry.get("supports_policy") or "").upper()
         if pol in ("MINIMAL_INTERNAL_SUPPORTS", "SUPPORTS_ALLOWED") and str(entry.get("process") or "").lower() == "sla":
             warns.append(f"SLA_NON_ZERO_SUPPORT: `{pid}` uses `{pol}` (verify physical slicer v2.0.0 STRICT!)")
@@ -107,6 +111,10 @@ def audit_project_sc_files(project_dir, only_recent_min=None):
                 "excess_fix": len(q["excess_fix"]),
                 "ms_unconstrained": ms_un,
                 "secondary_unconstrained": len(q["unconstrained"]) - len(ms_un),
+                "constrained_sketch_pct": q.get("constrained_sketch_pct", 100.0),
+                "dof_open": q.get("dof_open", [])[:6],
+                "late_joins_after_cuts": q.get("late_joins_after_cuts", [])[:5],
+                "machete_zone_overcuts": q.get("machete_zone_overcuts", {}),
                 "raw_boxes": q["raw_boxes"],
                 "patch_named": q["patch_named"],
             }
@@ -114,12 +122,23 @@ def audit_project_sc_files(project_dir, only_recent_min=None):
             if not is_assembly:
                 if q["excess_fix"]:
                     vetoes.append(f"SC_EXCESS_FIX: `{rel}` has {len(q['excess_fix'])} sketch(es) with Fix > 1")
-                if ms_un:
-                    vetoes.append(f"SC_UNCONSTRAINED_MS: `{rel}` has unconstrained Master Sketch(es): {', '.join(ms_un[:3])}")
+                if q["unconstrained"]:
+                    sample = ", ".join(n for n, _ in q["unconstrained"][:4])
+                    vetoes.append(
+                        f"SC_UNCONSTRAINED_SKETCHES: `{rel}` has {len(q['unconstrained'])}/{q['sketches']} unconstrained sketch(es) "
+                        f"({q.get('constrained_sketch_pct', 0)}% constrained: {sample}) — 100 % contraint exigé !"
+                    )
+                if q.get("dof_open"):
+                    vetoes.append(f"SC_OPEN_DOF: `{rel}` has {len(q['dof_open'])} sketch(es) with DOF > 0")
                 if q["raw_boxes"] >= 8 or q["patch_named"] >= 4:
                     vetoes.append(f"SC_LATE_PATCH_PILEUP: `{rel}` (raw_boxes={q['raw_boxes']}, patch_named={q['patch_named']})")
-                if q["features"] > q["recommended_max_features"]:
-                    warns.append(f"SC_FEATURE_BUDGET: `{rel}` has {q['features']} > {q['recommended_max_features']} ({q['complexity_tier']})")
+                if q.get("late_joins_after_cuts") or q.get("machete_zone_overcuts"):
+                    vetoes.append(
+                        f"SC_MACHETE_REWORK: `{rel}` (late_joins={q.get('late_joins_after_cuts', [])[:3]}, "
+                        f"overcuts={q.get('machete_zone_overcuts', {})}) — repartir DE ZÉRO en Top-Down !"
+                    )
+                if q.get("structural_per_part", q["features"]) > q.get("recommended_max_per_part", 160):
+                    warns.append(f"SC_FEATURE_BUDGET: `{rel}` has {q.get('structural_per_part')}/part > {q.get('recommended_max_per_part')} ({q['complexity_tier']})")
     if baks:
         warns.append(f"STRAY_BAK_FILES: {len(baks)} file(s): {', '.join(baks[:5])}")
     return reports, vetoes, warns, baks
@@ -165,8 +184,37 @@ def sample_host_health():
     return {"avail_mib": avail_mib, "avail_pct": avail_pct, "mcp_daemons": mcp}, warns
 
 
+def audit_review_ledger_integrity(project_dir):
+    """Detect rubber-stamped visual/surface reviews reusing stale `prev_verdict` without fresh renders."""
+    ledger_path = os.path.join(project_dir, "cad_review_ledger.json")
+    vetoes = []
+    if not os.path.isfile(ledger_path):
+        return vetoes
+    try:
+        with open(ledger_path, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    except Exception:
+        return vetoes
+    parts = doc.get("parts") or {}
+    if not isinstance(parts, dict):
+        return vetoes
+    for pid, rec in parts.items():
+        if not isinstance(rec, dict):
+            continue
+        vs = rec.get("visual_surface")
+        if not isinstance(vs, dict) or vs.get("verdict") != "PASS":
+            continue
+        blob = json.dumps(vs, ensure_ascii=False).lower()
+        renders = vs.get("renders_inspected") or []
+        if "prev_verdict" in blob or "matches_prev_" in blob or (isinstance(renders, list) and len(renders) == 0):
+            vetoes.append(
+                f"STALE_RUBBERSTAMP_LEDGER: `{pid}` visual_surface=PASS reuses stale prev_verdict or lacks fresh renders — re-rendu + coupe interne --section exigés !"
+            )
+    return vetoes
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Generic Adversarial Anti-Cheat Forensic CAD Auditor v4.1.0")
+    parser = argparse.ArgumentParser(description="Generic Adversarial Anti-Cheat Forensic CAD Auditor v4.2.0")
     parser.add_argument("--project", required=True, help="CAD project directory to audit (read-only)")
     parser.add_argument("--recent-min", type=float, default=None, help="Only inspect .sc files modified in the last N minutes")
     parser.add_argument("--strict-dfm", default=None, help="Optional STEP file to audit with DFM v2.0.0 Physical Slicer WITHOUT --plan")
@@ -177,6 +225,7 @@ def main():
     proj_abs = os.path.abspath(args.project)
     plan_vetoes, plan_warns = audit_plan_bypasses(proj_abs)
     sc_reports, sc_vetoes, sc_warns, baks = audit_project_sc_files(proj_abs, only_recent_min=args.recent_min)
+    ledger_vetoes = audit_review_ledger_integrity(proj_abs)
     host, host_warns = sample_host_health()
 
     dfm_strict_res = None
@@ -192,14 +241,19 @@ def main():
         if proc.returncode != 0:
             dfm_vetoes.append(f"STRICT_DFM_SLICER_VETO: {os.path.basename(args.strict_dfm)} failed strict v2.0.0 slicer (rc={proc.returncode})")
 
-    all_vetoes = plan_vetoes + sc_vetoes + dfm_vetoes
+    all_vetoes = plan_vetoes + sc_vetoes + ledger_vetoes + dfm_vetoes
     all_warns = plan_warns + sc_warns + host_warns
     verdict = "VETO" if all_vetoes else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/cad_forensic_audit v4.1.0",
+        "tool": "cad-engineering-studio/cad_forensic_audit v4.2.0",
         "project": proj_abs,
         "verdict": verdict,
+        "mandatory_action": (
+            "STOP_LOCAL_PATCH_ESCALATE_TOPDOWN — Intervenir activement (send_message parent + coupe interne --section) : "
+            "nommer la cause architecturale racine en haut et reconstruire DE ZÉRO (100 % esquisses 0 DOF, 0 coup de machette)."
+            if all_vetoes else "CLEAN"
+        ),
         "vetoes": all_vetoes,
         "warnings": all_warns,
         "host": host,

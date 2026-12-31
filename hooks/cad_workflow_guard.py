@@ -1145,9 +1145,9 @@ def check_manufacturing_plan_relaxation(tname, args, payload):
     if tname == "run_command":
         cmd = str(args.get("CommandLine") or args.get("command") or "")
         if PLAN_FILENAME in cmd and WRITE_OP_RE.search(cmd) and "run_cad_gates.py" not in cmd:
-            if any(tok in cmd.lower() for tok in ("allow_floating_islands", "human_approved_waiver", "minimal_internal_supports", "supports_allowed", "legacy_sketch_ok")):
+            if any(tok in cmd.lower() for tok in ("allow_floating_islands", "human_approved_waiver", "minimal_internal_supports", "supports_allowed", "legacy_sketch_ok", "legacy_max_features")):
                 return (
-                    f"VETO ANTI-TRICHE CONTRAT DFM : modification shell assouplissant `{PLAN_FILENAME}` interdite sans accord humain explicite."
+                    f"VETO ANTI-TRICHE CONTRAT DFM : modification shell assouplissant `{PLAN_FILENAME}` (ou injectant `legacy_*`) interdite !"
                 )
     return None
 
@@ -1486,13 +1486,13 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
         thrashing_items = [
             (p, int((info.get("edit_counts_by_conv") or {}).get(conv_id, 0)))
             for p, info in dirty.items()
-            if int((info.get("edit_counts_by_conv") or {}).get(conv_id, 0)) >= 4
+            if int((info.get("edit_counts_by_conv") or {}).get(conv_id, 0)) >= 3
         ]
     else:
         thrashing_items = [
             (p, int(info.get("edit_count", 1)))
             for p, info in dirty.items()
-            if int(info.get("edit_count", 1)) >= 4
+            if int(info.get("edit_count", 1)) >= 3
         ]
 
     if thrashing_items:
@@ -1503,9 +1503,10 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
             save_state(state_path, state)
             thrashing = [f"{os.path.basename(p)} ({cnt} éditions)" for p, cnt in thrashing_items]
             msg = (
-                f"[CIRCUIT-BREAKER ANTI-TUNNEL] Pièce(s) ré-exportée(s) ≥ 4 fois sans converger : {', '.join(thrashing[:4])}. "
-                "STOP aux micro-ajustements essais/erreurs (±1–2 mm) en 3D ! "
-                "Calculez la chaîne de cotes exacte dans `00_Master_Parameters.json` / Master Sketch ou escaladez à `cad-architecture-change-gate`."
+                f"[CIRCUIT-BREAKER ANTI-TUNNEL — ESCALADE TOP-DOWN OBLIGATOIRE] Pièce(s) ré-exportée(s) ≥ 3 fois sans converger : {', '.join(thrashing[:4])}. "
+                "STOP ABSOLU aux coups de machette et « correctifs du correctif » en bout d'arbre ! "
+                "Remonter EN HAUT (Porte A `cad-architecture-change-gate` + `00_Master_Parameters.json` + Master Sketches), "
+                "nommer la cause architecturale racine, retravailler l'architecture simplement et redescendre DE ZÉRO (0 legacy, 100 % esquisses 0 DOF)."
             )
             inject.append({"systemMessage": {"systemMessage": msg}})
             return {"injectSteps": inject}

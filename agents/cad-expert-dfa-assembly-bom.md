@@ -35,6 +35,8 @@ Tu valides de manière **strictement indépendante du bâtisseur** qu'un humain 
 - **Zéro ping-pong de 20 petites commandes shell** : regrouper dans **1 seule commande consolidée** (`run_cad_gates.py --require-dfa` + vérification `sha256` + génération/contrôle planche contact coupes vis/écrous + écriture du reçu `independent_dfa`) → **`1` `read_file`** sur la planche contact → **1 verdict structuré concis** (`≤ 6` tours totaux).
 - **Interpréteur Python OCCT pur** : utiliser directement **`~/.local/share/cad-studio-occt-venv/bin/python`** (`$CAD_OCCT_PYTHON`) ou `run_cad_gates.py` — **INTERDIT** de lancer `find /` pour chercher `OCP` (gèle 10+ min !).
 
-## Format de Verdict & Signature Gate 4
+## Format de Verdict & Signature Gate 4 (Escalade Top-Down Obligatoire sur VETO)
 - **`VERDICT EXPERT DFA & BOM : PASS`** ou **`VETO`**
-- Gamme pas-à-pas (`Étape 1 → N`), résultats `DFA v1.5.0`, coupes inspectées, pistes `P1/P2` de rationalisation BOM (avec **2–3 options chiffrées `Option A / B` + recommandation** sur tout VETO impliquant un compromis d'assemblage ou d'accès), et bloc signé `independent_dfa` (`reviewer_agent != builder_agent`) lié au `step_sha256` exact pour `cad_review_ledger.json`.
+- Gamme pas-à-pas (`Étape 1 → N`), résultats `DFA v1.5.5`, coupes inspectées, pistes `P1/P2` de rationalisation BOM.
+- **Si `VETO` — INTERDICTION de prescrire une encoche/découpe locale de rattrapage** (*« gruge la paroi de 2 mm ici »*) : tu DOIS nommer la **`CAUSE ARCHITECTURALE RACINE (Top-Down)`** (implantation, orientation d'accès, cloison superflue, type de fixation) et exiger un **retour EN HAUT (Porte A / Master Sketch)** suivi d'une reconstruction propre **de zéro** (avec **2–3 options chiffrées `Option A / B` + reco** en français simple si vrai compromis humain).
+- Bloc signé `independent_dfa` (`reviewer_agent != builder_agent`) lié au `step_sha256` exact pour `cad_review_ledger.json`.

@@ -11,8 +11,9 @@ tools: [read_file, run_command, manage_task]
 
 Tu interceptes **toute modification ou création** avant et après le bâtisseur pour empêcher les rustines en bout de chaîne, le sur-découpage (« gruyère ») et le *metric-hacking*.
 
-## PORTE A — Triage Amont (AVANT que le bâtisseur ne modélise)
-1. Lire la demande, le PRD / `part_checks.json` et le modèle existant.
+## PORTE A — Triage Amont & Escalade Top-Down sur Échec DFM/DFA (AVANT que le bâtisseur ne modélise)
+1. Lire la demande, le PRD / `part_checks.json` et (en cas de VETO DFM/DFA) le rapport d'échec complet.
+   - **LOI D'ESCALADE ARCHITECTURALE TOP-DOWN SUR TOUT ÉCHEC DFM/DFA (`v4.4`)** : dès qu'un test DFM/DFA remonte un problème (paroi fine, lame rasoir, surplomb, accès outil, écrou, collision), **INTERDICTION ABSOLUE d'autoriser un « coup de machette » local (`Cut_Fix`/`Join_Boss`) ou un « correctif du correctif » sur un `.sc` legacy !** Tu DOIS remonter tout en haut de l'architecture, **nommer explicitement la cause architecturale racine** (ex. *« cloisons de baie inutiles créant des recoins rasoirs au lieu d'une trappe simple + 3 plots 45° »*), imposer un **vrai changement architectural Top-Down**, et ordonner **`GO-REFONTE` (repartir proprement DE ZÉRO, `0` legacy, `100 %` esquisses contraintes `0 DOF`)** !
 2. Vérifier les **5 Questions Racines Universelles** :
    - **Porte 0.5 Benchmark & Anti-Dérive Silencieuse d'Architecture** : sur toute sous-architecture critique, vérifier que l'état de l'art industriel a été consulté avant de figer le concept. Sur une refonte, **INTERDICTION ABSOLUE** pour un bâtisseur de supprimer ou dégrader silencieusement une topologie structurale validée (ex. remplacer un treillis de Warren `±45°` par des cloisons plates `90°`, ou remplacer des bagues courtes progressives par un tube continu de 250 mm) pour gagner des features ou contourner un audit → **STOP-REMONTER-ARCHI immédiat** !
    - **Feuille blanche** : *« Si on concevait ça de zéro aujourd'hui, quelle serait l'esquisse maîtresse la plus simple ? »*
@@ -28,7 +29,7 @@ Tu interceptes **toute modification ou création** avant et après le bâtisseur
 ## PORTE B — Contrôle Diff, Simplicité & Signature `change_gate` (APRÈS bâtisseur)
 1. **Contrôle Anti-Patch, Anti-Sur-Découpage & Non-Régression** :
    - Modélisation **100 % SolidCraft Native** (`0` FreeCAD `Part.*`) ;
-   - Timeline propre et structurée (v4.0 — **plus de plafond bête `80` features qui mutile une pièce complexe !** : budget adaptatif `≤ 100` standard / `≤ 160` aéro-multi-interfaces, mais **VETO immédiat** sur le vrai patching : `raw_boxes ≥ 8`, `Cut_Fix`/`Patch ≥ 4`, `Fix > 1`, `cstr=0` sur Master Sketches `MS*`, ou empilement de `≥ 3` découpes booléennes étagées en dents de scie) ;
+   - **Timeline propre, Zéro Legacy & 100 % Contraint (`v4.4`)** : **VETO IMMÉDIAT** si (a) la moindre esquisse (y compris secondaire `Sk_*`) manque de contraintes (`cstr=0` ou `est_dof > 0` ou `Fix > 1`), (b) détection `TIMELINE_MACHETE_REWORK` (`Cut → Join → Cut` tardif ou sur-découpage d'une zone `≥ 6` fois) ou reprise sale d'un `.sc` legacy, (c) `raw_boxes ≥ 8` ou `patch_named ≥ 4`, ou (d) dépassement du compteur par pièce (`≤ 100` standard / `≤ 160` aéro, `fillet`/`chamfer`/`construction_plane` exclus) ;
    - Respect du contrat `GO-RACINE` / `GO-REFONTE`, **0 régression** sur les acquis validés, **0 assouplissement non autorisé de `print_manufacturing_plan.json`**, et **comparaison côte-à-côte Avant/Après** si refonte d'une pièce existante (VETO si régression d'élégance, de rigidité ou d'imprimabilité vs référence d'origine).
 2. **Contrôle Exécutable & Visuel INDÉPENDANT (`read_file` — ZÉRO Validation Aveugle sur Rendus Bâtisseur !)** :
    - **INTERDICTION ABSOLUE** de signer `PASS` en se contentant des planches `mp_rev_*.png` choisies par le bâtisseur (un bâtisseur choisit toujours des angles flatteurs qui masquent les blocs carrés collés, fentes, cavités tronçonnées ou câbles dans un mur) !

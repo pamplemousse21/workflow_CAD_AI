@@ -8,6 +8,7 @@ scenarios against the exact Antigravity protojson stdin/stdout contract.
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1137,7 +1138,56 @@ def main():
         assert "razor_blade_ray" in dfm_src and "WARN-MARGIN-TIGHT" in dfm_src and "razor_margin_min = 0.25" in dfm_src, "T41b missing v2.1.0 razor probe / tight-margin guard"
         print("[PASS] T41 Razor-Blade Probe (0.25mm margin), Tight-Margin Warning & Complex Unconstrained Sketch Guard OK")
 
-        print("\n=== ALL 41/41 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY & V4.3 FINISH/RAZOR TESTS PASSED ===")
+        # 42. v4.4.0 Zero-Legacy Law: 100% Constrained Sketches VETO (cstr=0 AND exact 2D est_dof>0),
+        #     Machete Rework Detector, Zero Legacy Bypasses & Stale Rubber-Stamp Ledger VETO
+        machete_sc = os.path.join(tmp, "Machete_Legacy_Part.sc")
+        m_feats = (
+            [{"id": 1, "name": "MS1_Clean_0DOF", "type": "sketch", "suppressed": False,
+              "sketch": {
+                  "points": [{"fixed": True}, {"fixed": False}, {"fixed": False}],
+                  "curves": [{"type": "line"}, {"type": "circle"}],
+                  "constraints": [{"type": "distance_x"}, {"type": "distance_y"}, {"type": "horizontal"}, {"type": "distance_x"}, {"type": "diameter"}],
+              }}]
+            + [{"id": 2 + i, "name": f"Cut_Bay_Chop_{i}", "type": "extrude", "operation": "cut", "suppressed": False} for i in range(12)]
+            + [{"id": 20 + i, "name": f"Extrude_Body_{i}", "type": "extrude", "suppressed": False} for i in range(12)]
+            + [{"id": 50, "name": "Sk_Secondary_Bad", "type": "sketch", "suppressed": False,
+                "sketch": {"points": [{"fixed": True}], "curves": [{"type": "circle"}], "constraints": []}}]
+            + [{"id": 51, "name": "Sk_Partial_OpenDOF", "type": "sketch", "suppressed": False,
+                "sketch": {
+                    "points": [{"fixed": True}, {"fixed": False}, {"fixed": False}, {"fixed": False}, {"fixed": False}],
+                    "curves": [{"type": "line"}, {"type": "line"}, {"type": "arc"}],
+                    "constraints": [{"type": "coincident"}],
+                }}]
+            + [{"id": 52, "name": "Join_H1H2_Boss_Late", "type": "extrude", "operation": "join", "suppressed": False}]
+        )
+        with zipfile.ZipFile(machete_sc, "w") as zf:
+            zf.writestr("document.json", json.dumps({"features": m_feats}))
+        qm = gates_mod.inspect_sc_quality(machete_sc)
+        assert qm["unconstrained"] == [("Sk_Secondary_Bad", 1)], f"T42a missed secondary unconstrained sketch: {qm}"
+        assert qm["dof_open"] == [("Sk_Partial_OpenDOF", 5)], f"T42b missed exact 2D est_dof=5 on partial sketch (and 0 false positive on MS1_Clean_0DOF): {qm}"
+        assert qm["late_joins_after_cuts"] == ["Join_H1H2_Boss_Late"], f"T42c missed late Cut->Join rework: {qm}"
+        assert qm["machete_zone_overcuts"].get("bay") == 12, f"T42d missed zone overcut machete: {qm}"
+        # Forensic auditor MUST VETO unconstrained sketches, open DOF, machete rework, legacy_sketch_ok (even w/ waiver), AND stale prev_verdict ledger!
+        fa42 = os.path.join(tmp, "proj_t42")
+        os.makedirs(fa42, exist_ok=True)
+        shutil.copy2(machete_sc, os.path.join(fa42, "Machete_Legacy_Part.sc"))
+        with open(os.path.join(fa42, "print_manufacturing_plan.json"), "w", encoding="utf-8") as f:
+            json.dump({"parts": [{"part_id": "Machete", "step_file": "M.step", "legacy_sketch_ok": True, "human_approved_waiver": True}]}, f)
+        with open(os.path.join(fa42, "cad_review_ledger.json"), "w", encoding="utf-8") as f:
+            json.dump({"parts": {"Machete": {"visual_surface": {"verdict": "PASS", "prev_verdict": "PASS", "renders_inspected": ["old.png"]}}}}, f)
+        pv42, _ = fa_mod.audit_plan_bypasses(fa42)
+        assert any("LEGACY_BYPASS_FORBIDDEN" in v for v in pv42), f"T42e failed to forbid legacy_sketch_ok: {pv42}"
+        _, scv42, _, _ = fa_mod.audit_project_sc_files(fa42)
+        assert any("SC_UNCONSTRAINED_SKETCHES" in v for v in scv42) and any("SC_OPEN_DOF" in v for v in scv42) and any("SC_MACHETE_REWORK" in v for v in scv42), f"T42f forensic missed sketch/dof/machete VETO: {scv42}"
+        lv42 = fa_mod.audit_review_ledger_integrity(fa42)
+        assert any("STALE_RUBBERSTAMP_LEDGER" in v for v in lv42), f"T42g forensic missed stale prev_verdict rubber-stamp: {lv42}"
+        # Verify Top-Down escalation banner in run_cad_gates.py, dfm_geometry_auditor.py & dfa_fastener_access_auditor.py
+        for sfn in ("run_cad_gates.py", "dfm_geometry_auditor.py", "dfa_fastener_access_auditor.py"):
+            ssrc = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", sfn), encoding="utf-8").read()
+            assert "TOP-DOWN" in ssrc and "MACHETTE" in ssrc, f"T42h missing Top-Down zero-machete escalation banner in {sfn}"
+        print("[PASS] T42 Zero-Legacy & Top-Down Escalation OK (100% 0-DOF sketches, machete VETO, legacy_* forbidden, rubber-stamp VETO, Top-Down VETO banners)")
+
+        print("\n=== ALL 42/42 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR & V4.4 ZERO-LEGACY TESTS PASSED ===")
 
 
 if __name__ == "__main__":
