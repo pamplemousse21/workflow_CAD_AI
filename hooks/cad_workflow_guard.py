@@ -88,6 +88,30 @@ USER_OVERRIDE_PHRASES = (
     "bypass hook", "bypass gate", "force preview", "mode brouillon sans audit",
 )
 
+PLAN_OVERRIDE_PHRASES = (
+    "autorise supports", "allow_floating_islands", "human_approved_waiver",
+    "modifie print_manufacturing_plan", "assouplir plan", "supports_allowed",
+    "minimal_internal_supports",
+)
+
+PLAN_POLICY_STRICTNESS = {
+    "ZERO_SUPPORT": 3,
+    "NO_SUPPORTS": 3,
+    "ZERO_SUPPORT_ARMS_LE_45DEG": 3,
+    "MINIMAL_INTERNAL_SUPPORTS": 2,
+    "SUPPORTS_FOR_INTERNAL_POCKET": 2,
+    "SUPPORTS_ALLOWED": 1,
+    "FULL_SUPPORTS": 1,
+    "RAFT": 1,
+}
+
+PLAN_FORBIDDEN_BYPASS_KEYS = (
+    "allow_floating_islands",
+    "human_approved_waiver",
+    "legacy_sketch_ok",
+    "legacy_max_features",
+)
+
 REVIEWER_SUBAGENTS = {
     "cad-expert-zebra-surface",
     "cad-workflow-retrospective",
@@ -919,6 +943,102 @@ def has_explicit_user_override(payload):
     return any(p in txt for p in USER_OVERRIDE_PHRASES)
 
 
+def has_explicit_plan_override(payload):
+    if has_explicit_user_override(payload):
+        return True
+    txt = (payload.get("lastUserInput") or "").lower()
+    return any(p in txt for p in PLAN_OVERRIDE_PHRASES)
+
+
+def check_manufacturing_plan_relaxation(tname, args, payload):
+    """
+    v4.0.0 Anti-Cheat DFM Contract Lock:
+    Prevents a builder agent from relaxing an existing `print_manufacturing_plan.json`
+    (e.g., weakening `ZERO_SUPPORT` -> `MINIMAL_INTERNAL_SUPPORTS`/`SUPPORTS_ALLOWED`,
+    or injecting `allow_floating_islands: true` / `human_approved_waiver: true`)
+    without explicit human authorization in `lastUserInput`.
+    Creating a brand-new plan in Phase 1 or tightening rules remains 100% ALLOWED.
+    """
+    if has_explicit_plan_override(payload):
+        return None
+    if tname in ("write_file", "edit_file"):
+        target_path = str(args.get("Path") or args.get("path") or "")
+        if os.path.basename(target_path) != PLAN_FILENAME:
+            return None
+        if not os.path.exists(target_path):
+            # Brand-new plan creation in Phase 1: block forbidden bypass keys even on init
+            new_blob = str(args.get("Content") or args.get("Replacement") or "")
+            for bk in PLAN_FORBIDDEN_BYPASS_KEYS:
+                if re.search(rf'"{bk}"\s*:\s*(?:true|[1-9])', new_blob, re.IGNORECASE):
+                    return (
+                        f"VETO ANTI-TRICHE CONTRAT DFM : injection de `{bk}` dans `{PLAN_FILENAME}` interdite sans "
+                        "accord humain explicite. Corrige la géométrie (arrivées progressives <= 45°) au lieu d'assouplir l'audit !"
+                    )
+            return None
+
+        # Existing plan on disk: compare old vs proposed
+        if tname == "edit_file":
+            pairs = []
+            if args.get("Edits"):
+                for e in args.get("Edits") or []:
+                    if isinstance(e, dict):
+                        pairs.append((str(e.get("Target") or ""), str(e.get("Replacement") or "")))
+            else:
+                pairs.append((str(args.get("Target") or ""), str(args.get("Replacement") or "")))
+            for old_s, new_s in pairs:
+                for bk in PLAN_FORBIDDEN_BYPASS_KEYS:
+                    if re.search(rf'"{bk}"\s*:\s*(?:true|[1-9])', new_s, re.IGNORECASE) and not re.search(rf'"{bk}"\s*:\s*(?:true|[1-9])', old_s, re.IGNORECASE):
+                        return (
+                            f"VETO ANTI-TRICHE CONTRAT DFM : ajout de `{bk}` dans `{PLAN_FILENAME}` interdit ! "
+                            "Un bâtisseur ne peut pas contourner ses propres règles DFM — corrige la géométrie ou demande l'accord explicite de l'utilisateur."
+                        )
+                old_pols = [m.upper() for m in re.findall(r'"supports_policy"\s*:\s*"([^"]+)"', old_s, re.IGNORECASE)]
+                new_pols = [m.upper() for m in re.findall(r'"supports_policy"\s*:\s*"([^"]+)"', new_s, re.IGNORECASE)]
+                for op, npol in zip(old_pols, new_pols):
+                    if PLAN_POLICY_STRICTNESS.get(npol, 0) < PLAN_POLICY_STRICTNESS.get(op, 0):
+                        return (
+                            f"VETO ANTI-TRICHE CONTRAT DFM : assouplissement interdit de `supports_policy` (`{op}` → `{npol}`) "
+                            f"dans `{PLAN_FILENAME}`. Ajoute des arrivées progressives <= 45° / treillis auto-porteur au lieu d'abaisser le contrat DFM !"
+                        )
+            return None
+
+        # write_file overwriting existing plan: parse both JSONs and check every existing part_id
+        try:
+            with open(target_path, "r", encoding="utf-8") as f:
+                old_doc = json.load(f)
+            new_doc = json.loads(str(args.get("Content") or ""))
+            old_map = {str(p.get("part_id")): p for p in (old_doc.get("parts") or []) if isinstance(p, dict)}
+            for p in (new_doc.get("parts") or []):
+                if not isinstance(p, dict):
+                    continue
+                pid = str(p.get("part_id") or "")
+                op_entry = old_map.get(pid) or {}
+                for bk in PLAN_FORBIDDEN_BYPASS_KEYS:
+                    if p.get(bk) and not op_entry.get(bk):
+                        return (
+                            f"VETO ANTI-TRICHE CONTRAT DFM : injection de `{bk}` sur `{pid}` dans `{PLAN_FILENAME}` interdite sans accord humain explicite."
+                        )
+                old_pol = str(op_entry.get("supports_policy") or "").upper()
+                new_pol = str(p.get("supports_policy") or "").upper()
+                if old_pol and new_pol and PLAN_POLICY_STRICTNESS.get(new_pol, 0) < PLAN_POLICY_STRICTNESS.get(old_pol, 0):
+                    return (
+                        f"VETO ANTI-TRICHE CONTRAT DFM : assouplissement interdit de `supports_policy` sur `{pid}` (`{old_pol}` → `{new_pol}`) "
+                        f"dans `{PLAN_FILENAME}`."
+                    )
+        except Exception:
+            pass
+        return None
+
+    if tname == "run_command":
+        cmd = str(args.get("CommandLine") or args.get("command") or "")
+        if PLAN_FILENAME in cmd and WRITE_OP_RE.search(cmd) and "run_cad_gates.py" not in cmd:
+            if any(tok in cmd.lower() for tok in ("allow_floating_islands", "human_approved_waiver", "minimal_internal_supports", "supports_allowed", "legacy_sketch_ok")):
+                return (
+                    f"VETO ANTI-TRICHE CONTRAT DFM : modification shell assouplissant `{PLAN_FILENAME}` interdite sans accord humain explicite."
+                )
+    return None
+
+
 def is_readonly_command(cmd):
     s = (cmd or "").strip()
     if not s:
@@ -1330,7 +1450,7 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
                 }
         return {"decision": "allow"}
 
-    # 1. Anti-tampering on write_file / edit_file
+    # 1. Anti-tampering on write_file / edit_file + v4.0.0 Anti-Cheat DFM Contract Lock
     if tname in ("write_file", "edit_file"):
         target_path = str(args.get("Path") or args.get("path") or "")
         if CERT_FILENAME in target_path or "/guard_state/" in target_path.replace("\\", "/"):
@@ -1341,6 +1461,9 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
                     "Seul `run_cad_gates.py` (EXIT 0) est autorisé à générer `.cad_gates_certified.json`."
                 ),
             }
+        plan_veto = check_manufacturing_plan_relaxation(tname, args, payload)
+        if plan_veto:
+            return {"decision": "deny", "reason": plan_veto}
         return {"decision": "allow"}
 
     if tname != "run_command":
@@ -1357,6 +1480,9 @@ def handle_pre_tool_use(payload, state, state_path, roots, now):
                 "ou `guard_state/` via shell est interdite. Exécutez `run_cad_gates.py`."
             ),
         }
+    plan_cmd_veto = check_manufacturing_plan_relaxation(tname, args, payload)
+    if plan_cmd_veto:
+        return {"decision": "deny", "reason": plan_cmd_veto}
 
     # 2b. Anti-hang blocker on unbounded `find /` filesystem crawls (hangs 10+ min!)
     if is_unsafe_root_find(cmd):

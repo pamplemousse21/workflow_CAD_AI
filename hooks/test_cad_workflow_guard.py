@@ -892,7 +892,85 @@ def main():
         assert q["unconstrained"] == [("SK_Unconstrained", 4)], f"T34f missed unconstrained cstr=0: {q}"
         print("[PASS] T34 Anti-OOM RAM/MCP Leak Guard & .sc Sketch Hygiene (fix>1, cstr=0) OK")
 
-        print("\n=== ALL 34/34 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE & ANTI-OOM TESTS PASSED ===")
+        # 35. v4.0.0 Anti-Cheat DFM Contract Lock on `print_manufacturing_plan.json`
+        plan_t35 = os.path.join(tmp, "print_manufacturing_plan.json")
+        clean_plan = json.dumps({
+            "parts": [{"part_id": "Wing_Shell", "process": "SLA", "build_axis": "+Y", "supports_policy": "ZERO_SUPPORT"}]
+        })
+        out_t35_init, _ = run_hook({
+            **base, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t35a", "name": "write_file", "args": {"Path": plan_t35, "Content": clean_plan}},
+        }, pdata)
+        assert out_t35_init.get("decision") == "allow", f"T35a blocked clean Phase-1 plan init: {out_t35_init}"
+        with open(plan_t35, "w", encoding="utf-8") as f:
+            f.write(clean_plan)
+        # Attempt 1: weaken ZERO_SUPPORT -> MINIMAL_INTERNAL_SUPPORTS via edit_file -> HARD DENY!
+        out_t35_weak, _ = run_hook({
+            **base, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t35b", "name": "edit_file", "args": {
+                "Path": plan_t35,
+                "Target": '"supports_policy": "ZERO_SUPPORT"',
+                "Replacement": '"supports_policy": "MINIMAL_INTERNAL_SUPPORTS"',
+            }},
+        }, pdata)
+        assert out_t35_weak.get("decision") == "deny" and "VETO ANTI-TRICHE" in out_t35_weak.get("reason", ""), f"T35b allowed supports_policy weakening: {out_t35_weak}"
+        # Attempt 2: inject allow_floating_islands: true via write_file -> HARD DENY!
+        cheat_plan = json.dumps({
+            "parts": [{"part_id": "Wing_Shell", "process": "SLA", "build_axis": "+Y", "supports_policy": "ZERO_SUPPORT", "allow_floating_islands": True}]
+        })
+        out_t35_cheat, _ = run_hook({
+            **base, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t35c", "name": "write_file", "args": {"Path": plan_t35, "Content": cheat_plan}},
+        }, pdata)
+        assert out_t35_cheat.get("decision") == "deny" and "allow_floating_islands" in out_t35_cheat.get("reason", ""), f"T35c allowed allow_floating_islands bypass: {out_t35_cheat}"
+        # Attempt 3: shell mutation adding allow_floating_islands -> HARD DENY!
+        out_t35_sh, _ = run_hook({
+            **base, "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t35d", "name": "run_command", "args": {
+                "CommandLine": "python3 -c \"open('print_manufacturing_plan.json','w').write('allow_floating_islands')\""
+            }},
+        }, pdata)
+        assert out_t35_sh.get("decision") == "deny", f"T35d allowed shell plan bypass: {out_t35_sh}"
+        # Attempt 4: explicit human approval in lastUserInput -> ALLOWED!
+        out_t35_ok, _ = run_hook({
+            **base, "lastUserInput": "ok autorise supports sur cette pièce", "hookEventName": "PreToolUse",
+            "toolCall": {"id": "t35e", "name": "edit_file", "args": {
+                "Path": plan_t35,
+                "Target": '"supports_policy": "ZERO_SUPPORT"',
+                "Replacement": '"supports_policy": "MINIMAL_INTERNAL_SUPPORTS"',
+            }},
+        }, pdata)
+        assert out_t35_ok.get("decision") == "allow", f"T35e blocked explicit human plan update: {out_t35_ok}"
+        print("[PASS] T35 Anti-Cheat DFM Contract Lock on print_manufacturing_plan.json OK (blocks relaxation/bypass, allows init & human override)")
+
+        # 36. v4.0.0 Adaptive Complexity & Semantic Anti-Patch Audit (no dumb 80 cap on clean aero wings!)
+        aero_sc = os.path.join(tmp, "Aero_Clean_110.sc")
+        aero_feats = [
+            {"id": i, "name": f"MS{i}_Master", "type": "sketch", "suppressed": False,
+             "sketch": {"points": [{"fixed": True}], "curves": [{}, {}], "constraints": [{"type": "horizontal"}]}}
+            for i in range(1, 5)
+        ] + [
+            {"id": 10, "name": "Loft_Outer", "type": "loft", "suppressed": False},
+            {"id": 11, "name": "Loft_Inner", "type": "loft", "suppressed": False},
+        ] + [
+            {"id": 20 + k, "name": f"Warren_Rib_{k}", "type": "extrude", "suppressed": False}
+            for k in range(104)
+        ]
+        with zipfile.ZipFile(aero_sc, "w") as zf:
+            zf.writestr("document.json", json.dumps({"features": aero_feats}))
+        qa = gates_mod.inspect_sc_quality(aero_sc)
+        assert qa["features"] == 110 and qa["complexity_tier"] == "complex_aero" and qa["recommended_max_features"] == 160, f"T36a failed adaptive aero tier: {qa}"
+        assert qa["raw_boxes"] == 0 and qa["patch_named"] == 0, f"T36b false positive patch detection: {qa}"
+
+        patch_sc = os.path.join(tmp, "Patch_Pile.sc")
+        patch_feats = [{"id": k, "name": f"Cut_Fix_{k}", "type": "box", "suppressed": False} for k in range(9)]
+        with zipfile.ZipFile(patch_sc, "w") as zf:
+            zf.writestr("document.json", json.dumps({"features": patch_feats}))
+        qp = gates_mod.inspect_sc_quality(patch_sc)
+        assert qp["raw_boxes"] == 9 and qp["patch_named"] == 9, f"T36c missed patch pileup: {qp}"
+        print("[PASS] T36 Adaptive Complexity & Semantic Anti-Patch Audit OK (complex_aero=160 clean, raw patch boxes flagged)")
+
+        print("\n=== ALL 36/36 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM & V4.0 ANTI-CHEAT TESTS PASSED ===")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v1.9.1)
+CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v2.0.0 — Physical Layer-by-Layer Slicer)
 =================================================================
 100% generic, part-agnostic B-Rep + mesh geometric auditor runnable directly via
 FreeCAD Python (`AppRun python dfm_geometry_auditor.py <part.step> ...`).
@@ -1824,8 +1824,350 @@ def render_diagnostic_png(solid, report, png_path):
     plt.close(fig)
 
 
+def _dilate_mask_px(mask_u8, radius_px):
+    """Fast C-level 2D square/disk morphological dilation via Pillow MaxFilter (fallback: NumPy)."""
+    r = max(1, int(radius_px))
+    try:
+        from PIL import Image, ImageFilter
+        img = Image.fromarray(mask_u8, mode="L")
+        k = 2 * r + 1
+        # Pillow MaxFilter supports arbitrary odd sizes; chain smaller passes if very large
+        if k <= 15:
+            out = np.asarray(img.filter(ImageFilter.MaxFilter(k)), dtype=np.uint8)
+        else:
+            cur = img
+            rem = r
+            while rem > 0:
+                step = min(rem, 7)
+                cur = cur.filter(ImageFilter.MaxFilter(2 * step + 1))
+                rem -= step
+            out = np.asarray(cur, dtype=np.uint8)
+        return out > 0
+    except Exception:
+        # Pure NumPy separable max-filter fallback
+        b = mask_u8 > 0
+        h, w = b.shape
+        out = b.copy()
+        for dy in range(-r, r + 1):
+            if dy == 0:
+                continue
+            if dy > 0:
+                out[dy:, :] |= b[:-dy, :]
+            else:
+                out[:dy, :] |= b[-dy:, :]
+        out2 = out.copy()
+        for dx in range(-r, r + 1):
+            if dx == 0:
+                continue
+            if dx > 0:
+                out2[:, dx:] |= out[:, :-dx]
+            else:
+                out2[:, :dx] |= out[:, -dx:]
+        return out2
+
+
+def _connected_components_2d(bin_mask, min_pixels=4):
+    """Fast pure-Python BFS 8-connected components ONLY on sparse positive pixels."""
+    ys, xs = np.nonzero(bin_mask)
+    if len(ys) < min_pixels:
+        return []
+    h, w = bin_mask.shape
+    visited = np.zeros((h, w), dtype=np.uint8)
+    comps = []
+    for idx in range(len(ys)):
+        sy, sx = int(ys[idx]), int(xs[idx])
+        if visited[sy, sx]:
+            continue
+        visited[sy, sx] = 1
+        stack = [(sy, sx)]
+        pts = []
+        while stack:
+            cy, cx = stack.pop()
+            pts.append((cy, cx))
+            y0 = max(0, cy - 1)
+            y1 = min(h - 1, cy + 1)
+            x0 = max(0, cx - 1)
+            x1 = min(w - 1, cx + 1)
+            for ny in range(y0, y1 + 1):
+                for nx in range(x0, x1 + 1):
+                    if bin_mask[ny, nx] and not visited[ny, nx]:
+                        visited[ny, nx] = 1
+                        stack.append((ny, nx))
+        if len(pts) >= min_pixels:
+            comps.append(pts)
+    return comps
+
+
+def audit_slice_by_slice_sla(shape, build_axis, dz=0.50, max_deg=52.0, tess_tol=0.20):
+    """
+    Physical Layer-by-Layer 2D Slicer (v2.0.0 — uncheatable SLA/FDM printability audit).
+    Slices the tessellated solid every `dz` mm along `build_axis` and compares each slice
+    `M[k]` against `M[k-1]` dilated by `dz * tan(max_deg)`:
+      1. `SLICE_FLOATING_ISLAND`: connected component of `M[k]` (z >= 0.8 mm, area >= 4 mm²)
+         with ZERO overlap with dilated `M[k-1]` -> physically prints detached in mid-air!
+      2. `SLICE_ABRUPT_HORIZONTAL_JUMP`: attached wall/rib/ceiling suddenly jutting out
+         >= 2.0 mm past `M[k-1]` in a single slice (area >= 12 mm²) -> catches 90° ledges
+         while passing <= 45° progressive ramps with 0.0 mm² unsupported!
+      3. Classifies each defect as `internal_enclosed` (inside closed cavity / unreachable
+         by clippers) vs `external`.
+    """
+    if build_axis is None:
+        return None
+    e3 = np.array([build_axis.x, build_axis.y, build_axis.z], dtype=float)
+    n3 = float(np.linalg.norm(e3))
+    if n3 < 1e-9:
+        return None
+    e3 /= n3
+    ref = np.array([1.0, 0.0, 0.0]) if abs(e3[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    e1 = np.cross(ref, e3)
+    e1 /= float(np.linalg.norm(e1))
+    e2 = np.cross(e3, e1)
+
+    verts, tris = shape.tessellate(tess_tol)
+    if not tris:
+        return {"slices": 0, "dz_mm": dz, "res_mm": 0.35, "floating_islands": [], "abrupt_jumps": [], "total_jump_area_mm2": 0.0}
+
+    V = np.array([[p.x, p.y, p.z] for p in verts], dtype=float)
+    T = np.array(tris, dtype=int)
+    # Project vertices to printer frame (X, Y, Z_build)
+    X_all = V @ e1
+    Y_all = V @ e2
+    Z_all = V @ e3
+    z_min = float(np.min(Z_all))
+    z_max = float(np.max(Z_all))
+    span_z = z_max - z_min
+    if span_z < 1.0:
+        return {"slices": 0, "dz_mm": dz, "res_mm": 0.35, "floating_islands": [], "abrupt_jumps": [], "total_jump_area_mm2": 0.0}
+    Z_rel = Z_all - z_min
+
+    # Adaptive grid resolution (<= 800 px max dimension, 0.35..0.50 mm) & dz (0.50..0.80 mm)
+    x_min, x_max = float(np.min(X_all)) - 2.0, float(np.max(X_all)) + 2.0
+    y_min, y_max = float(np.min(Y_all)) - 2.0, float(np.max(Y_all)) + 2.0
+    res = max(0.35, min(0.50, max(x_max - x_min, y_max - y_min) / 800.0))
+    dz_eff = max(float(dz), min(0.80, span_z / 550.0))
+    W = int(math.ceil((x_max - x_min) / res)) + 1
+    H = int(math.ceil((y_max - y_min) / res)) + 1
+    px_area = res * res
+
+    # Precompute triangle Z bounds & coordinates
+    P_tri = np.stack([X_all[T], Y_all[T], Z_rel[T]], axis=-1)  # (N, 3, 3)
+    tz = P_tri[:, :, 2]
+    tz_min = np.min(tz, axis=1)
+    tz_max = np.max(tz, axis=1)
+
+    n_slices = int(math.floor(span_z / dz_eff))
+    # Dilation radii:
+    # - r_isl: reach to consider two slices physically connected (dz * tan(55°) + 1px)
+    # - r_ang: allowed progressive ramp growth per slice (dz * tan(max_deg) + 1px tolerance for curved skins)
+    r_isl = max(2, int(math.ceil((dz_eff * 1.43) / res)))
+    r_ang = max(2, int(math.ceil((dz_eff * math.tan(math.radians(max_deg))) / res)) + 1)
+    min_isl_px = max(4, int(math.ceil(4.0 / px_area)))
+    min_jmp_px = max(8, int(math.ceil(12.0 / px_area)))
+    min_cantilever_px = max(3, int(math.ceil(2.0 / res)))
+
+    raw_islands = []
+    raw_jumps = []
+    prev_mask = None
+    prev_dil_isl = None
+    prev_dil_ang = None
+
+    def to_world_3d(cx_grid, cy_grid, zk):
+        wx = x_min + (cx_grid + 0.5) * res
+        wy = y_min + (cy_grid + 0.5) * res
+        wz = z_min + zk
+        pt = wx * e1 + wy * e2 + wz * e3
+        return [round(float(pt[0]), 2), round(float(pt[1]), 2), round(float(pt[2]), 2)]
+
+    def is_blob_enclosed(mask_2d, cy, cx):
+        """Check if (cy, cx) is surrounded on >= 3 cardinal rays by solid walls (enclosed internal cavity)."""
+        hits = 0
+        if np.any(mask_2d[cy, :max(0, cx - 2)]):
+            hits += 1
+        if np.any(mask_2d[cy, min(W, cx + 3):]):
+            hits += 1
+        if np.any(mask_2d[:max(0, cy - 2), cx]):
+            hits += 1
+        if np.any(mask_2d[min(H, cy + 3):, cx]):
+            hits += 1
+        return hits >= 3
+
+    for k in range(n_slices):
+        zk = (k + 0.5) * dz_eff + 1.37e-4  # tiny irrational-like offset avoids exact vertex hits
+        sel = (tz_min < zk) & (tz_max > zk)
+        if not np.any(sel):
+            prev_mask = None
+            continue
+        tris_k = P_tri[sel]  # (M, 3, 3)
+        z_k = tris_k[:, :, 2]
+        above = z_k > zk
+        cnt_above = np.sum(above, axis=1)
+        # Lone vertex index per triangle: if 1 above -> that vertex; if 2 above -> the 1 below
+        lone_mask = np.where(cnt_above[:, None] == 1, above, ~above)
+        # Gather lone (v0) and the two other vertices (v1, v2)
+        order = np.argsort(~lone_mask, axis=1)  # col 0 is lone vertex, cols 1,2 are opposite side
+        idx_m = np.arange(tris_k.shape[0])[:, None]
+        tri_ord = tris_k[idx_m, order]  # (M, 3, 3)
+        v0 = tri_ord[:, 0, :]
+        v1 = tri_ord[:, 1, :]
+        v2 = tri_ord[:, 2, :]
+        t1 = (zk - v0[:, 2]) / (v1[:, 2] - v0[:, 2])
+        t2 = (zk - v0[:, 2]) / (v2[:, 2] - v0[:, 2])
+        x0 = v0[:, 0] + t1 * (v1[:, 0] - v0[:, 0])
+        y0 = v0[:, 1] + t1 * (v1[:, 1] - v0[:, 1])
+        x1 = v0[:, 0] + t2 * (v2[:, 0] - v0[:, 0])
+        y1 = v0[:, 1] + t2 * (v2[:, 1] - v0[:, 1])
+
+        # Orient segments so y_lo <= y_hi
+        swap = y0 > y1
+        xa = np.where(swap, x1, x0)
+        ya = np.where(swap, y1, y0)
+        xb = np.where(swap, x0, x1)
+        yb = np.where(swap, y0, y1)
+        dy = yb - ya
+        keep = dy > 1e-9
+        if not np.any(keep):
+            prev_mask = None
+            continue
+        xa, ya, xb, yb, dy = xa[keep], ya[keep], xb[keep], yb[keep], dy[keep]
+
+        # Vectorized scanline even-odd rasterization
+        iy_lo = np.maximum(0, np.ceil((ya - y_min) / res - 0.5).astype(np.int32))
+        iy_hi = np.minimum(H - 1, np.floor((yb - y_min) / res - 0.5).astype(np.int32))
+        counts = iy_hi - iy_lo + 1
+        valid_s = counts > 0
+        if not np.any(valid_s):
+            prev_mask = None
+            continue
+        xa, ya, xb, yb, dy = xa[valid_s], ya[valid_s], xb[valid_s], yb[valid_s], dy[valid_s]
+        iy_lo, counts = iy_lo[valid_s], counts[valid_s]
+
+        total_cross = int(np.sum(counts))
+        if total_cross == 0:
+            prev_mask = None
+            continue
+        seg_rep = np.repeat(np.arange(len(counts), dtype=np.int32), counts)
+        offsets = np.arange(total_cross, dtype=np.int32) - np.repeat(np.cumsum(counts) - counts, counts)
+        iy_all = iy_lo[seg_rep] + offsets
+        y_row = y_min + (iy_all + 0.5) * res
+        x_cross = xa[seg_rep] + ((y_row - ya[seg_rep]) / dy[seg_rep]) * (xb[seg_rep] - xa[seg_rep])
+        ix_all = np.clip(np.ceil((x_cross - x_min) / res - 0.5).astype(np.int32), 0, W - 1)
+
+        diff = np.zeros((H, W), dtype=np.uint8)
+        np.add.at(diff, (iy_all, ix_all), 1)
+        cur_mask = (np.cumsum(diff, axis=1) & 1).astype(np.uint8)
+
+        # Skip bed contact slices (z <= 0.85 mm)
+        if zk >= 0.85 and prev_mask is not None:
+            # Fast pre-check before dilating (only compute dilations if cur_mask grew past prev_mask)
+            grown = (cur_mask > 0) & (prev_mask == 0)
+            if int(np.sum(grown)) >= min_isl_px:
+                prev_dil_isl = _dilate_mask_px(prev_mask * 255, r_isl)
+                prev_dil_ang = _dilate_mask_px(prev_mask * 255, r_ang) if r_ang != r_isl else prev_dil_isl
+
+                # 1. Floating Mid-Air Islands: components of cur_mask with 0 overlap on prev_dil_isl
+                unreached = (cur_mask > 0) & (~prev_dil_isl)
+                island_pixels = np.zeros((H, W), dtype=np.uint8)
+                if int(np.sum(unreached)) >= min_isl_px:
+                    # Only inspect connected components of cur_mask seeded from unreached pixels
+                    c_visited = np.zeros((H, W), dtype=np.uint8)
+                    uy, ux = np.nonzero(unreached)
+                    for idx_u in range(len(uy)):
+                        sy, sx = int(uy[idx_u]), int(ux[idx_u])
+                        if c_visited[sy, sx]:
+                            continue
+                        # Flood fill inside cur_mask to see if entire component touches prev_dil_isl
+                        c_visited[sy, sx] = 1
+                        stack = [(sy, sx)]
+                        pts = []
+                        touches_prev = False
+                        while stack:
+                            cy, cx = stack.pop()
+                            pts.append((cy, cx))
+                            if prev_dil_isl[cy, cx]:
+                                touches_prev = True
+                            y0i, y1i = max(0, cy - 1), min(H - 1, cy + 1)
+                            x0i, x1i = max(0, cx - 1), min(W - 1, cx + 1)
+                            for ny in range(y0i, y1i + 1):
+                                for nx in range(x0i, x1i + 1):
+                                    if cur_mask[ny, nx] and not c_visited[ny, nx]:
+                                        c_visited[ny, nx] = 1
+                                        stack.append((ny, nx))
+                        if not touches_prev and len(pts) >= min_isl_px:
+                            area = round(len(pts) * px_area, 2)
+                            cy_m = sum(p[0] for p in pts) / len(pts)
+                            cx_m = sum(p[1] for p in pts) / len(pts)
+                            for py, px_i in pts:
+                                island_pixels[py, px_i] = 1
+                            raw_islands.append({
+                                "kind": "SLICE_FLOATING_ISLAND",
+                                "severity": "VETO",
+                                "area_mm2": area,
+                                "height_above_plate_mm": round(zk, 2),
+                                "center_3d": to_world_3d(cx_m, cy_m, zk),
+                                "internal_enclosed": is_blob_enclosed(prev_mask > 0, int(round(cy_m)), int(round(cx_m))),
+                            })
+
+                # 2. Abrupt Horizontal Wall / Ledge Jumps (Kevin's green sketch test: | | vs / /)
+                jump_mask = (cur_mask > 0) & (~prev_dil_ang) & (island_pixels == 0)
+                if int(np.sum(jump_mask)) >= min_jmp_px:
+                    # Dilate prev_mask further by min_cantilever_px to confirm true >= 2.0 mm overhang jump
+                    deep_reach = _dilate_mask_px(prev_mask * 255, r_ang + min_cantilever_px)
+                    for pts in _connected_components_2d(jump_mask, min_pixels=min_jmp_px):
+                        # Require blob to protrude genuinely past r_ang + min_cantilever_px (not thin skin curve)
+                        deep_pts = [p for p in pts if not deep_reach[p[0], p[1]]]
+                        if not deep_pts:
+                            continue
+                        area = round(len(pts) * px_area, 2)
+                        ys_p = [p[0] for p in pts]
+                        xs_p = [p[1] for p in pts]
+                        span_mm = round(math.hypot(max(xs_p) - min(xs_p), max(ys_p) - min(ys_p)) * res, 1)
+                        cy_m = sum(ys_p) / len(pts)
+                        cx_m = sum(xs_p) / len(pts)
+                        raw_jumps.append({
+                            "kind": "SLICE_ABRUPT_HORIZONTAL_JUMP",
+                            "severity": "VETO",
+                            "area_mm2": area,
+                            "span_mm": span_mm,
+                            "height_above_plate_mm": round(zk, 2),
+                            "center_3d": to_world_3d(cx_m, cy_m, zk),
+                            "internal_enclosed": is_blob_enclosed((cur_mask > 0) | (prev_mask > 0), int(round(cy_m)), int(round(cx_m))),
+                        })
+
+        prev_mask = cur_mask
+
+    # Deduplicate findings across adjacent slices within 8 mm in 3D (keep worst area per cluster)
+    def dedup_3d(items, tol_mm=8.0):
+        out = []
+        for it in sorted(items, key=lambda x: -x["area_mm2"]):
+            c = it["center_3d"]
+            merged = False
+            for o in out:
+                oc = o["center_3d"]
+                if math.sqrt((c[0] - oc[0]) ** 2 + (c[1] - oc[1]) ** 2 + (c[2] - oc[2]) ** 2) < tol_mm:
+                    o["slice_hits"] = int(o.get("slice_hits", 1)) + 1
+                    merged = True
+                    break
+            if not merged:
+                it["slice_hits"] = 1
+                out.append(it)
+        return sorted(out, key=lambda x: -x["area_mm2"])
+
+    islands = dedup_3d(raw_islands, tol_mm=8.0)
+    jumps = dedup_3d(raw_jumps, tol_mm=8.0)
+    return {
+        "slices": n_slices,
+        "dz_mm": round(dz_eff, 3),
+        "res_mm": round(res, 3),
+        "max_deg_limit": max_deg,
+        "floating_islands": islands,
+        "abrupt_jumps": jumps,
+        "total_island_area_mm2": round(sum(x["area_mm2"] for x in islands), 2),
+        "total_jump_area_mm2": round(sum(x["area_mm2"] for x in jumps), 2),
+    }
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v1.9.1 (Thin Walls, Slits, Knives, Half-Moon Bores, Overhangs, Abrupt Ledges & Mid-Air Horizontal Starts SLA/FDM)")
+    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v2.0.0 (Physical Layer-by-Layer Slicer + Thin Walls, Slits, Knives, Half-Moon Bores, Overhangs & Abrupt Ledges)")
     parser.add_argument("step_file", help="Path to .step / .stp / .brep file")
     parser.add_argument("--plan", type=str, default=None, help="Path to print_manufacturing_plan.json (Single Source of Truth for process, build_axis & supports_policy)")
     parser.add_argument("--process", choices=["fdm", "sla", "cnc"], default=None, help="Manufacturing process (sets default t_min; auto-resolved if --plan is given)")
@@ -1874,14 +2216,20 @@ def main(argv=None):
                     args.build_axis = ba
             sp_pol = str(plan_entry.get("supports_policy", "")).upper()
             sla_supports_mode = False
-            if sp_pol in ("SUPPORTS_ALLOWED", "MINIMAL_INTERNAL_SUPPORTS", "SUPPORTS_FOR_INTERNAL_POCKET"):
+            minimal_supports_mode = False
+            if sp_pol in ("SUPPORTS_ALLOWED", "FULL_SUPPORTS", "RAFT"):
                 args.allow_abrupt_overhangs = True
                 if args.process == "sla" and args.strict_overhang_area == 25.0:
-                    # SLA resin supports clean internal pockets & end faces without mutilating outer skin with 45 deg scars;
-                    # check per-cluster max flat70 area (<= 600 mm² = no giant suction pancake) instead of penalizing
-                    # the sum of multiple small clean supportable faces, while keeping ALL wall/slit/knife/bore/void checks STRICT!
                     sla_supports_mode = True
                     args.strict_overhang_area = 600.0
+            elif sp_pol in ("MINIMAL_INTERNAL_SUPPORTS", "SUPPORTS_FOR_INTERNAL_POCKET"):
+                # v2.0.0 STRICT CAP: MINIMAL_INTERNAL_SUPPORTS is NOT a blanket bypass!
+                # Allows ONLY localized small supportable ledges (<= 250 mm² total, ZERO floating islands,
+                # ZERO enclosed internal 90° cavity ceilings >= 25 mm²).
+                minimal_supports_mode = True
+                if args.process == "sla" and args.strict_overhang_area == 25.0:
+                    sla_supports_mode = True
+                    args.strict_overhang_area = 250.0
             if plan_entry.get("allow_knife_slivers"):
                 args.allow_knife_slivers = True
 
@@ -1961,8 +2309,9 @@ def main(argv=None):
     abrupt_overhangs = []
     floating_starts = []
     horiz_midair_edges = []
+    slice_audit = None
     if build_vec is not None:
-        # Run overhang, bed-contact, abrupt-ledge, floating-start & horizontal mid-air edge scan on whole shape
+        # Run overhang, bed-contact, abrupt-ledge, floating-start, horizontal edge & v2.0.0 physical layer-by-layer slicer
         oh_report = audit_overhangs(shape, build_vec, max_overhang_deg=args.max_overhang)
         bed_contact = audit_fdm_bed_contact(shape, build_vec)
         abrupt_overhangs = audit_abrupt_planar_overhangs(
@@ -1975,20 +2324,50 @@ def main(argv=None):
         )
         floating_starts = audit_floating_midair_starts(shape, build_vec, min_area=4.0, plate_tol=0.6)
         horiz_midair_edges = audit_horizontal_midair_edges(shape, build_vec, min_ridge_len=6.0, min_flat_len=8.0, min_face_area=4.0, plate_tol=0.8)
-        allow_islands = bool(plan_entry.get("allow_floating_islands", False)) if plan_entry else False
+        slice_audit = audit_slice_by_slice_sla(shape, build_vec, dz=0.50, max_deg=52.0, tess_tol=0.20)
+
+        # v2.0.0 Anti-Cheat Policy Enforcement:
+        # Plain `allow_floating_islands: true` without `human_approved_waiver: true` is IGNORED!
+        human_waiver = bool(plan_entry.get("human_approved_waiver", False)) if plan_entry else False
+        if plan_entry and plan_entry.get("allow_floating_islands") and not human_waiver:
+            print("  [WARN-ANTI-CHEAT] Ignoring unapproved `allow_floating_islands: true` in manufacturing plan (requires explicit `human_approved_waiver: true`).")
+
+        min_mode = 'minimal_supports_mode' in locals() and minimal_supports_mode
         if args.allow_abrupt_overhangs:
+            # SUPPORTS_ALLOWED (full external supports): downgrade external ledges; keep mid-air bevels & giant enclosed internal jumps strict
             for ab in abrupt_overhangs:
                 ab["severity"] = "WARN"
             for fs in floating_starts:
-                # Even under SUPPORTS_ALLOWED: fake mid-air bevels (< 65 deg starting in thin air!)
-                # and large unanchored islands (>= 15 mm²) stay VETO unless explicitly opted-in!
-                if allow_islands or (fs["kind"] == "FLOATING_FLAT_ISLAND" and fs["area_mm2"] < 15.0):
+                if (human_waiver and fs["area_mm2"] < 20.0) or (fs["kind"] == "FLOATING_FLAT_ISLAND" and fs["area_mm2"] < 15.0):
                     fs["severity"] = "WARN"
             for he in horiz_midair_edges:
-                # Under SUPPORTS_ALLOWED: flat cavity ledges downgrade to WARN (tracked for reduction),
-                # while fake mid-air horizontal bevel ridges stay VETO unless allow_floating_islands!
-                if allow_islands or he["kind"] == "HORIZONTAL_FLAT_START_EDGE":
+                if he["kind"] == "HORIZONTAL_FLAT_START_EDGE":
                     he["severity"] = "WARN"
+            if slice_audit:
+                for si in slice_audit["floating_islands"]:
+                    if human_waiver and si["area_mm2"] < 20.0:
+                        si["severity"] = "WARN"
+                for sj in slice_audit["abrupt_jumps"]:
+                    if not sj.get("internal_enclosed") or sj["area_mm2"] < 600.0:
+                        sj["severity"] = "WARN"
+        elif min_mode:
+            # MINIMAL_INTERNAL_SUPPORTS (v2.0.0 capped): ONLY small localized ledges <= 250 mm² total!
+            tot_abrupt = sum(x["area_mm2"] for x in abrupt_overhangs)
+            if tot_abrupt <= 250.0:
+                for ab in abrupt_overhangs:
+                    ab["severity"] = "WARN"
+            for fs in floating_starts:
+                if human_waiver and fs["area_mm2"] < 20.0:
+                    fs["severity"] = "WARN"
+            if slice_audit:
+                for si in slice_audit["floating_islands"]:
+                    if human_waiver and si["area_mm2"] < 20.0:
+                        si["severity"] = "WARN"
+                tot_jmp = float(slice_audit.get("total_jump_area_mm2", 0.0))
+                for sj in slice_audit["abrupt_jumps"]:
+                    # Enclosed internal jumps >= 25 mm² or total > 250 mm² ALWAYS STAY HARD VETO!
+                    if (not sj.get("internal_enclosed")) and tot_jmp <= 250.0:
+                        sj["severity"] = "WARN"
 
     veto_reasons = []
     if unregistered_in_plan:
@@ -2041,6 +2420,20 @@ def main(argv=None):
             f"{len(veto_hedges)} horizontal mid-air start ridge(s)/edge(s) [{', '.join(kinds)}] "
             f"(max L = {max(x['edge_length_mm'] for x in veto_hedges):.1f} mm — grow ribs/bosses progressively <= 45° from printed walls, never start a horizontal ridge in one single slice!)"
         )
+    if slice_audit:
+        veto_si = [x for x in slice_audit.get("floating_islands", []) if x.get("severity") == "VETO"]
+        if veto_si:
+            veto_reasons.append(
+                f"PHYSICAL SLICER VETO: {len(veto_si)} floating mid-air island(s) detected layer-by-layer "
+                f"(dz={slice_audit['dz_mm']}mm, max={max(x['area_mm2'] for x in veto_si):.1f} mm², total={sum(x['area_mm2'] for x in veto_si):.1f} mm² — physically unprintable without support!)"
+            )
+        veto_sj = [x for x in slice_audit.get("abrupt_jumps", []) if x.get("severity") == "VETO"]
+        if veto_sj:
+            n_enc = sum(1 for x in veto_sj if x.get("internal_enclosed"))
+            veto_reasons.append(
+                f"PHYSICAL SLICER VETO: {len(veto_sj)} abrupt 90° horizontal wall/rib jump(s) detected layer-by-layer "
+                f"({n_enc} enclosed internal, max={max(x['area_mm2'] for x in veto_sj):.1f} mm², total={sum(x['area_mm2'] for x in veto_sj):.1f} mm² — grow ribs/bosses progressively <= 45° from vertical walls!)"
+            )
     if sealed_voids:
         veto_reasons.append(f"{len(sealed_voids)} solid(s) with sealed internal hollow void(s) (un-drainable SLA resin trap!)")
     if args.process == "fdm" and bed_contact is not None:
@@ -2070,7 +2463,7 @@ def main(argv=None):
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v1.9.1",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v2.0.0",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
         "build_axis": args.build_axis,
@@ -2096,9 +2489,10 @@ def main(argv=None):
         "abrupt_planar_overhangs": abrupt_overhangs,
         "floating_midair_starts": floating_starts,
         "horizontal_midair_edges": horiz_midair_edges,
+        "slice_slicer_audit": slice_audit,
     }
 
-    print(f"=== DFM GEOMETRY AUDITOR v1.9.1 — {os.path.basename(args.step_file)} ===")
+    print(f"=== DFM GEOMETRY AUDITOR v2.0.0 (PHYSICAL SLICER) — {os.path.basename(args.step_file)} ===")
     print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
     warn_ledges = [x for x in abrupt_overhangs if x.get("severity") == "WARN" and x.get("area_mm2", 0.0) >= 12.0]
@@ -2151,6 +2545,17 @@ def main(argv=None):
         print(f"--- Horizontal Mid-Air Start Ridges & Flat Edges ({len(horiz_midair_edges)}) ---")
         for k, he in enumerate(horiz_midair_edges[:12]):
             print(f"  HEDGE{k+1}: [{he['severity']}] {he['kind']} L={he['edge_length_mm']} mm {he['max_overhang_deg']}° (z+{he['height_above_plate_mm']}mm) @ {he['center_3d']}")
+    if slice_audit:
+        sis = slice_audit.get("floating_islands", [])
+        sjs = slice_audit.get("abrupt_jumps", [])
+        print(f"--- Physical Layer-by-Layer Slicer ({slice_audit['slices']} slices @ dz={slice_audit['dz_mm']}mm, res={slice_audit['res_mm']}mm) ---")
+        print(f"  Floating mid-air islands: {len(sis)} (total={slice_audit['total_island_area_mm2']} mm²) | Abrupt 90° jumps: {len(sjs)} (total={slice_audit['total_jump_area_mm2']} mm²)")
+        for k, si in enumerate(sis[:8]):
+            enc = "INTERNAL" if si.get("internal_enclosed") else "EXT"
+            print(f"  SLICE_ISL{k+1}: [{si['severity']}] {enc} area={si['area_mm2']} mm² (z+{si['height_above_plate_mm']}mm, hits={si.get('slice_hits',1)}) @ {si['center_3d']}")
+        for k, sj in enumerate(sjs[:10]):
+            enc = "INTERNAL" if sj.get("internal_enclosed") else "EXT"
+            print(f"  SLICE_JMP{k+1}: [{sj['severity']}] {enc} area={sj['area_mm2']} mm² span={sj['span_mm']}mm (z+{sj['height_above_plate_mm']}mm, hits={sj.get('slice_hits',1)}) @ {sj['center_3d']}")
 
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fp:

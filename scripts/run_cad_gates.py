@@ -52,6 +52,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -711,16 +712,31 @@ def inspect_sc_quality(sc_path):
             return None
         active = [x for x in entries if not (isinstance(x, dict) and x.get("suppressed"))]
         sketches = 0
+        master_sketches = 0
+        lofts = 0
+        raw_boxes = 0
+        patch_named = 0
         excess_fix = []
         unconstrained = []
+        patch_re = re.compile(r"(?:^|_)(?:fix|patch|tweak|hack|bandaid|shim)(?:_|\d|$)", re.IGNORECASE)
         for feat in active:
             if not isinstance(feat, dict):
                 continue
+            ftype = str(feat.get("type") or "").lower()
+            fname = str(feat.get("name") or feat.get("id") or "")
+            if ftype == "loft":
+                lofts += 1
+            elif ftype == "box":
+                raw_boxes += 1
+            if patch_re.search(fname):
+                patch_named += 1
             sk = feat.get("sketch")
             if not isinstance(sk, dict):
                 continue
             sketches += 1
-            sname = str(feat.get("name") or feat.get("id") or f"sketch_{sketches}")
+            sname = fname or f"sketch_{sketches}"
+            if sname.upper().startswith("MS"):
+                master_sketches += 1
             pts = sk.get("points") or []
             crv = sk.get("curves") or []
             cstr = sk.get("constraints") or []
@@ -728,13 +744,19 @@ def inspect_sc_quality(sc_path):
             fix_cstr = sum(1 for c in cstr if isinstance(c, dict) and str(c.get("type", "")).lower() in ("fix", "fixed"))
             if fix_pts > 1 or fix_cstr > 0:
                 excess_fix.append((sname, fix_pts, fix_cstr))
-            # Count non-construction curves (or all curves if no construction flag)
             real_crv = [c for c in crv if not (isinstance(c, dict) and c.get("construction"))]
             if len(real_crv) >= 2 and len(cstr) == 0:
                 unconstrained.append((sname, len(real_crv)))
+        is_complex_aero = (lofts >= 2) or (master_sketches >= 4)
         return {
             "features": len(active),
             "sketches": sketches,
+            "master_sketches": master_sketches,
+            "lofts": lofts,
+            "raw_boxes": raw_boxes,
+            "patch_named": patch_named,
+            "complexity_tier": "complex_aero" if is_complex_aero else "standard",
+            "recommended_max_features": 160 if is_complex_aero else 100,
             "excess_fix": excess_fix,
             "unconstrained": unconstrained,
         }
@@ -792,16 +814,18 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
                     if cg.get("kinematic_axis_aligned") is False and not cg.get("skew_justification"):
                         errs.append("UNJUSTIFIED_KINEMATIC_SKEW")
 
-                # 1b. Executable `.sc` Timeline Simplicity & Sketch Hygiene Audit (features, Fix>1, cstr=0)
+                # 1b. Executable `.sc` Semantic Anti-Patch & Sketch Hygiene Audit (v4.0: adaptive complexity, zero dumb 80 cap!)
                 sc_rel = part.get("sc_file") or (rec.get("sc_file") if isinstance(rec, dict) else None)
                 if sc_rel:
                     sc_abs = sc_rel if os.path.isabs(sc_rel) else os.path.join(project_dir, sc_rel)
                     sc_q = inspect_sc_quality(sc_abs)
                     if isinstance(sc_q, dict):
                         feat_cnt = sc_q["features"]
-                        max_feats = int(part.get("legacy_max_features") or part.get("max_features") or 80)
+                        max_feats = int(part.get("legacy_max_features") or part.get("max_features") or sc_q.get("recommended_max_features", 100))
                         if feat_cnt > max_feats:
-                            errs.append(f"TIMELINE_BLOAT_EXCEEDED ({feat_cnt} features > {max_feats} max — refactor cleanly from Master Sketch!)")
+                            errs.append(f"TIMELINE_BLOAT_EXCEEDED ({feat_cnt} features > {max_feats} max [{sc_q.get('complexity_tier','standard')}] — refactor cleanly from Master Sketch!)")
+                        if sc_q.get("raw_boxes", 0) >= 8 or sc_q.get("patch_named", 0) >= 4:
+                            errs.append(f"LATE_PATCH_BOX_PILEUP (raw_boxes={sc_q.get('raw_boxes',0)}, patch_named={sc_q.get('patch_named',0)} — eliminate ad-hoc patch cuts/boxes!)")
                         if sc_q["excess_fix"] and not part.get("legacy_sketch_ok", False):
                             sample = ", ".join(f"{n}(fix={fp}+{fc})" for n, fp, fc in sc_q["excess_fix"][:3])
                             errs.append(f"SKETCH_EXCESS_FIXED_ENTITIES ({len(sc_q['excess_fix'])} sketch(es) with Fix hors origine: {sample})")

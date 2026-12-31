@@ -13,6 +13,11 @@ Tu poses les **fondations paramétriques propres** avant toute modélisation 3D,
 
 ## Séquence Obligatoire (Avant la moindre extrusion/loft 3D)
 
+0. **PORTE 0.5 — Benchmark Industrie & État de l'Art (Recherche Web AVANT de concevoir de mémoire !)**
+   - Sur toute sous-architecture mécanique/aéro critique (structure interne d'aile imprimée 3D, liaison longeron carbone, étanchéité dynamique, cinématique haute vitesse, refroidissement), effectuer **obligatoirement** une recherche web ciblée (`search_web` / `tavily_search`) sur les solutions industrielles éprouvées, brevets et retours terrain réels (tolérances, jeux fonctionnels, modes de ruine, assemblages démontables vs collés).
+   - Synthétiser en **5 lignes max** les 2–3 meilleures architectures retenues par l'industrie dans `part_checks.json` / le micro-point CP1 avant de figer le Master Sketch.
+   - **Contrat DFM Immuable (`print_manufacturing_plan.json`)** : une fois `supports_policy` (ex. `ZERO_SUPPORT`) verrouillé en Phase 1, aucun bâtisseur n'a le droit de l'assouplir ni d'injecter `allow_floating_islands` (verrouillé au runtime par `cad_workflow_guard.py v4.0` + Slicer physique couche-par-couche `DFM v2.0.0`). Toute paroi/nervure/bague perpendiculaire à l'axe d'impression DOIT naître par **arrivée progressive `≤ 45°`** depuis une paroi porteuse !
+
 1. **`part_spec`, *Load-Path RDM 1D*, Contrat d'Interface (`00_Interface_Contract.json`) & Tests Chiffrés écrits AVANT la 3D (*Test-Driven CAD*)**
    - Rédiger `<projet>/00_Master_Parameters.json` + une courte table de spécifications où chaque cote critique est étiquetée **`GIVEN`** (exigence utilisateur), **`MEASURED`** (mesurée sur STEP/COTS) ou **`ASSUMED`** (hypothèse à faire valider).
    - **Passe *Load-Path & Pré-dim RDM 1D* (2 min)** : vérifier l'alignement coaxial de chaque âme/nervure sur les axes réels de charge (longeron, appui moteur, charnière — jamais d'âme décalée), prévoir des **colliers `360°`** autour des axes chargés et une portée libre anti-voilement **`L_bay ≤ 20–25 × t_peau`**.
