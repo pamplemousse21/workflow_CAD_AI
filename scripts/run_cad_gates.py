@@ -915,9 +915,13 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
                             errs.append(f"SKETCH_EXCESS_FIXED_ENTITIES ({len(sc_q['excess_fix'])} sketch(es) with Fix hors origine: {sample})")
                         if sc_q["unconstrained"]:
                             ms_un = [(n, k) for n, k in sc_q["unconstrained"] if n.upper().startswith("MS")]
+                            sec_heavy = [(n, k) for n, k in sc_q["unconstrained"] if (not n.upper().startswith("MS")) and k >= 6]
                             if ms_un and not part.get("legacy_sketch_ok", False):
                                 sample = ", ".join(f"{n}({k} crv, cstr=0)" for n, k in ms_un[:3])
                                 errs.append(f"UNCONSTRAINED_MASTER_SKETCH ({sample})")
+                            elif sec_heavy and not part.get("legacy_sketch_ok", False):
+                                sample = ", ".join(f"{n}({k} crv, cstr=0)" for n, k in sec_heavy[:3])
+                                errs.append(f"UNCONSTRAINED_COMPLEX_SKETCH ({sample} — contraindre les esquisses >= 6 courbes !)")
                             else:
                                 sample = ", ".join(f"{n}({k}crv)" for n, k in sc_q["unconstrained"][:4])
                                 print(f"  [WARN] {pid:42s} | {len(sc_q['unconstrained'])} secondary sketch(es) with cstr=0: {sample}")

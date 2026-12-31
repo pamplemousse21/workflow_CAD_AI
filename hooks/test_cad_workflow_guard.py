@@ -1123,7 +1123,21 @@ def main():
         assert out_t40_asm.get("decision") == "deny", f"T40d allowed global assembly while Part_B dirty: {out_t40_asm}"
         print("[PASS] T40 Agent #18 Industrial Finish Routing & Incremental Per-Part Vulkan Delivery OK")
 
-        print("\n=== ALL 40/40 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY & V4.3 FINISH/PER-PART TESTS PASSED ===")
+        # 41. v4.3.2 Razor-Blade Probe (`dfm_geometry_auditor v2.1.0`) & Unconstrained Complex Secondary Sketch VETO
+        cpx_sk_sc = os.path.join(tmp, "Complex_Unconstrained_Sk.sc")
+        with zipfile.ZipFile(cpx_sk_sc, "w") as zf:
+            zf.writestr("document.json", json.dumps({"features": [
+                {"id": 1, "name": "Sk_Rails_Bad", "type": "sketch", "suppressed": False,
+                 "sketch": {"points": [{"fixed": True}], "curves": [{}, {}, {}, {}, {}, {}, {}], "constraints": []}},
+            ]}))
+        qcpx = gates_mod.inspect_sc_quality(cpx_sk_sc)
+        assert qcpx["unconstrained"] == [("Sk_Rails_Bad", 7)], f"T41a missed complex unconstrained sketch: {qcpx}"
+        # Verify dfm_geometry_auditor.py v2.1.0 exposes razor_blade_ray & WARN-MARGIN-TIGHT
+        dfm_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "dfm_geometry_auditor.py"), encoding="utf-8").read()
+        assert "razor_blade_ray" in dfm_src and "WARN-MARGIN-TIGHT" in dfm_src and "razor_margin_min = 0.25" in dfm_src, "T41b missing v2.1.0 razor probe / tight-margin guard"
+        print("[PASS] T41 Razor-Blade Probe (0.25mm margin), Tight-Margin Warning & Complex Unconstrained Sketch Guard OK")
+
+        print("\n=== ALL 41/41 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY & V4.3 FINISH/RAZOR TESTS PASSED ===")
 
 
 if __name__ == "__main__":

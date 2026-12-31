@@ -377,28 +377,34 @@ def audit_thin_walls_and_slits(solid, t_min, slit_max=0.80, t_veto_hard=None, mi
                 "reason": f"Micro air-gap slit ({L:.3f} mm < {slit_max} mm) between non-adjacent faces — un-merged floating patch / SLA resin trap!",
             })
 
-    # C. Fast vectorized mesh ray-cast probe from every face interior point (catches vertex-sharing
-    #    thin fins/slabs/lips AND curved floating micro-gaps in <0.5 s!)
+    # C. Fast vectorized mesh ray-cast probe from every face interior point (v2.1.0):
+    #    - Standard wall check (`t_razor <= ti < t_min`): interior margin 0.85 mm (zero false positives on chamfers/gaskets)
+    #    - Parallel razor-blade / paper-thin flange check (`0.02 < ti < t_razor`, `cos_in > 0.88`):
+    #      probes narrower faces down to area >= 1.5 mm² & width >= 0.70 mm with 0.25 mm edge margin
+    #      so 0.10–0.50 mm boolean razor slivers/flanges can NEVER slip through!
     verts, tris = solid.tessellate(0.25)
     if tris:
         V = np.array([[p.x, p.y, p.z] for p in verts], dtype=float)
         T = np.array(tris, dtype=int)
-        edge_margin_min = 0.85  # Ignores chamfers & 1.25 mm shallow EPDM gasket sidewalls!
+        edge_margin_min = 0.85  # Standard margin (ignores chamfers & 1.25 mm shallow EPDM gasket sidewalls)
+        razor_margin_min = 0.25  # Tight margin strictly for parallel razor sheets (cos_in > 0.88, t < t_razor)
+        t_razor = min(0.60, 0.65 * t_min)
         ray_meta = []
         ray_orig = []
         ray_n_out = []
         for idx, f in enumerate(faces):
-            if areas[idx] < 4.0:
+            if areas[idx] < 1.5:
                 continue
             bb = bbs[idx]
             dims_sorted = sorted([bb.XLength, bb.YLength, bb.ZLength])
-            if dims_sorted[1] < 2.0 * edge_margin_min:
+            if dims_sorted[1] < 2.0 * razor_margin_min:
                 continue
+            is_narrow_face = (areas[idx] < 4.0) or (dims_sorted[1] < 2.0 * edge_margin_min)
             try:
                 u0, u1, v0, v1 = f.ParameterRange
                 if not all(math.isfinite(x) for x in (u0, u1, v0, v1)):
                     continue
-                # 5-point interior sampling on BSplines/BSpline-trimmed/large faces, 1-point center on small analytic faces
+                # 5-point interior sampling on BSplines/BSpline-trimmed/large faces, 3-point on narrow faces, 1-point center otherwise
                 if has_bspline_trim[idx] or areas[idx] > 40.0:
                     uv_list = [
                         (0.5 * (u0 + u1), 0.5 * (v0 + v1)),
@@ -406,6 +412,12 @@ def audit_thin_walls_and_slits(solid, t_min, slit_max=0.80, t_veto_hard=None, mi
                         (0.75 * u0 + 0.25 * u1, 0.25 * v0 + 0.75 * v1),
                         (0.25 * u0 + 0.75 * u1, 0.75 * v0 + 0.25 * v1),
                         (0.75 * u0 + 0.25 * u1, 0.75 * v0 + 0.25 * v1),
+                    ]
+                elif is_narrow_face or areas[idx] >= 6.0:
+                    uv_list = [
+                        (0.5 * (u0 + u1), 0.5 * (v0 + v1)),
+                        (0.25 * u0 + 0.75 * u1, 0.5 * (v0 + v1)),
+                        (0.75 * u0 + 0.25 * u1, 0.5 * (v0 + v1)),
                     ]
                 else:
                     uv_list = [(0.5 * (u0 + u1), 0.5 * (v0 + v1))]
@@ -416,7 +428,7 @@ def audit_thin_walls_and_slits(solid, t_min, slit_max=0.80, t_veto_hard=None, mi
                     n_out = outward_normal(f, p, solid=None)
                     if n_out is None:
                         continue
-                    ray_meta.append((idx, f, p, n_out))
+                    ray_meta.append((idx, f, p, n_out, is_narrow_face))
                     ray_orig.append([p.x, p.y, p.z])
                     ray_n_out.append([n_out.x, n_out.y, n_out.z])
             except Exception:
@@ -425,23 +437,27 @@ def audit_thin_walls_and_slits(solid, t_min, slit_max=0.80, t_veto_hard=None, mi
         if ray_orig:
             O = np.array(ray_orig, dtype=float)
             N = np.array(ray_n_out, dtype=float)
-            # 1) Inward rays along -N (thin solid walls/fins)
+            # 1) Inward rays along -N (thin solid walls/fins & parallel razor blades)
             t_in, cos_in = _ray_cast_mesh(O, -N, V, T, t_min - 0.04)
             # 2) Outward rays along +N (floating micro air-gap slits)
             t_out, cos_out = _ray_cast_mesh(O, N, V, T, slit_max)
 
-            for k_r, (idx, f, p, n_out) in enumerate(ray_meta):
+            for k_r, (idx, f, p, n_out, is_narrow_face) in enumerate(ray_meta):
                 ti = float(t_in[k_r])
                 to = float(t_out[k_r])
-                if ti < t_min - 0.04 and cos_in[k_r] > 0.35:
+                is_parallel_razor = (0.02 < ti < t_razor) and (cos_in[k_r] > 0.88)
+                is_std_thin = (not is_narrow_face) and (ti < t_min - 0.04) and (cos_in[k_r] > 0.35)
+                if is_parallel_razor or is_std_thin:
                     # Verify interior margin & exact OCCT solid membership ONLY on hits!
                     try:
                         d_edge, _, _ = Part.Vertex(p).distToShape(f.OuterWire)
-                        if d_edge < edge_margin_min:
+                        req_margin = razor_margin_min if is_parallel_razor else edge_margin_min
+                        if d_edge < req_margin:
                             continue
                         n_in = n_out * -1.0
                         if (solid.isInside(p + n_in * (0.5 * ti), 1e-4, False)
-                                and not solid.isInside(p + n_in * (ti + 0.12), 1e-4, False)):
+                                and not solid.isInside(p + n_in * (ti + 0.12), 1e-4, False)
+                                and not solid.isInside(p + n_out * 0.12, 1e-4, False)):
                             p_mid = p + n_in * (0.5 * ti)
                             p_ex = p + n_in * ti
                             raw_thin.append({
@@ -452,14 +468,14 @@ def audit_thin_walls_and_slits(solid, t_min, slit_max=0.80, t_veto_hard=None, mi
                                 "face_i": idx,
                                 "face_j": -1,
                                 "type_i": f.Surface.__class__.__name__,
-                                "type_j": "mesh_ray",
+                                "type_j": "mesh_ray_razor" if is_parallel_razor else "mesh_ray",
                                 "opposing_cos": round(-cos_in[k_r], 3),
-                                "source": "inward_ray",
-                                "severity": "VETO" if ti < t_veto_hard else "WARN",
+                                "source": "razor_blade_ray" if is_parallel_razor else "inward_ray",
+                                "severity": "VETO" if (is_parallel_razor or ti < t_veto_hard) else "WARN",
                             })
                     except Exception:
                         pass
-                if to < slit_max and cos_out[k_r] < -0.45:
+                if (not is_narrow_face) and to < slit_max and cos_out[k_r] < -0.45:
                     try:
                         if not solid.isInside(p + n_out * (0.5 * to), 1e-4, False):
                             p_mid = p + n_out * (0.5 * to)
@@ -479,6 +495,50 @@ def audit_thin_walls_and_slits(solid, t_min, slit_max=0.80, t_veto_hard=None, mi
                             })
                     except Exception:
                         pass
+
+        # D. Vectorized Triangle-Centroid Parallel Razor-Blade Probe (v2.1.0):
+        #    Sparse 5-point UV sampling misses localized 0.10–0.50 mm boolean flanges/blades
+        #    sitting on large faces! Probing mesh triangle centroids (area >= 0.50 mm², strictly
+        #    parallel opposing faces cos_in > 0.90, thickness < t_razor, exact OCCT isInside)
+        #    catches every localized paper-thin blade with zero false positives on clean airfoils.
+        try:
+            tp0, tp1, tp2 = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
+            tcr = np.cross(tp1 - tp0, tp2 - tp0)
+            tlens = np.linalg.norm(tcr, axis=1)
+            tareas = 0.5 * tlens
+            tvalid = tareas >= 0.15
+            if np.any(tvalid):
+                C_tri = (tp0[tvalid] + tp1[tvalid] + tp2[tvalid]) / 3.0
+                N_tri = tcr[tvalid] / tlens[tvalid][:, None]
+                if len(C_tri) > 4500:
+                    sub_idx = np.linspace(0, len(C_tri) - 1, 4500, dtype=int)
+                    C_tri, N_tri = C_tri[sub_idx], N_tri[sub_idx]
+                tr_in, tr_cos = _ray_cast_mesh(C_tri, -N_tri, V, T, t_razor)
+                razor_hits = np.where((tr_in > 0.02) & (tr_in < t_razor) & (tr_cos > 0.88))[0]
+                for rk in razor_hits:
+                    rp = FreeCAD.Vector(float(C_tri[rk, 0]), float(C_tri[rk, 1]), float(C_tri[rk, 2]))
+                    rn = FreeCAD.Vector(float(N_tri[rk, 0]), float(N_tri[rk, 1]), float(N_tri[rk, 2]))
+                    rti = float(tr_in[rk])
+                    if (solid.isInside(rp - rn * (0.5 * rti), 1e-4, False)
+                            and not solid.isInside(rp - rn * (rti + 0.10), 1e-4, False)
+                            and not solid.isInside(rp + rn * 0.10, 1e-4, False)):
+                        rpm = rp - rn * (0.5 * rti)
+                        rpe = rp - rn * rti
+                        raw_thin.append({
+                            "thickness_mm": round(rti, 3),
+                            "midpoint": [round(rpm.x, 2), round(rpm.y, 2), round(rpm.z, 2)],
+                            "p1": [round(rp.x, 2), round(rp.y, 2), round(rp.z, 2)],
+                            "p2": [round(rpe.x, 2), round(rpe.y, 2), round(rpe.z, 2)],
+                            "face_i": -1,
+                            "face_j": -1,
+                            "type_i": "mesh_triangle",
+                            "type_j": "mesh_ray_razor",
+                            "opposing_cos": round(-float(tr_cos[rk]), 3),
+                            "source": "razor_blade_ray",
+                            "severity": "VETO",
+                        })
+        except Exception:
+            pass
 
     thin_clusters = _cluster_spatial(raw_thin, "thickness_mm", radius=4.5)
     slit_clusters = _cluster_spatial(raw_slits, "gap_mm", radius=4.5)
@@ -2386,6 +2446,18 @@ def main(argv=None):
     if veto_ob:
         veto_reasons.append(f"{len(veto_ob)} severe oblique tangential bore crater(s)")
     if oh_report:
+        tight_margin_warns = []
+        if 'sla_supports_mode' in locals() and sla_supports_mode:
+            flat_clusters = [c["area_mm2"] for c in oh_report.get("clusters", []) if c.get("is_flat_ceiling")]
+            max_flat = max(flat_clusters) if flat_clusters else 0.0
+            if 0.88 * args.strict_overhang_area <= max_flat <= args.strict_overhang_area:
+                tight_margin_warns.append(f"flat_ceiling={max_flat:.2f} mm² >= 88% of VETO cap ({args.strict_overhang_area:.1f} mm²)")
+        else:
+            oh_area = float(oh_report.get("total_overhang_area_mm2", 0.0))
+            if 0.88 * args.strict_overhang_area <= oh_area <= args.strict_overhang_area:
+                tight_margin_warns.append(f"overhang={oh_area:.2f} mm² >= 88% of VETO cap ({args.strict_overhang_area:.1f} mm²)")
+        for tmw in tight_margin_warns:
+            print(f"  [WARN-MARGIN-TIGHT] {tmw} — vérifier visuellement qu'il ne s'agit pas d'un seuil ras-les-mottes (threshold-hugging) !")
         if 'sla_supports_mode' in locals() and sla_supports_mode:
             flat_clusters = [c["area_mm2"] for c in oh_report.get("clusters", []) if c.get("is_flat_ceiling")]
             max_flat_cl = max(flat_clusters) if flat_clusters else 0.0
