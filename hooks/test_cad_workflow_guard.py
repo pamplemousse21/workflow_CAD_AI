@@ -1647,7 +1647,134 @@ def main():
             assert not hits_v, f"T47h project leak {hits_v} in {rel}"
         print(f"[PASS] T47 v5.0.3 CLI run_cad_gates --subassembly --pre-finish OK (scoped CR, coupled veto, non-corrupting cert, AGENTS.md={agents_sz_47} B)")
 
-        print("\n=== ALL 47/47 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB & V5.0.3 SUBASSEMBLY-GUARD TESTS PASSED ===")
+        # 48. v5.0.4 DFM `supported_island_zones` (strictly bounded, CR-traceable, anti-cheat)
+        dfm_sc = os.path.join(scripts_dir, "dfm_geometry_auditor.py")
+        ws48 = os.path.join(tmp, "proj_t48")
+        sub48 = os.path.join(ws48, "build", "parts")
+        os.makedirs(sub48, exist_ok=True)
+        os.makedirs(os.path.join(ws48, "specs"), exist_ok=True)
+        lug_step = os.path.join(sub48, "BracketLug.step")
+        # Single solid inverted-L bracket with a hanging tab (12 x 7 = 84 mm² floating flat bottom @ Z=12, center [24, 3.5, 12])
+        occt_t48 = "\n".join([
+            "from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox",
+            "from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse",
+            "from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs",
+            "from OCP.gp import gp_Pnt",
+            "b1 = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(12, 12, 4)).Shape()",
+            "b2 = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 4), gp_Pnt(6, 12, 30)).Shape()",
+            "b3 = BRepPrimAPI_MakeBox(gp_Pnt(6, 0, 24), gp_Pnt(30, 7, 30)).Shape()",
+            "b4 = BRepPrimAPI_MakeBox(gp_Pnt(18, 0, 12), gp_Pnt(30, 7, 24)).Shape()",
+            "s = BRepAlgoAPI_Fuse(b1, b2).Shape()",
+            "s = BRepAlgoAPI_Fuse(s, b3).Shape()",
+            "s = BRepAlgoAPI_Fuse(s, b4).Shape()",
+            "wr = STEPControl_Writer()",
+            "wr.Transfer(s, STEPControl_AsIs)",
+            f"wr.Write({lug_step!r})",
+            "print('OCCT_T48_OK')",
+        ])
+        p48_gen = subprocess.run([occt_py44, "-c", occt_t48], capture_output=True, text=True)
+        assert p48_gen.returncode == 0 and "OCCT_T48_OK" in p48_gen.stdout, f"T48 STEP gen failed: {p48_gen.stdout} {p48_gen.stderr}"
+
+        subprocess.run([sys.executable, spec_mgr, "add-cr", "--workspace", ws48, "--part", "BracketLug", "--title", "Vertical support under hanging lug", "--impact", "TARGETED", "--test", "check lug support"], check=True, capture_output=True, text=True)
+
+        def _run_dfm48(entry_dict, tag, extra_args=None):
+            plan_p = os.path.join(sub48, f"plan_{tag}.json")
+            out_p = os.path.join(sub48, f"out_{tag}.json")
+            with open(plan_p, "w", encoding="utf-8") as fp:
+                json.dump({"parts": [entry_dict]}, fp)
+            cmd = [occt_py44, dfm_sc, lug_step, "--plan", plan_p, "--json", out_p] + (extra_args or [])
+            pr = subprocess.run(cmd, capture_output=True, text=True)
+            rpt = json.load(open(out_p, encoding="utf-8")) if os.path.isfile(out_p) else {}
+            return pr, rpt
+
+        base_entry48 = {
+            "part_id": "BracketLug",
+            "step_file": "BracketLug.step",
+            "process": "sla",
+            "build_axis": "+Z",
+            "supports_policy": "SUPPORTS_ALLOWED",
+            "human_approved_waiver": True,
+        }
+
+        # T48a: baseline WITHOUT supported_island_zones -> HARD VETO (84 mm² > 20 mm²)
+        pr48a, r48a = _run_dfm48(base_entry48, "base")
+        assert pr48a.returncode == 2 and r48a.get("verdict") == "VETO", f"T48a baseline should VETO: {pr48a.returncode} {r48a.get('veto_reasons')}"
+        assert any(fs["area_mm2"] >= 80.0 and fs["severity"] == "VETO" for fs in r48a.get("floating_midair_starts", [])), f"T48a missing floating start VETO: {r48a.get('floating_midair_starts')}"
+
+        # T48b: valid bbox_mm + cr_id in parent specs/CHANGE_REQUESTS.json -> PASS with waived_supported_islands recorded
+        pr48b, r48b = _run_dfm48({**base_entry48, "supported_island_zones": [{
+            "name": "lug_tab_support",
+            "cr_id": "CR-001",
+            "human_approved": True,
+            "rationale": "Explicit vertical support under hanging lug",
+            "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5],
+            "max_area_mm2": 120.0,
+            "tolerance_mm": 0.5,
+        }]}, "valid_bbox")
+        assert pr48b.returncode == 0 and r48b.get("verdict") == "PASS", f"T48b valid zone failed: {pr48b.returncode} {r48b.get('veto_reasons')} {pr48b.get('rejected_supported_island_zones')}"
+        assert len(r48b.get("waived_supported_islands", [])) >= 1, f"T48b missing waived_supported_islands: {r48b}"
+        assert all(w["cr_id"] == "CR-001" and w["zone"] == "lug_tab_support" and w["cr_verified_in_specs"] is True for w in r48b["waived_supported_islands"]), f"T48b bad waived record: {r48b['waived_supported_islands']}"
+        assert r48b.get("tool", "").endswith("v2.3.0"), f"T48b bad version string: {r48b.get('tool')}"
+
+        # T48c: valid axis_range_mm + xy_bbox_mm AND center_mm + radius_mm -> PASS
+        pr48c, r48c = _run_dfm48({**base_entry48, "supported_island_zones": [{
+            "name": "lug_axis_xy",
+            "cr_id": "CR-001",
+            "human_approved": True,
+            "axis_range_mm": [11.0, 13.5],
+            "xy_bbox_mm": [17.0, -1.0, 31.0, 8.0],
+            "center_mm": [24.0, 3.5, 12.2],
+            "radius_mm": 3.0,
+            "max_area_mm2": 120.0,
+        }]}, "valid_axis")
+        assert pr48c.returncode == 0 and r48c.get("verdict") == "PASS" and r48c.get("waived_supported_islands"), f"T48c axis/center zone failed: {pr48c.returncode} {r48c.get('veto_reasons')}"
+
+        # T48d: anti-cheat negatives — EVERY one MUST HARD VETO (EXIT 2)!
+        neg_cases = [
+            ("out_of_bbox", {**base_entry48, "supported_island_zones": [{"name": "wrong_pos", "cr_id": "CR-001", "human_approved": True, "bbox_mm": [0.0, 0.0, 11.0, 5.0, 5.0, 13.5], "max_area_mm2": 120.0}]}),
+            ("area_too_small", {**base_entry48, "supported_island_zones": [{"name": "tiny_cap", "cr_id": "CR-001", "human_approved": True, "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5], "max_area_mm2": 50.0}]}),
+            ("area_over_300", {**base_entry48, "supported_island_zones": [{"name": "huge_cap", "cr_id": "CR-001", "human_approved": True, "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5], "max_area_mm2": 350.0}]}),
+            ("fake_cr_id", {**base_entry48, "supported_island_zones": [{"name": "fake_cr", "cr_id": "CR-999", "human_approved": True, "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5], "max_area_mm2": 120.0}]}),
+            ("missing_cr_id", {**base_entry48, "supported_island_zones": [{"name": "no_cr", "human_approved": True, "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5], "max_area_mm2": 120.0}]}),
+            ("zone_not_approved", {**base_entry48, "supported_island_zones": [{"name": "unapp", "cr_id": "CR-001", "human_approved": False, "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5], "max_area_mm2": 120.0}]}),
+            ("plan_no_waiver", {**base_entry48, "human_approved_waiver": False, "supported_island_zones": [{"name": "no_waiver", "cr_id": "CR-001", "human_approved": True, "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5], "max_area_mm2": 120.0}]}),
+            ("wrong_policy", {**base_entry48, "supports_policy": "MINIMAL_INTERNAL_SUPPORTS", "supported_island_zones": [{"name": "wrong_pol", "cr_id": "CR-001", "human_approved": True, "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5], "max_area_mm2": 120.0}]}),
+            ("tol_over_2mm", {**base_entry48, "supported_island_zones": [{"name": "wide_tol", "cr_id": "CR-001", "human_approved": True, "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5], "max_area_mm2": 120.0, "tolerance_mm": 2.5}]}),
+        ]
+        for tag, ent in neg_cases:
+            pr_n, r_n = _run_dfm48(ent, f"neg_{tag}")
+            assert pr_n.returncode == 2 and r_n.get("verdict") == "VETO", f"T48d negative '{tag}' bypassed VETO: rc={pr_n.returncode} waived={r_n.get('waived_supported_islands')} rej={r_n.get('rejected_supported_island_zones')}"
+
+        # T48e: isolated workspace without specs/CHANGE_REQUESTS.json -> requires non-empty rationale; explicit --specs-dir missing fails closed
+        iso48 = os.path.join(tmp, "proj_t48_nospecs")
+        os.makedirs(iso48, exist_ok=True)
+        iso_step = os.path.join(iso48, "BracketLug.step")
+        with open(lug_step, "rb") as src_f, open(iso_step, "wb") as dst_f:
+            dst_f.write(src_f.read())
+        def _run_iso48(zone_dict, tag, extra_args=None):
+            plan_p = os.path.join(iso48, f"plan_{tag}.json")
+            out_p = os.path.join(iso48, f"out_{tag}.json")
+            with open(plan_p, "w", encoding="utf-8") as fp:
+                json.dump({"parts": [{**base_entry48, "supported_island_zones": [zone_dict]}]}, fp)
+            cmd = [occt_py44, dfm_sc, iso_step, "--plan", plan_p, "--json", out_p] + (extra_args or [])
+            pr = subprocess.run(cmd, capture_output=True, text=True)
+            rpt = json.load(open(out_p, encoding="utf-8")) if os.path.isfile(out_p) else {}
+            return pr, rpt
+        z_iso_base = {"name": "iso_lug", "cr_id": "CR-042", "human_approved": True, "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5], "max_area_mm2": 120.0}
+        pr_iso_no_rat, r_iso_no_rat = _run_iso48(z_iso_base, "no_rat")
+        assert pr_iso_no_rat.returncode == 2 and r_iso_no_rat.get("verdict") == "VETO", f"T48e no-specs without rationale bypassed VETO: {r_iso_no_rat.get('rejected_supported_island_zones')}"
+        pr_iso_rat, r_iso_rat = _run_iso48({**z_iso_base, "rationale": "Isolated bench test vertical lug support"}, "with_rat")
+        assert pr_iso_rat.returncode == 0 and r_iso_rat.get("verdict") == "PASS" and all(w["cr_verified_in_specs"] is False for w in r_iso_rat.get("waived_supported_islands", [])), f"T48e no-specs with rationale failed: {r_iso_rat.get('veto_reasons')} {r_iso_rat.get('rejected_supported_island_zones')}"
+        pr_iso_miss_specs, r_iso_miss_specs = _run_iso48({**z_iso_base, "rationale": "Must fail closed"}, "miss_specs_dir", extra_args=["--specs-dir", os.path.join(iso48, "nonexistent_specs")])
+        assert pr_iso_miss_specs.returncode == 2 and r_iso_miss_specs.get("verdict") == "VETO", f"T48e explicit missing --specs-dir bypassed VETO: {r_iso_miss_specs}"
+
+        # T48f: zero project leaks in v5.0.4 modified script
+        txt_dfm48 = open(os.path.join(plugin_root, "scripts", "dfm_geometry_auditor.py"), encoding="utf-8").read()
+        hits_dfm48 = [tok for tok in leak_tokens if tok in txt_dfm48]
+        assert not hits_dfm48, f"T48f project leak {hits_dfm48} in scripts/dfm_geometry_auditor.py"
+        print("[PASS] T48 v5.0.4 DFM supported_island_zones OK (bbox/axis/center PASS, out-of-bbox/area/cap/fake-CR/no-waiver/wrong-policy/tol>2mm/no-rationale VETO)")
+
+        print("\n=== ALL 48/48 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD & V5.0.4 SUPPORTED-ISLANDS TESTS PASSED ===")
 
 
 if __name__ == "__main__":
