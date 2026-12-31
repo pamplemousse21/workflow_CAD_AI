@@ -182,6 +182,22 @@ def verify_milestone(data, mid, summary="", timeout=120, cwd=None):
     m["verified_files"] = file_hashes
     if summary.strip():
         m["summary"] = summary.strip()
+    # Passive < 1 ms ETA observation if started_at was tracked
+    try:
+        started_s = m.get("started_at")
+        if started_s:
+            import cad_eta_learner as _eta
+            t0 = _eta._parse_iso_ts(started_s)
+            if t0 is not None:
+                _eta.record_observation(
+                    category=str(m.get("category") or ""),
+                    duration_sec=time.time() - t0,
+                    role=str(m.get("title") or mid),
+                    source="milestone_verify",
+                    obs_id=f"ms:{data.get('project', 'proj')}:{mid}",
+                )
+    except Exception:
+        pass
     return True, {"ok": True, "id": mid, "verified_files": file_hashes, "verified_at": m["verified_at"]}
 
 

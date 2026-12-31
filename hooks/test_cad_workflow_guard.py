@@ -988,7 +988,59 @@ def main():
         assert pv_ok == [], f"T37c false positive on clean ZERO_SUPPORT plan: {pv_ok}"
         print("[PASS] T37 Generic Forensic Auditor & run_cad_gates Gate-0 Anti-Bypass VETO OK")
 
-        print("\n=== ALL 37/37 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM & V4.1 ANTI-CHEAT TESTS PASSED ===")
+        # 38. v4.2.0 Self-Learning CAD ETA Estimator (`cad_eta_learner.py` + passive subagent Stop hook)
+        #     & `context_relay.py v1.2.0` default auto-archive / safe ancestor-pruning flags
+        import cad_eta_learner as eta_mod
+        eta_store = os.path.join(pdata, "telemetry", "task_timings.jsonl")
+        assert eta_mod.classify_operation("cad-builder-classA-surface", "Loft wing shell") == "build_3d_aero"
+        assert eta_mod.classify_operation("cad-builder-harness-plumbing", "Twisted wiring") == "harness_plumbing_3d"
+        assert eta_mod.classify_operation("cad-expert-zebra-surface", "Visual check") == "audit_visual_gate4"
+        # Record synthetic samples + duplicate ID deduplication
+        assert eta_mod.record_observation("build_3d_aero", 600.0, agent_type="cad-builder-classA-surface", steps=45, obs_id="t38-1", store_path=eta_store)
+        assert eta_mod.record_observation("build_3d_aero", 900.0, agent_type="cad-builder-classA-surface", steps=60, obs_id="t38-2", store_path=eta_store)
+        assert eta_mod.record_observation("build_3d_aero", 9999.0, agent_type="cad-builder-classA-surface", steps=99, obs_id="t38-2", store_path=eta_store)  # dup id ignored on load
+        assert not eta_mod.record_observation("build_3d_aero", 2.0, store_path=eta_store)  # noise < 5s ignored
+        obs_t38 = eta_mod.load_observations(eta_store)
+        assert len(obs_t38) == 2, f"T38a dedup failed: {obs_t38}"
+        st_t38 = eta_mod.compute_category_stats(obs_t38)
+        assert st_t38["build_3d_aero"]["n"] == 2 and st_t38["build_3d_aero"]["confidence"] == "MEDIUM", f"T38b bad stats: {st_t38['build_3d_aero']}"
+        plan_t38 = eta_mod.estimate_plan([("Wing shell", "build_3d_aero"), ("DFM gates", "audit_dfm_dfa_gates")], store_path=eta_store)
+        assert plan_t38["tasks_count"] == 2 and plan_t38["total_range_min"][0] <= plan_t38["total_p50_min"] <= plan_t38["total_range_min"][1], f"T38c bad estimate: {plan_t38}"
+        # Test passive < 1 ms subagent ETA hook via PostToolUse(invoke_subagent) + subagent Stop
+        sub_t38_cid = "11111111-2222-3333-4444-555555555555"
+        run_hook({
+            **base, "hookEventName": "PostToolUse",
+            "toolCall": {"id": "t38-inv", "name": "invoke_subagent", "args": {"TypeName": "cad-builder-cots", "Role": "Bearing COTS", "Model": "flash"}},
+            "result": json.dumps({"conversationId": sub_t38_cid}),
+        }, pdata)
+        # Backdate sub_start_ts by 120s in guard_state so passive Stop records a valid 120s observation
+        st_path_t38 = guard_mod.get_state_path([ws])
+        old_pd38 = os.environ.get("PLUGIN_DATA")
+        os.environ["PLUGIN_DATA"] = pdata
+        try:
+            st_path_t38 = guard_mod.get_state_path([ws])
+            st_obj38 = guard_mod.load_state(st_path_t38)
+            st_obj38["conv_state"][sub_t38_cid]["sub_start_ts"] = time.time() - 120.0
+            guard_mod.save_state(st_path_t38, st_obj38)
+        finally:
+            if old_pd38 is None:
+                os.environ.pop("PLUGIN_DATA", None)
+            else:
+                os.environ["PLUGIN_DATA"] = old_pd38
+        out_t38_stop, _ = run_hook({
+            **base, "conversationId": sub_t38_cid, "transcriptPath": sub_ctx_tr,
+            "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL",
+        }, pdata)
+        assert out_t38_stop == {}, f"T38d subagent Stop should not block: {out_t38_stop}"
+        obs_after = eta_mod.load_observations(eta_store)
+        sub_obs = [r for r in obs_after if r.get("id") == f"sub:{sub_t38_cid}"]
+        assert len(sub_obs) == 1 and sub_obs[0]["category"] == "cots_reconstruction" and 110.0 <= sub_obs[0]["duration_sec"] <= 140.0, f"T38e passive subagent Stop ETA not logged: {obs_after}"
+        # Verify context_relay.py v1.2.0 help exposes --keep-old and --no-prune-ancestors
+        cr_help = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "context_relay.py"), "--help"], capture_output=True, text=True, check=True).stdout
+        assert "--keep-old" in cr_help and "--no-prune-ancestors" in cr_help, f"T38f missing v1.2.0 relay flags: {cr_help}"
+        print("[PASS] T38 Self-Learning CAD ETA Estimator (passive Stop hook + Bayesian RSS) & Relay Auto-Cleanup Flags OK")
+
+        print("\n=== ALL 38/38 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT & V4.2 ETA/RELAY TESTS PASSED ===")
 
 
 if __name__ == "__main__":

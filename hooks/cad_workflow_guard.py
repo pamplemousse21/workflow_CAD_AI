@@ -1344,6 +1344,12 @@ def handle_pre_invocation(payload, state, state_path, roots, now):
         ingest_recent_steps(state, roots, now, last_scan - 2.0)
         changed = True
 
+    if is_sub and inv_num == 0:
+        c_entry = get_conv_entry(state, conv_id)
+        if not c_entry.get("sub_start_ts"):
+            c_entry["sub_start_ts"] = now
+            c_entry["sub_model"] = str(payload.get("modelName") or "")
+            changed = True
     uncertified = reconcile_dirty_steps(state, roots, now)
     ctx_msgs, ctx_changed = evaluate_context_guard(payload, state, conv_id, is_sub, inv_num)
     ram_msgs, ram_changed = evaluate_ram_guard(state, conv_id, now)
@@ -1573,6 +1579,15 @@ def handle_post_tool_use(payload, state, state_path, roots, now):
                             r_map[ap] = sha
                 if sub_type.startswith("cad-") and not is_sub:
                     mark_cad_active_conv(state, conv_id)
+                # Passive ETA telemetry seed: capture subagent metadata for <1ms Stop recording
+                res_txt = str(payload.get("result") or payload.get("toolResult") or payload.get("toolOutput") or payload.get("response") or "")
+                m_cid = re.search(r"""['"]conversationId['"]\s*:\s*['"]([0-9a-f-]{36})['"]""", res_txt)
+                if m_cid:
+                    sc_entry = get_conv_entry(state, m_cid.group(1))
+                    sc_entry["sub_type"] = sub_type
+                    sc_entry["sub_role"] = str(args.get("Role") or "")[:90]
+                    sc_entry["sub_model"] = str(args.get("Model") or payload.get("modelName") or "pro")
+                    sc_entry["sub_start_ts"] = now
             set_conv_waiting(state, conv_id, True)
             save_state(state_path, state)
         return {}
@@ -1622,9 +1637,51 @@ def handle_post_tool_use(payload, state, state_path, roots, now):
     return {}
 
 
+def _record_subagent_eta_passive(payload, state, state_path, now):
+    """< 1 ms passive duration logging into cad_eta_learner on subagent Stop (zero overhead, fail-safe)."""
+    try:
+        conv_id = get_conv_id(payload)
+        c_entry = get_conv_entry(state, conv_id)
+        if c_entry.get("eta_logged"):
+            return
+        start_ts = float(c_entry.get("sub_start_ts") or 0.0)
+        dur = (now - start_ts) if start_ts > 0 else 0.0
+        if dur < 5.0 or dur > 14400.0:
+            return
+        sub_type = str(c_entry.get("sub_type") or "")
+        sub_role = str(c_entry.get("sub_role") or "")
+        if not sub_type.startswith("cad-") and not sub_role:
+            return
+        ctx_tokens, latest_step = read_transcript_metrics(
+            payload.get("transcriptPath"),
+            payload.get("initialNumSteps", 0),
+        )
+        scripts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import cad_eta_learner as eta_mod
+        cat = eta_mod.classify_operation(sub_type, sub_role)
+        if eta_mod.record_observation(
+            category=cat,
+            duration_sec=dur,
+            agent_type=sub_type,
+            model_tier=str(c_entry.get("sub_model") or payload.get("modelName") or "pro"),
+            steps=latest_step,
+            tokens_k=ctx_tokens // 1000,
+            role=sub_role,
+            source="hook_subagent_stop",
+            obs_id=f"sub:{conv_id}",
+        ):
+            c_entry["eta_logged"] = True
+            save_state(state_path, state)
+    except Exception:
+        pass
+
+
 def handle_stop(payload, state, state_path, roots, now):
-    # Never block subagents returning to their parent
+    # Never block subagents returning to their parent (passively record real timing in < 1 ms!)
     if is_subagent_session(payload):
+        _record_subagent_eta_passive(payload, state, state_path, now)
         return {}
 
     # Never loop infinitely if Stop hook already forced a continuation this turn

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Autonomous Zero-Context Conversation Relay (v1.1.0)
+CAD Engineering Studio — Autonomous Zero-Context Conversation Relay (v1.2.0)
 ============================================================================
 100 % official, documented Antigravity `ConversationService` helper (HTTP+JSON via
 `$ANTIGRAVITY_LS_ADDRESS` & `$ANTIGRAVITY_CSRF_TOKEN`) implementing Smart-Zone
 Context Engineering (Google ADK Bookends + Ralph/GSD fresh-context-per-milestone
-+ `rbp-stack` Failure State Injection via `--state milestones_state.json`).
++ `rbp-stack` Failure State Injection via `--state milestones_state.json`) +
+automatic sidebar decluttering (archives outgoing relay by default and safely
+prunes superseded `N-2` ancestor relays without ever deleting referenced files).
 
 How it works:
   1. Reads the caller's metadata (`projectId`, `environmentId`, `title`, `tags`,
@@ -119,7 +121,9 @@ def main():
     parser.add_argument("--next-step", default="", help="Optional 1-line summary of the immediate next step to execute")
     parser.add_argument("--workspace", action="append", default=[], help="Workspace root(s) for guard_state ownership handover (defaults to cwd)")
     parser.add_argument("--tag", action="append", default=[], help="Additional tags to attach (repeatable)")
-    parser.add_argument("--archive-old", action="store_true", help="Archive the old bloated conversation after spawning the relay")
+    parser.add_argument("--archive-old", action="store_true", help="(Deprecated — archiving old relay is now ON by default; kept for compat)")
+    parser.add_argument("--keep-old", action="store_true", help="Keep the old superseded conversation visible in the sidebar (disable default auto-archive)")
+    parser.add_argument("--no-prune-ancestors", action="store_true", help="Do not delete superseded N-2 ancestor relays listed in relay_chain.jsonl")
     parser.add_argument("--dry-run", action="store_true", help="Inspect current conversation & print CreateConversation payload without spawning")
     args = parser.parse_args()
 
@@ -236,21 +240,72 @@ def main():
         except Exception:
             pass
 
-    if args.archive_old and old_cid:
+    # Default sidebar hygiene (v1.2.0): archive outgoing relay immediately so the left sidebar
+    # stays clean with ONLY the active conversation, while preserving its scratch/handoff files!
+    archived_old = False
+    if old_cid and not args.keep_old:
         try:
             _api_call(addr, csrf, "UpdateConversation", {
                 "conversationId": old_cid,
                 "annotations": {"archived": True},
             })
+            archived_old = True
         except Exception:
             pass
 
     ws_roots = args.workspace if args.workspace else [os.getcwd()]
     guard_updated = transfer_guard_state(ws_roots, old_cid, new_cid)
 
-    # Append lineage entry to relay_chain.jsonl next to handoff for full traceability across relays
+    # Append lineage entry to relay_chain.jsonl next to handoff & safely prune superseded N-2 ancestors
+    chain_path = os.path.join(os.path.dirname(handoff_abs), "relay_chain.jsonl")
+    pruned_ancestors = []
+    if not args.no_prune_ancestors and os.path.isfile(chain_path):
+        protected_paths = " ".join(
+            p for p in (handoff_abs, os.path.abspath(args.fil_directeur) if args.fil_directeur else "", state_abs or "")
+            if p
+        )
+        # Walk prior entries in the SAME lineage chain leading into old_cid
+        try:
+            prior_entries = []
+            with open(chain_path, "r", encoding="utf-8") as cf:
+                for line in cf:
+                    line = line.strip()
+                    if line:
+                        try:
+                            prior_entries.append(json.loads(line))
+                        except Exception:
+                            continue
+            # Follow parent links backwards from old_cid to collect strictly older ancestors (N-2, N-3...)
+            prev_by_to = {str(e.get("to") or ""): str(e.get("from") or "") for e in prior_entries}
+            ancestors = []
+            cur_ptr = prev_by_to.get(old_cid, "")
+            visited = {old_cid, new_cid}
+            while cur_ptr and cur_ptr not in visited:
+                visited.add(cur_ptr)
+                ancestors.append(cur_ptr)
+                cur_ptr = prev_by_to.get(cur_ptr, "")
+            # Only delete ancestors that were themselves spawned as auto-relays (appear as a `to` target),
+            # never delete the original user conversation or any conversation whose scratch/ is referenced!
+            spawned_set = {str(e.get("to") or "") for e in prior_entries}
+            for anc_cid in ancestors:
+                if anc_cid not in spawned_set:
+                    continue
+                if anc_cid in protected_paths:
+                    # Referenced by active handoff/fil-directeur/state -> archive only, never delete!
+                    try:
+                        _api_call(addr, csrf, "UpdateConversation", {"conversationId": anc_cid, "annotations": {"archived": True}})
+                    except Exception:
+                        pass
+                    continue
+                try:
+                    _api_call(addr, csrf, "DeleteConversation", {"conversationId": anc_cid})
+                    pruned_ancestors.append(anc_cid)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     try:
-        chain_path = os.path.join(os.path.dirname(handoff_abs), "relay_chain.jsonl")
         with open(chain_path, "a", encoding="utf-8") as cf:
             cf.write(json.dumps({
                 "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -274,6 +329,8 @@ def main():
         "model": args.model,
         "handoff": handoff_abs,
         "guard_state_transferred": bool(guard_updated),
+        "old_archived": archived_old,
+        "pruned_ancestor_relays": pruned_ancestors,
     }
     print(json.dumps(out, indent=2, ensure_ascii=False))
 
