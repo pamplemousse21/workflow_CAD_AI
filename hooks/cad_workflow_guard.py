@@ -746,21 +746,17 @@ def evaluate_context_guard(payload, state, conv_id, is_sub, inv_num):
         tok_k = ctx_tokens // 1000
         if tier == 3:
             messages.append(
-                f"[RELAIS AUTONOME OBLIGATOIRE — {tok_k}k tokens] Contexte saturé (> 360k, risque imminent de timeout 5 min) ! "
-                "Ne lance AUCUNE nouvelle tâche ni lecture PNG dans ce parent. "
-                "(1) Si un sous-agent tourne encore, attends sa fin et tue-le proprement ; "
-                "(2) Écris un fichier `handoff_relay.md` concis sur disque ; "
-                "(3) En mode autonome/nuit, exécute `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/context_relay.py --handoff <handoff_relay.md> --model pro` "
-                "(crée une conversation neuve à 0k tokens dans le même projet avec transfert du verrou CAO) puis arrête-toi ! "
-                "En mode interactif, demande `/compact` immédiatement."
+                f"[RELAIS AUTONOME OBLIGATOIRE — {tok_k}k tokens] Contexte saturé (> 340k, risque imminent de timeout 5 min) ! "
+                "Ne lance AUCUNE nouvelle lecture PNG ni gros write_file dans ce parent : délègue 100 % des tâches à des sous-agents jetables (`invoke_subagent`, 0 popup car hérite des droits parent, puis `manage_subagents kill` après un résumé ≤ 5 lignes). "
+                "Pour repartir à 0k tokens : (a) en mode interactif, demande `/compact` ; "
+                "(b) en mode autonome UNIQUEMENT si les Project Settings Antigravity sont en mode Turbo (`always-proceed` + `Terminal Sandbox = Off` — sinon une nouvelle conversation bloquera sur des popups !), "
+                "écris `handoff_relay.md` après fin des sous-agents actifs puis lance `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/context_relay.py --handoff <handoff_relay.md> --model pro`."
             )
         elif tier == 2:
             messages.append(
-                f"[ALERTE CONTEXTE CRITIQUE — {tok_k}k tokens] Risque fort de stream idle timeout (5 min) et d'hallucination ! "
-                "STOP : ne lance aucune nouvelle phase ni lecture PNG brute dans le parent. Clôture proprement l'étape en cours, "
-                "enregistre l'état dans `handoff_relay.md` et : (a) en mode interactif, demande `/compact [prochaine étape]`, "
-                "OU (b) en mode autonome/nuit sans humain, lance `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/context_relay.py --handoff <handoff_relay.md> --model pro` "
-                "(après fin des sous-agents actifs) pour repartir automatiquement à 0k tokens !"
+                f"[ALERTE CONTEXTE CRITIQUE — {tok_k}k tokens] Risque fort de stream idle timeout (5 min) ! "
+                "STOP aux lectures PNG/gros fichiers dans le parent : passe en mode Parent Ultra-Mince (tout en sous-agents jetables `invoke_subagent` → résumé ≤ 5 lignes → `kill`, 0 popup). "
+                "En mode interactif, demande `/compact [suite]` ; en mode autonome Turbo uniquement (`always-proceed` + `Sandbox Off`), tu peux utiliser `scripts/context_relay.py` après fin des sous-agents."
             )
         else:
             messages.append(
