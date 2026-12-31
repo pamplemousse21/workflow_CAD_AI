@@ -2425,8 +2425,9 @@ def main(argv=None):
                         si["severity"] = "WARN"
                 tot_jmp = float(slice_audit.get("total_jump_area_mm2", 0.0))
                 for sj in slice_audit["abrupt_jumps"]:
-                    # Enclosed internal jumps >= 25 mm² or total > 250 mm² ALWAYS STAY HARD VETO!
-                    if (not sj.get("internal_enclosed")) and tot_jmp <= 250.0:
+                    # Enclosed internal jumps >= 25 mm² or total > 250 mm² ALWAYS STAY HARD VETO;
+                    # small localized internal jumps < 25 mm² are WARN ONLY when human_approved_waiver is explicitly set!
+                    if ((not sj.get("internal_enclosed")) or (human_waiver and sj["area_mm2"] < 25.0)) and tot_jmp <= 250.0:
                         sj["severity"] = "WARN"
 
     veto_reasons = []
