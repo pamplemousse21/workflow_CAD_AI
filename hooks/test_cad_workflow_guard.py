@@ -444,13 +444,13 @@ def main():
         assert out_t18f == {"decision": "allow", "overwrite": {"Model": "pro"}}, f"T18f should upgrade Low parent to pro: {out_t18f}"
         print("[PASS] T18 Two-way Automatic Model Tiering OK (flash auditors, xhigh preserved, low/flash upgraded to pro)")
 
-        # 19. Subagent Step & Context Budget Guard (mid-turn every 10 calls, deduplicated per tier)
+        # 19. Subagent Step & Context Budget Guard (Smart-Zone: 60/120k warn -> 90/170k crit)
         sub_ctx_tr = os.path.join(tmp, "sub_ctx_transcript.jsonl")
         make_transcript(sub_ctx_tr, is_subagent=True)
         with open(sub_ctx_tr, "a", encoding="utf-8") as f:
             f.write(json.dumps({
-                "step_index": 85, "type": "PLANNER_RESPONSE",
-                "input_tokens": 2000, "cache_read_tokens": 188000,
+                "step_index": 65, "type": "PLANNER_RESPONSE",
+                "input_tokens": 2000, "cache_read_tokens": 123000,
             }) + "\n")
         sub_ctx = {**base, "conversationId": "sub-ctx-1", "transcriptPath": sub_ctx_tr}
         out_t19_skip, _ = run_hook({**sub_ctx, "hookEventName": "PreInvocation", "invocationNum": 11}, pdata)
@@ -461,51 +461,51 @@ def main():
         assert out_t19_dup == {}, f"T19c duplicated tier 1: {out_t19_dup}"
         with open(sub_ctx_tr, "a", encoding="utf-8") as f:
             f.write(json.dumps({
-                "step_index": 120, "type": "PLANNER_RESPONSE",
-                "input_tokens": 3000, "cache_read_tokens": 255000,
+                "step_index": 95, "type": "PLANNER_RESPONSE",
+                "input_tokens": 3000, "cache_read_tokens": 175000,
             }) + "\n")
         out_t19_w2, _ = run_hook({**sub_ctx, "hookEventName": "PreInvocation", "invocationNum": 30}, pdata)
         assert "BUDGET SOUS-AGENT CRITIQUE (2/2)" in json.dumps(out_t19_w2), f"T19d missed tier 2: {out_t19_w2}"
-        print("[PASS] T19 Subagent step & context budget guard OK (mid-turn tier 1/2 + deduplication)")
+        print("[PASS] T19 Subagent Smart-Zone budget guard OK (60/120k warn -> 90/170k crit + deduplication)")
 
-        # 20. Parent Context Guard (200k warn -> 300k critical -> CHECKPOINT auto-reset -> re-arm after growth)
+        # 20. Parent Context Guard (Smart-Zone: 100k warn -> 150k critical -> CHECKPOINT auto-reset -> re-arm)
         par_ctx_tr = os.path.join(tmp, "par_ctx_transcript.jsonl")
         make_transcript(par_ctx_tr, is_subagent=False)
         with open(par_ctx_tr, "a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "step_index": 40, "type": "PLANNER_RESPONSE",
-                "input_tokens": 4000, "cache_read_tokens": 211000,
+                "input_tokens": 4000, "cache_read_tokens": 111000,
             }) + "\n")
         par_ctx = {**base, "conversationId": "conv-ctx-parent", "transcriptPath": par_ctx_tr}
         out_t20a, _ = run_hook({**par_ctx, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
-        assert "GARDE CONTEXTE" in json.dumps(out_t20a) and "215k" in json.dumps(out_t20a), f"T20a failed: {out_t20a}"
+        assert "GARDE CONTEXTE" in json.dumps(out_t20a) and "115k" in json.dumps(out_t20a), f"T20a failed: {out_t20a}"
         out_t20b, _ = run_hook({**par_ctx, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
         assert out_t20b == {}, f"T20b duplicated tier 1: {out_t20b}"
         with open(par_ctx_tr, "a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "step_index": 60, "type": "PLANNER_RESPONSE",
-                "input_tokens": 5000, "cache_read_tokens": 310000,
+                "input_tokens": 5000, "cache_read_tokens": 160000,
             }) + "\n")
         out_t20c, _ = run_hook({**par_ctx, "hookEventName": "PreInvocation", "invocationNum": 10}, pdata)
-        assert "ALERTE CONTEXTE CRITIQUE" in json.dumps(out_t20c) and "315k" in json.dumps(out_t20c), f"T20c failed: {out_t20c}"
+        assert "ALERTE CONTEXTE CRITIQUE" in json.dumps(out_t20c) and "165k" in json.dumps(out_t20c), f"T20c failed: {out_t20c}"
         # Antigravity real compaction writes CHECKPOINT carrying pre-compact token count!
         with open(par_ctx_tr, "a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "step_index": 61, "type": "CHECKPOINT",
-                "input_tokens": 515000, "content": "# Resuming from a compaction",
+                "input_tokens": 215000, "content": "# Resuming from a compaction",
             }) + "\n")
         out_t20d, _ = run_hook({**par_ctx, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
         assert out_t20d == {}, f"T20d failed to reset on CHECKPOINT: {out_t20d}"
         with open(par_ctx_tr, "a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "step_index": 90, "type": "PLANNER_RESPONSE",
-                "input_tokens": 4000, "cache_read_tokens": 206000,
+                "input_tokens": 4000, "cache_read_tokens": 106000,
             }) + "\n")
         out_t20e, _ = run_hook({**par_ctx, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
-        assert "GARDE CONTEXTE" in json.dumps(out_t20e) and "210k" in json.dumps(out_t20e), f"T20e did not re-arm after reset: {out_t20e}"
-        print("[PASS] T20 Parent context guard OK (200k warn, 300k critical, CHECKPOINT auto-reset & re-arm)")
+        assert "GARDE CONTEXTE" in json.dumps(out_t20e) and "110k" in json.dumps(out_t20e), f"T20e did not re-arm after reset: {out_t20e}"
+        print("[PASS] T20 Parent Smart-Zone guard OK (100k warn, 150k milestone relay, CHECKPOINT auto-reset & re-arm)")
 
-        # 21. Post-Milestone /compact Nudge when dirty_steps clears (1 -> 0) and context >= 120k
+        # 21. Post-Milestone /compact Nudge when dirty_steps clears (1 -> 0) and context >= 80k
         ws_ms = os.path.join(tmp, "ws_milestone")
         proj_ms = os.path.join(ws_ms, "01_Block")
         os.makedirs(proj_ms, exist_ok=True)
@@ -514,7 +514,7 @@ def main():
         with open(ms_tr, "a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "step_index": 50, "type": "PLANNER_RESPONSE",
-                "input_tokens": 5000, "cache_read_tokens": 140000,
+                "input_tokens": 5000, "cache_read_tokens": 90000,
             }) + "\n")
         ms_base = {
             "conversationId": "conv-ms-1",
@@ -535,10 +535,10 @@ def main():
         run_hook({**ms_base, "hookEventName": "PostToolUse", "toolCall": {"id": "m3", "name": "invoke_subagent", "args": {"TypeName": "cad-workflow-retrospective", "Role": "Retro"}}}, pdata)
         out_t21a, _ = run_hook({**ms_base, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
         out_t21a_txt = json.dumps(out_t21a, ensure_ascii=False)
-        assert "JALON CERTIFIÉ — COMPACTAGE RECOMMANDÉ" in out_t21a_txt and "145k" in out_t21a_txt, f"T21a missed post-milestone compact nudge: {out_t21a}"
+        assert "JALON CERTIFIÉ — COMPACTAGE RECOMMANDÉ" in out_t21a_txt and "95k" in out_t21a_txt, f"T21a missed post-milestone compact nudge: {out_t21a}"
         out_t21b, _ = run_hook({**ms_base, "hookEventName": "PreInvocation", "invocationNum": 0}, pdata)
         assert out_t21b == {}, f"T21b duplicated post-milestone compact nudge: {out_t21b}"
-        print("[PASS] T21 Post-milestone /compact nudge OK (fires once on clean certification >= 120k)")
+        print("[PASS] T21 Post-milestone /compact nudge OK (fires once on clean certification >= 80k)")
 
         # 22. Delivery package precision: read-only python zipfile inspecting `.sc` & built-in zip()
         #     MUST be ALLOWED on dirty workspace, while real `zip -r` & ZipFile(...,'w') stay HARD-DENIED!
@@ -736,15 +736,15 @@ def main():
         else:
             print("[SKIP] T29 (pure-OCCT venv not installed on this host)")
 
-        # 30. Stop hook MUST allow emergency `/compact` handoff pause when parent context >= 300k tokens
-        #     (never fight our own ALERTE CONTEXTE CRITIQUE!), while STILL blocking `/compact` below 300k!
+        # 30. Stop hook MUST allow emergency `/compact` handoff pause when parent context >= 150k tokens
+        #     (Smart-Zone Tier 2), while STILL blocking `/compact` below 150k!
         crit_tr = os.path.join(tmp, "crit_compact_transcript.jsonl")
         make_transcript(crit_tr, is_subagent=False)
         with open(crit_tr, "a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "step_index": 20, "type": "PLANNER_RESPONSE",
-                "input_tokens": 5000, "cache_read_tokens": 307000,
-                "content": "Pause propre avant le Lot B pour respecter l'alerte contexte (312k). Exécute `/compact` maintenant.",
+                "input_tokens": 5000, "cache_read_tokens": 157000,
+                "content": "Pause propre avant le Lot B pour respecter l'alerte Smart-Zone (162k). Exécute `/compact` maintenant.",
             }) + "\n")
         out_t30a, _ = run_hook({
             **base26, "transcriptPath": crit_tr, "hookEventName": "Stop",
@@ -762,22 +762,22 @@ def main():
             **base26, "transcriptPath": low_tr, "hookEventName": "Stop",
             "terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "continuationActive": False,
         }, pdata)
-        assert out_t30a == {}, f"T30a wrongly blocked 312k critical /compact pause: {out_t30a}"
+        assert out_t30a == {}, f"T30a wrongly blocked 162k Smart-Zone /compact pause: {out_t30a}"
         assert out_t30b.get("decision") == "continue", f"T30b allowed spurious /compact bypass at 60k: {out_t30b}"
-        print("[PASS] T30 Critical 300k /compact pause OK (allows >=300k handoff, blocks <300k loophole)")
+        print("[PASS] T30 Smart-Zone 150k /compact pause OK (allows >=150k handoff, blocks <150k loophole)")
 
-        # 31. Autonomous Zero-Context Relay (Tier 3 >= 360k alert + context_relay.py guard_state handover)
-        relay_tr = os.path.join(tmp, "relay_360k_transcript.jsonl")
+        # 31. Autonomous Zero-Context Relay (Tier 3 >= 220k alert + context_relay.py guard_state handover)
+        relay_tr = os.path.join(tmp, "relay_220k_transcript.jsonl")
         make_transcript(relay_tr, is_subagent=False)
         with open(relay_tr, "a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "step_index": 80, "type": "PLANNER_RESPONSE",
-                "input_tokens": 5000, "cache_read_tokens": 365000,
+                "input_tokens": 5000, "cache_read_tokens": 225000,
             }) + "\n")
         out_t31_alert, _ = run_hook({
             **base26, "transcriptPath": relay_tr, "hookEventName": "PreInvocation", "invocationNum": 0,
         }, pdata)
-        assert "RELAIS AUTONOME OBLIGATOIRE" in json.dumps(out_t31_alert, ensure_ascii=False), f"T31a missed 360k tier-3 alert: {out_t31_alert}"
+        assert "RELAIS AUTONOME OBLIGATOIRE" in json.dumps(out_t31_alert, ensure_ascii=False), f"T31a missed 220k tier-3 alert: {out_t31_alert}"
         # Transfer guard_state from conv-t26 -> conv-t31-new (simulating context_relay.py)
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
         import context_relay
@@ -802,9 +802,42 @@ def main():
         }, pdata)
         assert out_t31_old_stop == {}, f"T31c old relayed conv still blocked on Stop: {out_t31_old_stop}"
         assert out_t31_new_stop.get("decision") == "continue", f"T31d new relay conv did NOT inherit dirty .step lock: {out_t31_new_stop}"
-        print("[PASS] T31 Autonomous 360k Zero-Context Relay OK (tier-3 alert, old Stop unlocked, new 0k relay inherits dirty lock)")
+        print("[PASS] T31 Autonomous 220k Smart-Zone Relay OK (tier-3 alert, old Stop unlocked, new 0k relay inherits dirty lock)")
 
-        print("\n=== ALL 31/31 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD & AUTO-RELAY TESTS PASSED ===")
+        # 32. Deterministic Milestone State & Failure State Injection (milestone_state.py + context_relay.py --state)
+        import milestone_state as ms_mod
+        ms_json = os.path.join(tmp, "milestones_state.json")
+        m1_file = os.path.join(tmp, "Part_M1.step")
+        ms_data = {
+            "schema_version": "1.0",
+            "project": "Generic Housing Assembly",
+            "milestones": [
+                {"id": "M1", "title": "Primary shell", "status": "pending", "required_files": [m1_file], "min_bytes": 10, "check_cmd": "true"},
+                {"id": "M2", "title": "Final assembly", "status": "pending", "required_files": [os.path.join(tmp, "Asm_M2.step")], "min_bytes": 10, "check_cmd": ""},
+            ],
+            "failure_memory": [],
+        }
+        ms_mod.save_state(ms_json, ms_data)
+        # M1 MUST fail verification while file is missing and auto-log failure_memory
+        ok_fail, rep_fail = ms_mod.verify_milestone(ms_data, "M1")
+        assert not ok_fail and ms_data["milestones"][0]["status"] != "done", f"T32a wrongly marked missing M1 done: {rep_fail}"
+        assert len(ms_data["failure_memory"]) == 1, f"T32b did not auto-record failure_memory: {ms_data}"
+        # Deduplicated Failure State Injection
+        ms_mod.record_failure_entry(ms_data, "M2", "Flat mid-air bevel failed DFM", "Anchor every ramp at <= 45 deg")
+        ms_mod.record_failure_entry(ms_data, "M2", "Flat mid-air bevel failed DFM", "Anchor every ramp at <= 45 deg")
+        assert ms_data["failure_memory"][-1]["count"] == 2, f"T32c failure_memory deduplication failed: {ms_data['failure_memory']}"
+        # Now write M1 deliverable -> verify MUST succeed and record SHA-256
+        with open(m1_file, "w", encoding="utf-8") as f:
+            f.write("ISO-10303-21; /* Verified M1 shell */")
+        ok_pass, rep_pass = ms_mod.verify_milestone(ms_data, "M1", summary="Shell verified")
+        ms_mod.save_state(ms_json, ms_data)
+        assert ok_pass and ms_data["milestones"][0]["status"] == "done" and "sha256" in str(rep_pass), f"T32d failed verify pass: {rep_pass}"
+        # Bookends brief MUST show 1/2 DONE, M2 active, and DO NOT REPEAT rule
+        brief_txt = ms_mod.render_bookends_brief(ms_json)
+        assert "1/2 DONE" in brief_txt and "`M2`" in brief_txt and "MÉMOIRE D'ÉCHECS" in brief_txt and "×2" in brief_txt, f"T32e bad brief:\n{brief_txt}"
+        print("[PASS] T32 Deterministic Milestone State & Failure Memory OK (verify gate, dedup failure injection, Bookends brief)")
+
+        print("\n=== ALL 32/32 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD & SMART-ZONE RELAY TESTS PASSED ===")
 
 
 if __name__ == "__main__":

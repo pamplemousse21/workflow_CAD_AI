@@ -117,17 +117,19 @@ PRO_TIER_AGENTS = {
     "cad-redteam-auditor",
 }
 
-# Context & Step Budget Thresholds (prevent 5m API stream timeouts & context rot)
-PARENT_CTX_WARN_TOKENS = 200_000
-PARENT_CTX_CRIT_TOKENS = 300_000
-PARENT_CTX_RELAY_TOKENS = 340_000
-PARENT_CTX_RESET_TOKENS = 120_000
-PARENT_MILESTONE_COMPACT_MIN_TOKENS = 120_000
+# Context & Step Budget Thresholds — Smart-Zone Context Engineering (v3.6.0)
+# Grounded in Chroma Context Rot / NoLiMa / HumanLayer 12-Factor ("Dumb Zone" starts ~40%):
+# keep parent sessions strictly inside the Smart Zone (< 22% of 1M) via per-milestone 0k relays.
+PARENT_CTX_WARN_TOKENS = int(os.environ.get("CAD_CTX_WARN", "100000"))
+PARENT_CTX_CRIT_TOKENS = int(os.environ.get("CAD_CTX_CRIT", "150000"))
+PARENT_CTX_RELAY_TOKENS = int(os.environ.get("CAD_CTX_RELAY", "220000"))
+PARENT_CTX_RESET_TOKENS = int(os.environ.get("CAD_CTX_RESET", "75000"))
+PARENT_MILESTONE_COMPACT_MIN_TOKENS = int(os.environ.get("CAD_CTX_MILESTONE_MIN", "80000"))
 
-SUBAGENT_CTX_WARN_TOKENS = 180_000
-SUBAGENT_CTX_CRIT_TOKENS = 250_000
-SUBAGENT_STEPS_WARN = 80
-SUBAGENT_STEPS_CRIT = 115
+SUBAGENT_CTX_WARN_TOKENS = int(os.environ.get("CAD_SUB_CTX_WARN", "120000"))
+SUBAGENT_CTX_CRIT_TOKENS = int(os.environ.get("CAD_SUB_CTX_CRIT", "170000"))
+SUBAGENT_STEPS_WARN = int(os.environ.get("CAD_SUB_STEPS_WARN", "60"))
+SUBAGENT_STEPS_CRIT = int(os.environ.get("CAD_SUB_STEPS_CRIT", "90"))
 TRANSCRIPT_TAIL_BYTES = 262_144
 
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
@@ -727,7 +729,7 @@ def evaluate_context_guard(payload, state, conv_id, is_sub, inv_num):
                 )
         return messages, changed
 
-    # Parent conversation context guard (3 tiers: 200k warn -> 300k critical -> 360k mandatory auto-relay)
+    # Parent conversation context guard (Smart-Zone 3 tiers: 100k warn -> 150k milestone relay -> 220k mandatory anti-Dumb-Zone relay)
     tier = 0
     if ctx_tokens >= PARENT_CTX_RELAY_TOKENS:
         tier = 3
@@ -744,24 +746,27 @@ def evaluate_context_guard(payload, state, conv_id, is_sub, inv_num):
         c_entry["parent_ctx_tier"] = tier
         changed = True
         tok_k = ctx_tokens // 1000
+        relay_k = PARENT_CTX_RELAY_TOKENS // 1000
+        crit_k = PARENT_CTX_CRIT_TOKENS // 1000
         if tier == 3:
             messages.append(
-                f"[RELAIS AUTONOME OBLIGATOIRE — {tok_k}k tokens] Contexte saturé (> 340k, risque imminent de timeout 5 min) ! "
-                "Ne lance AUCUNE nouvelle lecture PNG ni gros write_file dans ce parent : délègue 100 % des tâches à des sous-agents jetables (`invoke_subagent`, 0 popup car hérite des droits parent, puis `manage_subagents kill` après un résumé ≤ 5 lignes). "
-                "Pour repartir à 0k tokens : (a) en mode interactif, demande `/compact` ; "
-                "(b) en mode autonome UNIQUEMENT si les Project Settings Antigravity sont en mode Turbo (`always-proceed` + `Terminal Sandbox = Off` — sinon une nouvelle conversation bloquera sur des popups !), "
-                "écris `handoff_relay.md` après fin des sous-agents actifs puis lance `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/context_relay.py --handoff <handoff_relay.md> --model pro`."
+                f"[RELAIS AUTONOME OBLIGATOIRE — {tok_k}k tokens ≥ {relay_k}k] Sortie de la Smart Zone (anti Context Rot / Dumb Zone) ! "
+                "Ne lance AUCUNE nouvelle lecture PNG ni gros write_file dans ce parent : délègue 100 % des tâches à des sous-agents jetables (`invoke_subagent`, 0 popup, puis `manage_subagents kill` après un résumé ≤ 5 lignes). "
+                "Pour repartir immédiatement à 0k tokens : (a) en mode interactif, demande `/compact` ; "
+                "(b) en mode autonome Turbo (`always-proceed` + `Sandbox Off`), vérifie le jalon actif via `scripts/milestone_state.py verify` (ou enregistre tout blocage via `record-failure`), "
+                "attends la fin des sous-agents actifs, mets à jour `handoff_relay.md` puis lance `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/context_relay.py --handoff <handoff_relay.md> [--state <milestones_state.json>] --model pro` et arrête-toi proprement !"
             )
         elif tier == 2:
             messages.append(
-                f"[ALERTE CONTEXTE CRITIQUE — {tok_k}k tokens] Risque fort de stream idle timeout (5 min) ! "
-                "STOP aux lectures PNG/gros fichiers dans le parent : passe en mode Parent Ultra-Mince (tout en sous-agents jetables `invoke_subagent` → résumé ≤ 5 lignes → `kill`, 0 popup). "
-                "En mode interactif, demande `/compact [suite]` ; en mode autonome Turbo uniquement (`always-proceed` + `Sandbox Off`), tu peux utiliser `scripts/context_relay.py` après fin des sous-agents."
+                f"[ALERTE CONTEXTE CRITIQUE — {tok_k}k tokens ≥ {crit_k}k] Limite Smart Zone atteinte (relais par jalon recommandé façon Ralph/GSD) ! "
+                "STOP aux lectures PNG/gros fichiers dans le parent : mode Parent Ultra-Mince strict (sous-agents jetables → résumé ≤ 5 lignes → `kill`). "
+                "Dès la fin du jalon/lot en cours : (a) en interactif, demande `/compact [suite]` ; "
+                "(b) en autonome Turbo, exécute `milestone_state.py verify` puis `scripts/context_relay.py --handoff ... --state ... --model pro` pour repartir à 0k sans Context Rot."
             )
         else:
             messages.append(
-                f"[GARDE CONTEXTE — {tok_k}k tokens] Mode Parent Ultra-Mince : zéro lecture PNG brute ni gros write_file dans le parent "
-                "(délègue à des sous-agents jetables puis `kill` après un bilan ≤ 10 lignes). Prévois `/compact` (ou `context_relay.py` en mode autonome) dès la fin du jalon."
+                f"[GARDE CONTEXTE — {tok_k}k tokens] Mode Parent Ultra-Mince (Smart Zone < {crit_k}k) : zéro lecture PNG brute ni gros write_file dans le parent "
+                "(délègue à des sous-agents jetables ≤ 60 steps puis `kill` après bilan ≤ 10 lignes). Prévois `/compact` ou `context_relay.py --state ...` à la fin du jalon en cours."
             )
 
     # Post-milestone compaction nudge (once per cleared certification milestone when context >= 120k)

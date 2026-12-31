@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Autonomous Zero-Context Conversation Relay (v1.0.0)
+CAD Engineering Studio — Autonomous Zero-Context Conversation Relay (v1.1.0)
 ============================================================================
 100 % official, documented Antigravity `ConversationService` helper (HTTP+JSON via
-`$ANTIGRAVITY_LS_ADDRESS` & `$ANTIGRAVITY_CSRF_TOKEN`) that solves autonomous/overnight
-context-window exhaustion when no human is present to type `/compact`.
+`$ANTIGRAVITY_LS_ADDRESS` & `$ANTIGRAVITY_CSRF_TOKEN`) implementing Smart-Zone
+Context Engineering (Google ADK Bookends + Ralph/GSD fresh-context-per-milestone
++ `rbp-stack` Failure State Injection via `--state milestones_state.json`).
 
 How it works:
   1. Reads the caller's metadata (`projectId`, `environmentId`, `title`, `tags`,
@@ -112,6 +113,7 @@ def main():
     parser = argparse.ArgumentParser(description="Autonomous Zero-Context Conversation Relay via Antigravity ConversationService")
     parser.add_argument("--handoff", required=True, help="Path to self-contained handoff Markdown/JSON file")
     parser.add_argument("--fil-directeur", default=None, help="Optional persistent North-Star file (e.g. 00_FIL_DIRECTEUR.md) read alongside handoff")
+    parser.add_argument("--state", default=None, help="Optional milestones_state.json (deterministic Ralph/GSD milestone + Failure Memory Bookends injection)")
     parser.add_argument("--model", default="pro", help="Model tier alias ('pro', 'flash', 'flash_lite') or explicit model ID (default: pro)")
     parser.add_argument("--title", default=None, help="Optional explicit title for the fresh relay conversation")
     parser.add_argument("--next-step", default="", help="Optional 1-line summary of the immediate next step to execute")
@@ -156,14 +158,36 @@ def main():
     fil_line = ""
     if args.fil_directeur and os.path.exists(os.path.abspath(args.fil_directeur)):
         fil_line = f" et le fil directeur persistant `{os.path.abspath(args.fil_directeur)}`"
+
+    state_abs = None
+    state_block = ""
+    state_flag_hint = ""
+    if args.state and os.path.exists(os.path.abspath(args.state)):
+        state_abs = os.path.abspath(args.state)
+        state_flag_hint = f" --state {state_abs}"
+        try:
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            if script_dir not in sys.path:
+                sys.path.insert(0, script_dir)
+            import milestone_state as ms_mod
+            brief = ms_mod.render_bookends_brief(state_abs)
+            state_block = f"\n\n{brief}\n"
+        except Exception as exc:
+            state_block = f"\n\n(État jalons disponible dans `{state_abs}` — erreur aperçu: {exc})\n"
+
+    # Google ADK "Bookends" prompt structure: verified state & non-negotiable goal at TOP and BOTTOM
     prompt_text = (
-        f"Relais autonome à contexte neuf (0k tokens) prenant la suite de la conversation `{old_cid or 'précédente'}`.\n"
+        f"Relais autonome Smart-Zone à contexte neuf (0k tokens) prenant la suite de la conversation `{old_cid or 'précédente'}`.\n"
         f"Lis intégralement le fichier de handoff `{handoff_abs}`{fil_line} dès ton premier outil (`read_file`), "
-        f"puis reprends immédiatement le travail là où il s'est arrêté sans refaire ce qui est déjà validé."
+        f"puis reprends immédiatement le travail là où il s'est arrêté sans JAMAIS refaire un jalon déjà vérifié `DONE`."
+        f"{state_block}"
         f"{next_line}"
-        f"Rappel : travaille en mode Parent Ultra-Mince (délègue lectures PNG / gros builds à des sous-agents jetables). "
-        f"Si tu approches 280k–360k tokens en mode autonome sans humain, mets à jour le handoff, annule tes crons locaux actifs "
-        f"et relance `context_relay.py` (toujours après fin des sous-agents actifs)."
+        f"Règles Smart-Zone (anti-Context Rot / Dumb Zone) : travaille en mode Parent Ultra-Mince (0 PNG lu dans le parent, "
+        f"1 sous-agent jetable ≤ 60 steps / 120k par tâche atomique puis `kill` après bilan ≤ 10 lignes). "
+        f"Ne déclare jamais un jalon fini sans vérification déterministe (`milestone_state.py verify` / auditeurs OCCT). "
+        f"En mode autonome Turbo, relaie à `0k` entre deux jalons dès **`150k` tokens** (obligatoirement avant **`220k`**) via "
+        f"`python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/context_relay.py --handoff <handoff.md>{state_flag_hint} --model pro` "
+        f"après fin des sous-agents actifs et annulation de tes crons locaux."
     )
 
     req_body = {
@@ -236,6 +260,7 @@ def main():
                 "model": args.model,
                 "handoff": handoff_abs,
                 "fil_directeur": os.path.abspath(args.fil_directeur) if args.fil_directeur else None,
+                "state_file": state_abs,
             }, ensure_ascii=False) + "\n")
     except Exception:
         pass
