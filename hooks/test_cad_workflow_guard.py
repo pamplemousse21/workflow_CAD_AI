@@ -1701,6 +1701,26 @@ def main():
         assert pr48a.returncode == 2 and r48a.get("verdict") == "VETO", f"T48a baseline should VETO: {pr48a.returncode} {r48a.get('veto_reasons')}"
         assert any(fs["area_mm2"] >= 80.0 and fs["severity"] == "VETO" for fs in r48a.get("floating_midair_starts", [])), f"T48a missing floating start VETO: {r48a.get('floating_midair_starts')}"
 
+        # T48a2: CR-001 exists WITHOUT human_approved_waiver -> HARD VETO (v2.3.2 anti-cheat)
+        pr48_unapp_cr, r48_unapp_cr = _run_dfm48({**base_entry48, "supported_island_zones": [{
+            "name": "lug_tab_support",
+            "cr_id": "CR-001",
+            "human_approved": True,
+            "rationale": "Explicit vertical support under hanging lug",
+            "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5],
+            "max_area_mm2": 120.0,
+            "tolerance_mm": 0.5,
+        }]}, "unapp_cr_ticket")
+        assert pr48_unapp_cr.returncode == 2 and r48_unapp_cr.get("verdict") == "VETO", f"T48a2 unapproved CR bypassed VETO: {pr48_unapp_cr.returncode} {r48_unapp_cr.get('waived_supported_islands')}"
+        assert any("cr_missing_human_approved_waiver" in str(rj.get("reason", "")) for rj in r48_unapp_cr.get("rejected_supported_island_zones", [])), f"T48a2 missing reason: {r48_unapp_cr.get('rejected_supported_island_zones')}"
+
+        # Approve human_approved_waiver on CR-001 for positive T48b/T48c cases
+        cr48_path = os.path.join(ws48, "specs", "CHANGE_REQUESTS.json")
+        cr48_doc = json.load(open(cr48_path, encoding="utf-8"))
+        cr48_doc["tickets"][0]["human_approved_waiver"] = True
+        with open(cr48_path, "w", encoding="utf-8") as fp:
+            json.dump(cr48_doc, fp, indent=2)
+
         # T48b: valid bbox_mm + cr_id in parent specs/CHANGE_REQUESTS.json -> PASS with waived_supported_islands recorded
         pr48b, r48b = _run_dfm48({**base_entry48, "supported_island_zones": [{
             "name": "lug_tab_support",
@@ -1714,7 +1734,7 @@ def main():
         assert pr48b.returncode == 0 and r48b.get("verdict") == "PASS", f"T48b valid zone failed: {pr48b.returncode} {r48b.get('veto_reasons')} {pr48b.get('rejected_supported_island_zones')}"
         assert len(r48b.get("waived_supported_islands", [])) >= 1, f"T48b missing waived_supported_islands: {r48b}"
         assert all(w["cr_id"] == "CR-001" and w["zone"] == "lug_tab_support" and w["cr_verified_in_specs"] is True for w in r48b["waived_supported_islands"]), f"T48b bad waived record: {r48b['waived_supported_islands']}"
-        assert r48b.get("tool", "").endswith("v2.3.1"), f"T48b bad version string: {r48b.get('tool')}"
+        assert r48b.get("tool", "").endswith("v2.3.2"), f"T48b bad version string: {r48b.get('tool')}"
 
         # T48c: valid axis_range_mm + xy_bbox_mm AND center_mm + radius_mm -> PASS
         pr48c, r48c = _run_dfm48({**base_entry48, "supported_island_zones": [{
@@ -1764,7 +1784,8 @@ def main():
         pr_iso_no_rat, r_iso_no_rat = _run_iso48(z_iso_base, "no_rat")
         assert pr_iso_no_rat.returncode == 2 and r_iso_no_rat.get("verdict") == "VETO", f"T48e no-specs without rationale bypassed VETO: {r_iso_no_rat.get('rejected_supported_island_zones')}"
         pr_iso_rat, r_iso_rat = _run_iso48({**z_iso_base, "rationale": "Isolated bench test vertical lug support"}, "with_rat")
-        assert pr_iso_rat.returncode == 0 and r_iso_rat.get("verdict") == "PASS" and all(w["cr_verified_in_specs"] is False for w in r_iso_rat.get("waived_supported_islands", [])), f"T48e no-specs with rationale failed: {r_iso_rat.get('veto_reasons')} {r_iso_rat.get('rejected_supported_island_zones')}"
+        assert pr_iso_rat.returncode == 0 and r_iso_rat.get("verdict") == "PASS" and all(w["cr_verified_in_specs"] is False and w["cr_source"] == "ISOLATED_NO_SPECS_FILE" for w in r_iso_rat.get("waived_supported_islands", [])), f"T48e no-specs with rationale failed: {r_iso_rat.get('veto_reasons')} {r_iso_rat.get('rejected_supported_island_zones')}"
+        assert r_iso_rat.get("supported_island_cr_source") == "ISOLATED_NO_SPECS_FILE", f"T48e bad cr_source: {r_iso_rat.get('supported_island_cr_source')}"
         pr_iso_miss_specs, r_iso_miss_specs = _run_iso48({**z_iso_base, "rationale": "Must fail closed"}, "miss_specs_dir", extra_args=["--specs-dir", os.path.join(iso48, "nonexistent_specs")])
         assert pr_iso_miss_specs.returncode == 2 and r_iso_miss_specs.get("verdict") == "VETO", f"T48e explicit missing --specs-dir bypassed VETO: {r_iso_miss_specs}"
 
@@ -2016,12 +2037,24 @@ def main():
         assert pr51a.returncode == 2 and r51a.get("verdict") == "VETO", f"T51a baseline should VETO: {pr51a.returncode} {r51a.get('veto_reasons')}"
         assert any(he["kind"] == "HORIZONTAL_FLAT_START_EDGE" and he["severity"] == "VETO" for he in r51a.get("horizontal_midair_edges", [])), f"T51a missing HEDGE VETO: {r51a.get('horizontal_midair_edges')}"
 
+        # T51a2: CR-001 exists WITHOUT human_approved_waiver -> HARD VETO (v2.3.2 anti-cheat)
+        pr51_unapp_cr, r51_unapp_cr = _run_dfm51(lip_step, {**base_entry51, "horizontal_edge_waivers": [valid_w51]}, "unapp_cr_ticket")
+        assert pr51_unapp_cr.returncode == 2 and r51_unapp_cr.get("verdict") == "VETO", f"T51a2 unapproved CR bypassed VETO: {pr51_unapp_cr.returncode} {r51_unapp_cr.get('waived_horizontal_edges')}"
+        assert any("cr_missing_human_approved_waiver" in str(rj.get("reason", "")) for rj in r51_unapp_cr.get("rejected_horizontal_edge_waivers", [])), f"T51a2 missing reason: {r51_unapp_cr.get('rejected_horizontal_edge_waivers')}"
+
+        # Approve human_approved_waiver on CR-001 for positive T51b cases
+        cr51_path = os.path.join(ws51, "specs", "CHANGE_REQUESTS.json")
+        cr51_doc = json.load(open(cr51_path, encoding="utf-8"))
+        cr51_doc["tickets"][0]["human_approved_waiver"] = True
+        with open(cr51_path, "w", encoding="utf-8") as fp:
+            json.dump(cr51_doc, fp, indent=2)
+
         # T51b: positive valid waiver under MINIMAL_INTERNAL_SUPPORTS -> PASS + waived_horizontal_edges recorded, AND 250 mm² cap preserved
         pr51b, r51b = _run_dfm51(lip_step, {**base_entry51, "horizontal_edge_waivers": [valid_w51]}, "valid")
         assert pr51b.returncode == 0 and r51b.get("verdict") == "PASS", f"T51b valid waiver failed: {pr51b.returncode} {r51b.get('veto_reasons')} {r51b.get('rejected_horizontal_edge_waivers')}"
         wh51 = r51b.get("waived_horizontal_edges", [])
         assert len(wh51) == 1 and wh51[0]["name"] == "groove_edge_waiver" and wh51[0]["cr_id"] == "CR-001" and wh51[0]["cr_verified_in_specs"] is True, f"T51b bad waived_horizontal_edges: {wh51}"
-        assert r51b.get("tool", "").endswith("v2.3.1"), f"T51b bad version: {r51b.get('tool')}"
+        assert r51b.get("tool", "").endswith("v2.3.2"), f"T51b bad version: {r51b.get('tool')}"
 
         pr51_cap, r51_cap = _run_dfm51(big_lip_step, {
             **base_entry51,
@@ -2069,7 +2102,8 @@ def main():
         pr_i1, r_i1 = _run_iso51(w_no_rat, "no_rat")
         assert pr_i1.returncode == 2 and r_i1.get("verdict") == "VETO", f"T51d no-specs without rationale bypassed VETO: {r_i1.get('rejected_horizontal_edge_waivers')}"
         pr_i2, r_i2 = _run_iso51(valid_w51, "with_rat")
-        assert pr_i2.returncode == 0 and r_i2.get("verdict") == "PASS" and r_i2["waived_horizontal_edges"][0]["cr_verified_in_specs"] is False, f"T51d no-specs with rationale failed: {r_i2.get('veto_reasons')}"
+        assert pr_i2.returncode == 0 and r_i2.get("verdict") == "PASS" and r_i2["waived_horizontal_edges"][0]["cr_verified_in_specs"] is False and r_i2["waived_horizontal_edges"][0]["cr_source"] == "ISOLATED_NO_SPECS_FILE", f"T51d no-specs with rationale failed: {r_i2.get('veto_reasons')}"
+        assert r_i2.get("horizontal_edge_cr_source") == "ISOLATED_NO_SPECS_FILE", f"T51d bad cr_source: {r_i2.get('horizontal_edge_cr_source')}"
         pr_i3, r_i3 = _run_iso51(valid_w51, "miss_specs", extra_args=["--specs-dir", os.path.join(iso51, "missing_specs")])
         assert pr_i3.returncode == 2 and r_i3.get("verdict") == "VETO", f"T51d missing --specs-dir bypassed VETO: {r_i3}"
 
@@ -2103,7 +2137,143 @@ def main():
             assert not hits51, f"T51e project leak {hits51} in {rel51}"
         print(f"[PASS] T51 v5.0.6 DFM horizontal_edge_waivers + OCCT intersector perf OK ({p51_perf.stdout.strip()})")
 
-        print("\n=== ALL 51/51 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD, V5.0.4 SUPPORTED-ISLANDS, V5.0.5 FUNCTIONAL-CONTRACTS & V5.0.6 HEDGE-WAIVER/PERF TESTS PASSED ===")
+        # 52. v5.0.7 DFM untruncated max_flat_cluster_mm2 (>15 non-flat clusters) + hardened CHANGE_REQUESTS.json verifier
+        ws52 = os.path.join(tmp, "proj_t52")
+        sub52 = os.path.join(ws52, "cad")
+        specs52 = os.path.join(ws52, "specs")
+        os.makedirs(sub52, exist_ok=True)
+        os.makedirs(specs52, exist_ok=True)
+
+        # T52a: build a single solid with 18 non-flat 55° overhang clusters (~44 mm² each) + 1 smaller flat 90° cluster (~31 mm²)
+        t52_step = os.path.join(sub52, "ManyOverhangs.step")
+        occt_t52 = "\n".join([
+            "import math",
+            "from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakePrism",
+            "from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeFace",
+            "from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse",
+            "from OCP.gp import gp_Pnt, gp_Vec",
+            "from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs",
+            "s = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(330, 32, 3)).Shape()",
+            "dz = 6.0 * math.tan(math.radians(35.0))",  # overhang from vertical = 55 deg (non-flat: < 70 deg)
+            "for i in range(18):",
+            "    x0 = 5.0 + 16.0 * i",
+            "    col = BRepPrimAPI_MakeBox(gp_Pnt(x0, 22.0, 2.0), gp_Pnt(x0 + 6.0, 28.0, 20.0)).Shape()",
+            "    s = BRepAlgoAPI_Fuse(s, col).Shape()",
+            "    poly = BRepBuilderAPI_MakePolygon()",
+            "    for p in [(x0, 22.0, 14.0), (x0, 16.0, 14.0 + dz), (x0, 16.0, 20.0), (x0, 22.0, 20.0)]:",
+            "        poly.Add(gp_Pnt(*p))",
+            "    poly.Close()",
+            "    w = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(poly.Wire()).Face(), gp_Vec(6.0, 0.0, 0.0)).Shape()",
+            "    s = BRepAlgoAPI_Fuse(s, w).Shape()",
+            "# 1 smaller flat 90-deg underside ceiling (~31.4 mm²) at x=[301.2, 306.8], y=[16.0, 21.6], z=16.0",
+            "col_f = BRepPrimAPI_MakeBox(gp_Pnt(301.2, 21.6, 2.0), gp_Pnt(306.8, 28.0, 20.0)).Shape()",
+            "shelf = BRepPrimAPI_MakeBox(gp_Pnt(301.2, 16.0, 16.0), gp_Pnt(306.8, 22.0, 20.0)).Shape()",
+            "s = BRepAlgoAPI_Fuse(s, col_f).Shape()",
+            "s = BRepAlgoAPI_Fuse(s, shelf).Shape()",
+            "wr = STEPControl_Writer()",
+            "wr.Transfer(s, STEPControl_AsIs)",
+            f"wr.Write({t52_step!r})",
+            "print('OCCT_T52_OK')",
+        ])
+        p52_gen = subprocess.run([occt_py44, "-c", occt_t52], capture_output=True, text=True)
+        assert p52_gen.returncode == 0 and "OCCT_T52_OK" in p52_gen.stdout, f"T52 STEP gen failed: {p52_gen.stdout} {p52_gen.stderr}"
+
+        p52a = subprocess.run([
+            occt_py44, "-c",
+            f"import json, sys; sys.path.insert(0, {scripts_dir!r}); "
+            "from occt_backend import FreeCAD, Part; "
+            "import dfm_geometry_auditor as dfm; "
+            f"sh = Part.read({t52_step!r}); "
+            "oh = dfm.audit_overhangs(sh, FreeCAD.Vector(0, 0, 1), max_overhang_deg=45.0, tess_tol=0.25); "
+            "print(json.dumps(oh)); "
+            "assert oh['flat_clusters_count'] >= 1, f'missing flat cluster: {oh}'; "
+            "assert oh['max_flat_cluster_mm2'] >= 28.0, f'max_flat_cluster_mm2 truncated/wrong: {oh}'; "
+            "assert len(oh['clusters']) > 15, f'flat cluster should be appended past top 15: len={len(oh[\"clusters\"])}'; "
+            "assert any(c['is_flat_ceiling'] and c['area_mm2'] >= 28.0 for c in oh['clusters']), f'flat cluster missing from JSON clusters: {oh[\"clusters\"]}'; "
+            "assert dfm._get_max_flat_cluster_mm2({'max_flat_cluster_mm2': 31.36, 'clusters': []}) == 31.36; "
+            "assert dfm._get_max_flat_cluster_mm2({'clusters': [{'is_flat_ceiling': True, 'area_mm2': 19.5}]}) == 19.5; "
+            "assert dfm._ticket_matches_part({'part': '06_Wing'}, ['Wing_Main_NACA2412_V5'])[0] is True; "
+            "assert dfm._ticket_matches_part({'part': 'Pod_Fairing'}, ['Pod_Fairing_V5'])[0] is True; "
+            "assert dfm._ticket_matches_part({'part': 'Tank', 'coupled_parts': ['BracketLug']}, ['BracketLug'])[0] is True; "
+            "assert dfm._ticket_matches_part({'part': 'Tank'}, ['Bracket'])[0] is False; "
+            "assert dfm._ticket_matches_part({'part': 'Part_01'}, ['Part_02'])[0] is False; "
+            "assert dfm._ticket_matches_part({'part': 'V1'}, ['BracketLug'])[0] is False; "
+            "print('T52A_OK')"
+        ], capture_output=True, text=True)
+        assert p52a.returncode == 0 and "T52A_OK" in p52a.stdout, f"T52a failed: {p52a.stdout} {p52a.stderr}"
+
+        # T52b: hardened CHANGE_REQUESTS.json anti-cheat on BOTH supported_island_zones AND horizontal_edge_waivers
+        def _write_cr52(tickets):
+            with open(os.path.join(specs52, "CHANGE_REQUESTS.json"), "w", encoding="utf-8") as fp:
+                json.dump({"tickets": tickets}, fp, indent=2)
+
+        def _run_dfm52(step_p, entry_dict, tag, extra_args=None):
+            plan_p = os.path.join(sub52, f"plan_{tag}.json")
+            out_p = os.path.join(sub52, f"out_{tag}.json")
+            with open(plan_p, "w", encoding="utf-8") as fp:
+                json.dump({"parts": [entry_dict]}, fp)
+            cmd = [occt_py44, dfm_sc, step_p, "--plan", plan_p, "--json", out_p] + (extra_args if extra_args is not None else ["--specs-dir", specs52])
+            pr = subprocess.run(cmd, capture_output=True, text=True)
+            rpt = json.load(open(out_p, encoding="utf-8")) if os.path.isfile(out_p) else {}
+            return pr, rpt
+
+        z52 = {
+            "name": "lug_tab_support",
+            "cr_id": "CR-010",
+            "human_approved": True,
+            "rationale": "Explicit vertical support under hanging lug",
+            "bbox_mm": [17.0, -1.0, 11.0, 31.0, 8.0, 13.5],
+            "max_area_mm2": 120.0,
+            "tolerance_mm": 0.5,
+        }
+        w52 = {**valid_w51, "cr_id": "CR-010"}
+
+        # First: auto-discovered specs/ directory exists WITHOUT CHANGE_REQUESTS.json -> STRICT VETO (never falls back to ISOLATED_NO_SPECS_FILE)
+        ws52_empty = os.path.join(tmp, "proj_t52_emptyspecs")
+        sub52_empty = os.path.join(ws52_empty, "cad")
+        os.makedirs(sub52_empty, exist_ok=True)
+        os.makedirs(os.path.join(ws52_empty, "specs"), exist_ok=True)
+        lug52_empty = os.path.join(sub52_empty, "BracketLug.step")
+        lip52_empty = os.path.join(sub52_empty, "GrooveLip.step")
+        for src_p, dst_p in ((lug_step, lug52_empty), (lip_step, lip52_empty)):
+            with open(src_p, "rb") as sf, open(dst_p, "wb") as df:
+                df.write(sf.read())
+        pr52_nsf_z, r52_nsf_z = _run_dfm52(lug52_empty, {**base_entry48, "supported_island_zones": [z52]}, "specs_dir_no_file_z", extra_args=[])
+        pr52_nsf_w, r52_nsf_w = _run_dfm52(lip52_empty, {**base_entry51, "horizontal_edge_waivers": [w52]}, "specs_dir_no_file_w", extra_args=[])
+        assert pr52_nsf_z.returncode == 2 and r52_nsf_z.get("verdict") == "VETO", f"T52b specs/ missing CR file bypassed (island): {r52_nsf_z.get('rejected_supported_island_zones')}"
+        assert any("without CHANGE_REQUESTS.json" in str(r.get("reason", "")) for r in r52_nsf_z.get("rejected_supported_island_zones", [])), f"T52b wrong reason (island): {r52_nsf_z.get('rejected_supported_island_zones')}"
+        assert pr52_nsf_w.returncode == 2 and r52_nsf_w.get("verdict") == "VETO", f"T52b specs/ missing CR file bypassed (hedge): {r52_nsf_w.get('rejected_horizontal_edge_waivers')}"
+        assert any("without CHANGE_REQUESTS.json" in str(r.get("reason", "")) for r in r52_nsf_w.get("rejected_horizontal_edge_waivers", [])), f"T52b wrong reason (hedge): {r52_nsf_w.get('rejected_horizontal_edge_waivers')}"
+
+        cr_neg_matrix = [
+            ("no_human_waiver_flag", {"id": "CR-010", "part": "BracketLug", "coupled_parts": ["GrooveLip"], "status": "OPEN"}, "cr_missing_human_approved_waiver"),
+            ("status_rejected", {"id": "CR-010", "part": "BracketLug", "coupled_parts": ["GrooveLip"], "status": "REJECTED", "human_approved_waiver": True}, "REJECTED"),
+            ("status_wontfix", {"id": "CR-010", "part": "BracketLug", "coupled_parts": ["GrooveLip"], "status": "WONTFIX", "human_approved_waiver": True}, "WONTFIX"),
+            ("status_closed_rejected", {"id": "CR-010", "part": "BracketLug", "coupled_parts": ["GrooveLip"], "status": "CLOSED_REJECTED", "human_approved_waiver": True}, "CLOSED_REJECTED"),
+            ("status_cancelled", {"id": "CR-010", "part": "BracketLug", "coupled_parts": ["GrooveLip"], "status": "CANCELLED", "human_approved_waiver": True}, "CANCELLED"),
+            ("wrong_part", {"id": "CR-010", "part": "Tank", "status": "OPEN", "human_approved_waiver": True}, "cr_part_mismatch"),
+        ]
+        for tag, ticket, expect_tok in cr_neg_matrix:
+            _write_cr52([ticket])
+            prz, rz = _run_dfm52(lug_step, {**base_entry48, "supported_island_zones": [z52]}, f"z_{tag}")
+            prw, rw = _run_dfm52(lip_step, {**base_entry51, "horizontal_edge_waivers": [w52]}, f"w_{tag}")
+            assert prz.returncode == 2 and rz.get("verdict") == "VETO" and any(expect_tok in str(r.get("reason", "")) for r in rz.get("rejected_supported_island_zones", [])), (
+                f"T52b island '{tag}' failed: rc={prz.returncode} rej={rz.get('rejected_supported_island_zones')}"
+            )
+            assert prw.returncode == 2 and rw.get("verdict") == "VETO" and any(expect_tok in str(r.get("reason", "")) for r in rw.get("rejected_horizontal_edge_waivers", [])), (
+                f"T52b hedge '{tag}' failed: rc={prw.returncode} rej={rw.get('rejected_horizontal_edge_waivers')}"
+            )
+
+        # Positive: human_approved=True (alt key) + VERIFIED_3D + coupled_parts match -> BOTH PASS
+        _write_cr52([{"id": "CR-010", "part": "BracketLug", "coupled_parts": ["GrooveLip"], "status": "VERIFIED_3D", "human_approved": True}])
+        prz_ok, rz_ok = _run_dfm52(lug_step, {**base_entry48, "supported_island_zones": [z52]}, "z_ok_alt")
+        prw_ok, rw_ok = _run_dfm52(lip_step, {**base_entry51, "horizontal_edge_waivers": [w52]}, "w_ok_alt")
+        assert prz_ok.returncode == 0 and rz_ok.get("verdict") == "PASS", f"T52b island valid alt failed: {rz_ok.get('veto_reasons')} {rz_ok.get('rejected_supported_island_zones')}"
+        assert prw_ok.returncode == 0 and rw_ok.get("verdict") == "PASS", f"T52b hedge valid alt failed: {rw_ok.get('veto_reasons')} {rw_ok.get('rejected_horizontal_edge_waivers')}"
+
+        print("[PASS] T52 v5.0.7 DFM untruncated max_flat_cluster_mm2 (>15 non-flat) + hardened CHANGE_REQUESTS.json anti-cheat OK")
+
+        print("\n=== ALL 52/52 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD, V5.0.4 SUPPORTED-ISLANDS, V5.0.5 FUNCTIONAL-CONTRACTS, V5.0.6 HEDGE-WAIVER/PERF & V5.0.7 FLAT-CLUSTER/CR-HARDENING TESTS PASSED ===")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v2.3.1 — Physical Layer-by-Layer Slicer + Supported Island Zones + Horizontal Edge Waivers)
+CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v2.3.2 — Physical Layer-by-Layer Slicer + Supported Island Zones + Horizontal Edge Waivers + Hardened CR & Flat-Cluster Checks)
 =================================================================
 100% generic, part-agnostic B-Rep + mesh geometric auditor runnable directly via
 FreeCAD Python (`AppRun python dfm_geometry_auditor.py <part.step> ...`).
@@ -53,6 +53,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 from collections import defaultdict
 
@@ -969,7 +970,14 @@ def audit_overhangs(solid, build_axis, max_overhang_deg=45.0, tess_tol=0.25):
 
     verts, tris = solid.tessellate(tess_tol)
     if not tris:
-        return {"bad_triangles": 0, "bad_area_mm2": 0.0, "flat_ceiling_area_mm2": 0.0, "clusters": []}
+        return {
+            "bad_triangles": 0,
+            "bad_area_mm2": 0.0,
+            "flat_ceiling_area_mm2": 0.0,
+            "max_flat_cluster_mm2": 0.0,
+            "flat_clusters_count": 0,
+            "clusters": [],
+        }
 
     V = np.array([[p.x, p.y, p.z] for p in verts], dtype=float)
     T = np.array(tris, dtype=int)
@@ -1021,13 +1029,26 @@ def audit_overhangs(solid, build_axis, max_overhang_deg=45.0, tess_tol=0.25):
             "is_flat_ceiling": g["max_angle"] >= 70.0,
         })
 
+    flat_only = [c for c in clusters if c["is_flat_ceiling"]]
+    max_flat_cluster_mm2 = round(max((c["area_mm2"] for c in flat_only), default=0.0), 2)
+    flat_clusters_count = len(flat_only)
+
+    top_clusters = list(clusters[:15])
+    seen_ids = {id(c) for c in top_clusters}
+    for c in flat_only[:5]:
+        if id(c) not in seen_ids:
+            top_clusters.append(c)
+            seen_ids.add(id(c))
+
     return {
         "build_axis": [round(float(u[0]), 2), round(float(u[1]), 2), round(float(u[2]), 2)],
         "max_overhang_deg_limit": max_overhang_deg,
         "bad_triangles": int(len(bad_idx)),
         "bad_area_mm2": round(bad_area, 2),
         "flat_ceiling_area_mm2": round(flat_area, 2),
-        "clusters": clusters[:15],
+        "max_flat_cluster_mm2": max_flat_cluster_mm2,
+        "flat_clusters_count": flat_clusters_count,
+        "clusters": top_clusters,
     }
 
 
@@ -1731,31 +1752,128 @@ def _is_finite_number(val):
     return math.isfinite(float(val))
 
 
+DISALLOWED_CR_STATUSES = frozenset({"REJECTED", "WONTFIX", "CLOSED_REJECTED", "CANCELLED"})
+ISOLATED_CR_SOURCE = "ISOLATED_NO_SPECS_FILE"
+_PART_STOP_TOKENS = frozenset({
+    "part", "step", "stp", "cad", "rev", "ver", "main", "final", "new", "old", "tmp", "test", "copy", "asm", "sub",
+})
+
+
+def _get_max_flat_cluster_mm2(oh):
+    """Return max flat-ceiling cluster area (mm²) preferring untruncated field with clusters fallback."""
+    if not isinstance(oh, dict):
+        return 0.0
+    val = oh.get("max_flat_cluster_mm2")
+    if _is_finite_number(val):
+        return float(val)
+    flat_clusters = [c["area_mm2"] for c in oh.get("clusters", []) if c.get("is_flat_ceiling")]
+    return float(max(flat_clusters)) if flat_clusters else 0.0
+
+
+def _significant_part_tokens(name):
+    """Extract normalized alphanumeric tokens (>= 3 chars, non-numeric, non-generic) for part matching."""
+    if not name:
+        return set()
+    toks = set()
+    for t in re.split(r"[^a-z0-9]+", str(name).lower()):
+        if len(t) >= 3 and not t.isdigit() and t not in _PART_STOP_TOKENS:
+            toks.add(t)
+    return toks
+
+
+def _compact_alnum(name):
+    return re.sub(r"[^a-z0-9]+", "", str(name or "").lower())
+
+
+def _extract_audited_part_names(plan_entry, step_file):
+    names = []
+    if isinstance(plan_entry, dict):
+        pid = plan_entry.get("part_id")
+        if isinstance(pid, str) and pid.strip():
+            names.append(pid.strip())
+    if step_file:
+        stem = os.path.splitext(os.path.basename(step_file))[0].strip()
+        if stem and stem not in names:
+            names.append(stem)
+    return names
+
+
+def _ticket_matches_part(ticket, part_names):
+    """Verify loose-but-real token/substring match between ticket part/coupled_parts and audited part names."""
+    targets = []
+    raw_part = ticket.get("part")
+    if isinstance(raw_part, str) and raw_part.strip():
+        targets.append(raw_part.strip())
+    coupled = ticket.get("coupled_parts")
+    if isinstance(coupled, str) and coupled.strip():
+        targets.append(coupled.strip())
+    elif isinstance(coupled, (list, tuple)):
+        for cp in coupled:
+            if isinstance(cp, str) and cp.strip():
+                targets.append(cp.strip())
+    if not targets:
+        return True, None
+    clean_parts = [str(p).strip() for p in (part_names or []) if isinstance(p, str) and p.strip()]
+    if not clean_parts:
+        return True, None
+
+    part_toks = set()
+    part_compacts = []
+    for p in clean_parts:
+        part_toks.update(_significant_part_tokens(p))
+        c = _compact_alnum(p)
+        if len(c) >= 3:
+            part_compacts.append(c)
+
+    for tgt in targets:
+        t_toks = _significant_part_tokens(tgt)
+        if t_toks and (t_toks & part_toks):
+            return True, None
+        tc = _compact_alnum(tgt)
+        if len(tc) >= 3:
+            for pc in part_compacts:
+                if pc == tc or (len(tc) >= 4 and tc in pc) or (len(pc) >= 4 and pc in tc):
+                    return True, None
+    return False, (
+        f"cr_part_mismatch: ticket targets {targets!r} which does not match audited part {clean_parts!r}"
+    )
+
+
 def _resolve_change_requests_file(step_file, plan_path=None, specs_dir=None):
-    """Locate specs/CHANGE_REQUESTS.json via --specs-dir or up to 4 parent dirs from plan/step."""
+    """
+    Locate specs/CHANGE_REQUESTS.json via --specs-dir or up to 4 parent dirs from plan/step.
+    Returns (path_or_None, mode) where mode is 'found' | 'explicit_missing' | 'specs_dir_missing' | 'none'.
+    """
     if specs_dir:
-        return os.path.join(os.path.abspath(specs_dir), "CHANGE_REQUESTS.json"), True
+        cand = os.path.join(os.path.abspath(specs_dir), "CHANGE_REQUESTS.json")
+        return cand, ("found" if os.path.isfile(cand) else "explicit_missing")
     roots = []
     for p in (plan_path, step_file):
         if p:
             d = os.path.dirname(os.path.abspath(p))
             if d and d not in roots:
                 roots.append(d)
+    first_specs_dir_missing = None
     for start in roots:
         cur = start
         for _ in range(5):  # start dir + up to 4 parent dirs
-            cand = os.path.join(cur, "specs", "CHANGE_REQUESTS.json")
+            sdir = os.path.join(cur, "specs")
+            cand = os.path.join(sdir, "CHANGE_REQUESTS.json")
             if os.path.isfile(cand):
-                return cand, False
+                return cand, "found"
+            if os.path.isdir(sdir) and first_specs_dir_missing is None:
+                first_specs_dir_missing = cand
             parent = os.path.dirname(cur)
             if not parent or parent == cur:
                 break
             cur = parent
-    return None, False
+    if first_specs_dir_missing is not None:
+        return first_specs_dir_missing, "specs_dir_missing"
+    return None, "none"
 
 
-def _load_cr_ticket_ids(cr_path):
-    """Load uppercase CR ticket IDs from specs/CHANGE_REQUESTS.json. Returns (ids_set, error_str)."""
+def _load_cr_tickets(cr_path):
+    """Load full dict mapping uppercase CR ID -> ticket dict from specs/CHANGE_REQUESTS.json."""
     try:
         with open(cr_path, "r", encoding="utf-8") as fp:
             data = json.load(fp)
@@ -1769,34 +1887,30 @@ def _load_cr_ticket_ids(cr_path):
         tickets = data
     else:
         return None, f"invalid {os.path.basename(cr_path)}: root must be object or list"
-    ids = set()
+    ticket_map = {}
     for t in tickets:
         if isinstance(t, dict):
             tid = str(t.get("id") or "").strip().upper()
             if tid:
-                ids.add(tid)
-    return ids, None
+                ticket_map[tid] = t
+    return ticket_map, None
 
 
 def _resolve_cr_context(step_file, plan_path=None, specs_dir=None):
-    """Resolve specs/CHANGE_REQUESTS.json and return (cr_path, cr_ids_or_None, cr_err_or_None, cr_source_info)."""
-    cr_path, cr_explicit = _resolve_change_requests_file(step_file, plan_path=plan_path, specs_dir=specs_dir)
-    cr_ids = None
-    cr_err = None
-    cr_source_info = None
-    if cr_path is not None:
-        cr_source_info = cr_path
-        if os.path.isfile(cr_path):
-            cr_ids, cr_err = _load_cr_ticket_ids(cr_path)
-        elif cr_explicit:
-            cr_err = f"explicit --specs-dir missing CHANGE_REQUESTS.json: {cr_path}"
-        else:
-            cr_source_info = None
-    return cr_path, cr_ids, cr_err, cr_source_info
+    """Resolve specs/CHANGE_REQUESTS.json and return (cr_path, cr_tickets_or_None, cr_err_or_None, cr_source_info)."""
+    cr_path, mode = _resolve_change_requests_file(step_file, plan_path=plan_path, specs_dir=specs_dir)
+    if mode == "found":
+        cr_tickets, cr_err = _load_cr_tickets(cr_path)
+        return cr_path, cr_tickets, cr_err, cr_path
+    if mode == "explicit_missing":
+        return cr_path, None, f"explicit --specs-dir missing CHANGE_REQUESTS.json: {cr_path}", cr_path
+    if mode == "specs_dir_missing":
+        return cr_path, None, f"specs/ directory exists without CHANGE_REQUESTS.json: {cr_path}", cr_path
+    return None, None, None, ISOLATED_CR_SOURCE
 
 
-def _verify_waiver_cr_id(entry, cr_path, cr_ids, cr_err):
-    """Verify non-empty cr_id string against specs/CHANGE_REQUESTS.json (or require non-empty rationale if absent)."""
+def _verify_waiver_cr_id(entry, cr_path, cr_tickets, cr_err, part_names=None):
+    """Verify cr_id against specs/CHANGE_REQUESTS.json ticket fields (or require rationale in isolated mode)."""
     cr_id_raw = entry.get("cr_id")
     if not isinstance(cr_id_raw, str) or not cr_id_raw.strip():
         return None, "", False, "non-empty cr_id string is required"
@@ -1804,9 +1918,22 @@ def _verify_waiver_cr_id(entry, cr_path, cr_ids, cr_err):
     rationale = entry.get("rationale").strip() if isinstance(entry.get("rationale"), str) else ""
     if cr_err is not None:
         return cr_id, rationale, False, cr_err
-    if cr_ids is not None:
-        if cr_id.upper() not in cr_ids:
+    if cr_tickets is not None:
+        ticket = cr_tickets.get(cr_id.upper())
+        if ticket is None:
             return cr_id, rationale, False, f"cr_id '{cr_id}' not found in {os.path.basename(cr_path)}"
+        status = str(ticket.get("status") or "").strip().upper()
+        if status in DISALLOWED_CR_STATUSES:
+            return cr_id, rationale, False, f"cr_id '{cr_id}' has disallowed status '{status}' in {os.path.basename(cr_path)}"
+        if not (ticket.get("human_approved_waiver") is True or ticket.get("human_approved") is True):
+            return (
+                cr_id, rationale, False,
+                f"cr_missing_human_approved_waiver: cr_id '{cr_id}' in {os.path.basename(cr_path)} "
+                "must set human_approved_waiver: true (or human_approved: true)",
+            )
+        part_ok, part_err = _ticket_matches_part(ticket, part_names)
+        if not part_ok:
+            return cr_id, rationale, False, part_err
         return cr_id, rationale, True, None
     if not rationale:
         return cr_id, rationale, False, "no specs/CHANGE_REQUESTS.json found and non-empty rationale is required"
@@ -1843,7 +1970,8 @@ def _validate_supported_island_zones(plan_entry, step_file, plan_path=None, spec
         )
         return [], [{"zone": "<all>", "reason": reason}], None
 
-    cr_path, cr_ids, cr_err, cr_source_info = _resolve_cr_context(step_file, plan_path=plan_path, specs_dir=specs_dir)
+    cr_path, cr_tickets, cr_err, cr_source_info = _resolve_cr_context(step_file, plan_path=plan_path, specs_dir=specs_dir)
+    part_names = _extract_audited_part_names(plan_entry, step_file)
 
     valid_zones = []
     rejected_zones = []
@@ -1856,7 +1984,7 @@ def _validate_supported_island_zones(plan_entry, step_file, plan_path=None, spec
         if z.get("human_approved") is not True:
             rejected_zones.append({"zone": zname, "reason": "human_approved must be literally true"})
             continue
-        cr_id, rationale, cr_verified, cr_fail = _verify_waiver_cr_id(z, cr_path, cr_ids, cr_err)
+        cr_id, rationale, cr_verified, cr_fail = _verify_waiver_cr_id(z, cr_path, cr_tickets, cr_err, part_names=part_names)
         if cr_fail is not None:
             rej = {"zone": zname, "reason": cr_fail}
             if cr_id:
@@ -1893,6 +2021,7 @@ def _validate_supported_island_zones(plan_entry, step_file, plan_path=None, spec
             "cr_id": cr_id,
             "rationale": rationale,
             "cr_verified_in_specs": cr_verified,
+            "cr_source": cr_source_info,
             "max_area_mm2": max_area,
             "tolerance_mm": tol_mm,
         }
@@ -2031,7 +2160,8 @@ def _validate_horizontal_edge_waivers(plan_entry, step_file, plan_path=None, spe
         )
         return [], [{"name": "<all>", "reason": reason}], None
 
-    cr_path, cr_ids, cr_err, cr_source_info = _resolve_cr_context(step_file, plan_path=plan_path, specs_dir=specs_dir)
+    cr_path, cr_tickets, cr_err, cr_source_info = _resolve_cr_context(step_file, plan_path=plan_path, specs_dir=specs_dir)
+    part_names = _extract_audited_part_names(plan_entry, step_file)
 
     valid_waivers = []
     rejected_waivers = []
@@ -2044,7 +2174,7 @@ def _validate_horizontal_edge_waivers(plan_entry, step_file, plan_path=None, spe
         if w.get("human_approved") is not True:
             rejected_waivers.append({"name": wname, "reason": "human_approved must be literally true"})
             continue
-        cr_id, rationale, cr_verified, cr_fail = _verify_waiver_cr_id(w, cr_path, cr_ids, cr_err)
+        cr_id, rationale, cr_verified, cr_fail = _verify_waiver_cr_id(w, cr_path, cr_tickets, cr_err, part_names=part_names)
         if cr_fail is not None:
             rej = {"name": wname, "reason": cr_fail}
             if cr_id:
@@ -2086,6 +2216,7 @@ def _validate_horizontal_edge_waivers(plan_entry, step_file, plan_path=None, spe
             "cr_id": cr_id,
             "rationale": rationale,
             "cr_verified_in_specs": cr_verified,
+            "cr_source": cr_source_info,
             "max_length_mm": max_len,
             "tolerance_mm": tol_mm,
             "bbox_mm": bb_vals,
@@ -2157,7 +2288,7 @@ def render_diagnostic_png(solid, report, png_path):
     verdict = report["verdict"]
     vcol = "#2ecc71" if verdict == "PASS" else "#ff4d4f"
     fig.suptitle(
-        f"DFM GEOMETRY AUDITOR v2.3.1 — {os.path.basename(report['file'])} | "
+        f"DFM GEOMETRY AUDITOR v2.3.2 — {os.path.basename(report['file'])} | "
         f"Process={report['process'].upper()} (t_min={report['t_min_mm']} mm) | VERDICT: {verdict}",
         color=vcol, fontsize=13, fontweight="bold", y=0.98
     )
@@ -2631,7 +2762,7 @@ def audit_slice_by_slice_sla(shape, build_axis, dz=0.50, max_deg=52.0, tess_tol=
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v2.3.1 (Physical Layer-by-Layer Slicer + Supported Island Zones + Horizontal Edge Waivers + Thin Walls, Slits, Knives, Half-Moon Bores, Overhangs & Abrupt Ledges)")
+    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v2.3.2 (Physical Layer-by-Layer Slicer + Supported Island Zones + Horizontal Edge Waivers + Hardened CR & Flat-Cluster Checks)")
     parser.add_argument("step_file", help="Path to .step / .stp / .brep file")
     parser.add_argument("--plan", type=str, default=None, help="Path to print_manufacturing_plan.json (Single Source of Truth for process, build_axis & supports_policy)")
     parser.add_argument("--specs-dir", type=str, default=None, help="Optional path to specs/ directory containing CHANGE_REQUESTS.json for verifying supported_island_zones cr_id")
@@ -2831,6 +2962,7 @@ def main(argv=None):
                 "max_area_mm2": matched["max_area_mm2"],
                 "rationale": matched["rationale"],
                 "cr_verified_in_specs": matched["cr_verified_in_specs"],
+                "cr_source": matched["cr_source"],
             }
             if "internal_enclosed" in item:
                 rec["internal_enclosed"] = bool(item.get("internal_enclosed"))
@@ -2864,6 +2996,7 @@ def main(argv=None):
                 "cr_id": matched["cr_id"],
                 "rationale": matched["rationale"],
                 "cr_verified_in_specs": matched["cr_verified_in_specs"],
+                "cr_source": matched["cr_source"],
             })
             return True
 
@@ -2930,8 +3063,7 @@ def main(argv=None):
     if oh_report:
         tight_margin_warns = []
         if 'sla_supports_mode' in locals() and sla_supports_mode:
-            flat_clusters = [c["area_mm2"] for c in oh_report.get("clusters", []) if c.get("is_flat_ceiling")]
-            max_flat = max(flat_clusters) if flat_clusters else 0.0
+            max_flat = _get_max_flat_cluster_mm2(oh_report)
             if 0.88 * args.strict_overhang_area <= max_flat <= args.strict_overhang_area:
                 tight_margin_warns.append(f"flat_ceiling={max_flat:.2f} mm² >= 88% of VETO cap ({args.strict_overhang_area:.1f} mm²)")
         else:
@@ -2941,8 +3073,7 @@ def main(argv=None):
         for tmw in tight_margin_warns:
             print(f"  [WARN-MARGIN-TIGHT] {tmw} — vérifier visuellement qu'il ne s'agit pas d'un seuil ras-les-mottes (threshold-hugging) !")
         if 'sla_supports_mode' in locals() and sla_supports_mode:
-            flat_clusters = [c["area_mm2"] for c in oh_report.get("clusters", []) if c.get("is_flat_ceiling")]
-            max_flat_cl = max(flat_clusters) if flat_clusters else 0.0
+            max_flat_cl = _get_max_flat_cluster_mm2(oh_report)
             if max_flat_cl > args.strict_overhang_area:
                 veto_reasons.append(
                     f"Single SLA flat suction-pancake overhang cluster = {max_flat_cl:.1f} mm² (> {args.strict_overhang_area} mm²)"
@@ -3027,7 +3158,7 @@ def main(argv=None):
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v2.3.1",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v2.3.2",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
         "build_axis": args.build_axis,
@@ -3062,7 +3193,7 @@ def main(argv=None):
         "horizontal_edge_cr_source": hedge_cr_source_info,
     }
 
-    print(f"=== DFM GEOMETRY AUDITOR v2.3.1 (PHYSICAL SLICER) — {os.path.basename(args.step_file)} ===")
+    print(f"=== DFM GEOMETRY AUDITOR v2.3.2 (PHYSICAL SLICER) — {os.path.basename(args.step_file)} ===")
     print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
     warn_ledges = [x for x in abrupt_overhangs if x.get("severity") == "WARN" and x.get("area_mm2", 0.0) >= 12.0]
