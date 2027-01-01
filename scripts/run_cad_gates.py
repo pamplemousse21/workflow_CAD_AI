@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.8.0
+CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.9.0
 ==================================================================
 100 % domain-agnostic executable quality gate runner for ANY mechanical/hardware CAD
 project (robotics, enclosures, mechanisms, aerospace, CNC, FDM/SLA). Ensures NO gate is
@@ -294,7 +294,7 @@ def _filter_spec_json_for_subassembly(spec_path, scoped_parts, all_parts, group_
     if isinstance(raw, list):
         items = raw
     elif isinstance(raw, dict):
-        for k in ("checks", "items", "extraction_paths", "fasteners", "captive_nuts", "nuts"):
+        for k in ("checks", "items", "extraction_paths", "fasteners", "captive_nuts", "nuts", "functional_checks", "functional_contracts", "clamps", "bushings"):
             if isinstance(raw.get(k), list):
                 wrapper_key = k
                 items = raw[k]
@@ -639,20 +639,22 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
     captive_spec_path = _find_specs_json(project_dir, "captive_nut_checks.json")
     ext_spec_path = _find_specs_json(project_dir, "extraction_checks.json")
     fast_spec_path = _find_specs_json(project_dir, "fastener_checks.json")
+    func_spec_path = _find_specs_json(project_dir, "functional_checks.json")
     temp_spec_files = []
     if subassembly_ctx:
         all_plan_parts = subassembly_ctx.get("all_parts") or audited_parts
         grp_id = subassembly_ctx.get("group_id") or ""
         filtered_specs = []
-        for sp_cand in (captive_spec_path, ext_spec_path, fast_spec_path):
+        for sp_cand in (captive_spec_path, ext_spec_path, fast_spec_path, func_spec_path):
             used_p, tmp_p = _filter_spec_json_for_subassembly(sp_cand, audited_parts, all_plan_parts, grp_id, project_dir)
             if tmp_p:
                 temp_spec_files.append(tmp_p)
             filtered_specs.append(used_p)
-        captive_spec_path, ext_spec_path, fast_spec_path = filtered_specs
+        captive_spec_path, ext_spec_path, fast_spec_path, func_spec_path = filtered_specs
     try:
         return _run_dfa_gate_inner(
             project_dir, audited_parts, manifest_path, captive_spec_path, ext_spec_path, fast_spec_path,
+            func_spec_path=func_spec_path,
             require_dfa=require_dfa, joint_filter=joint_filter, dfa_jobs=dfa_jobs,
             use_cache=use_cache, subassembly_ctx=subassembly_ctx,
         )
@@ -667,7 +669,7 @@ def run_dfa_gate(project_dir, audited_parts, require_dfa=False, joint_filter=Non
 
 def _run_dfa_gate_inner(
     project_dir, audited_parts, manifest_path, captive_spec_path, ext_spec_path, fast_spec_path,
-    require_dfa=False, joint_filter=None, dfa_jobs=4, use_cache=True, subassembly_ctx=None,
+    func_spec_path=None, require_dfa=False, joint_filter=None, dfa_jobs=4, use_cache=True, subassembly_ctx=None,
 ):
     extra_spec_args = []
     if captive_spec_path:
@@ -676,8 +678,10 @@ def _run_dfa_gate_inner(
         extra_spec_args.extend(["--extraction-spec", ext_spec_path])
     if fast_spec_path:
         extra_spec_args.extend(["--fastener-spec", fast_spec_path])
+    if func_spec_path:
+        extra_spec_args.extend(["--functional-spec", func_spec_path])
 
-    print("\n=== [GATE 2/4] DFA Fastener Insertion, Open-Air Driver Corridor, Captive-Nut & 6-DOF Retention (Cache SHA-256) ===")
+    print("\n=== [GATE 2/4] DFA Fastener Insertion, Open-Air Driver Corridor, Captive-Nut, Functional Contracts & 6-DOF Retention (Cache SHA-256) ===")
     if not os.path.exists(manifest_path):
         if extra_spec_args:
             p = subprocess.run(occt_cmd(DFA_SCRIPT, *extra_spec_args), env=occt_env(), capture_output=True, text=True)
@@ -688,9 +692,9 @@ def _run_dfa_gate_inner(
                 print("  STDERR:", p.stderr.strip()[:600])
             if require_dfa:
                 print(f"  [VETO] Manifeste DFA obligatoire manquant : {manifest_path}")
-                return False, {"status": "VETO", "reason": "missing dfa_joints_manifest.json", "spec_rc": p.returncode}
-            print(f"  -> GATE 2 VERDICT: {'PASS' if ok else 'VETO'} (specs-only, captive_nut={bool(captive_spec_path)})")
-            return ok, {"status": "PASS" if ok else "VETO", "mode": "specs_only", "captive_nut_spec": captive_spec_path}
+                return False, {"status": "VETO", "reason": "missing dfa_joints_manifest.json", "spec_rc": p.returncode, "functional_spec": func_spec_path}
+            print(f"  -> GATE 2 VERDICT: {'PASS' if ok else 'VETO'} (specs-only, captive_nut={bool(captive_spec_path)}, functional={bool(func_spec_path)})")
+            return ok, {"status": "PASS" if ok else "VETO", "mode": "specs_only", "captive_nut_spec": captive_spec_path, "functional_spec": func_spec_path}
         if require_dfa:
             print(f"  [VETO] Manifeste DFA obligatoire manquant : {manifest_path}")
             return False, {"status": "VETO", "reason": "missing dfa_joints_manifest.json"}
@@ -815,6 +819,15 @@ def _run_dfa_gate_inner(
         return False, {"status": "VETO", "reason": "missing_assembly_all_pairs"}
 
     if not all_items:
+        if extra_spec_args:
+            p = subprocess.run(occt_cmd(DFA_SCRIPT, *extra_spec_args), env=occt_env(), capture_output=True, text=True)
+            for ln in p.stdout.splitlines():
+                print("  " + ln)
+            ok_sp = p.returncode == 0
+            if not ok_sp and p.stderr.strip():
+                print("  STDERR:", p.stderr.strip()[:600])
+            print(f"  -> GATE 2 VERDICT: {'PASS' if ok_sp else 'VETO'} (manifest vide, specs={bool(extra_spec_args)}, functional={bool(func_spec_path)})")
+            return ok_sp, {"status": "PASS" if ok_sp else "VETO", "total": 0, "cached": 0, "functional_spec": func_spec_path}
         print("  [INFO] Manifeste DFA vide (0 contrôle).")
         return True, {"status": "PASS", "total": 0, "cached": 0}
 
@@ -899,9 +912,9 @@ def _run_dfa_gate_inner(
                 if p.stderr.strip():
                     print("  STDERR:", p.stderr.strip()[:600])
                 print(f"  -> GATE 2 VERDICT: VETO (specs check failed, rc={p.returncode})")
-                return False, {"status": "VETO", "total": len(all_items), "cached": cached_hits, "audited": 0, "reason": "spec_check_veto"}
-        print(f"  -> GATE 2 VERDICT: PASS ({len(all_items)}/{len(all_items)} PASS, {cached_hits} cache SHA-256)")
-        return True, {"status": "PASS", "total": len(all_items), "cached": cached_hits, "audited": 0}
+                return False, {"status": "VETO", "total": len(all_items), "cached": cached_hits, "audited": 0, "reason": "spec_check_veto", "functional_spec": func_spec_path}
+        print(f"  -> GATE 2 VERDICT: PASS ({len(all_items)}/{len(all_items)} PASS, {cached_hits} cache SHA-256, functional={bool(func_spec_path)})")
+        return True, {"status": "PASS", "total": len(all_items), "cached": cached_hits, "audited": 0, "functional_spec": func_spec_path}
 
     # Expand large assembly_all_pairs items into parallel round-robin pair slices when multi-core jobs >= 2
     # so a single 500-pair full-drone all-pairs audit runs ~4-6x faster across available CPU cores!
@@ -1008,8 +1021,8 @@ def _run_dfa_gate_inner(
         except Exception:
             pass
 
-    print(f"  -> GATE 2 VERDICT: {'PASS' if ok else 'VETO'} ({len(all_items)} contrôles, {cached_hits} cache SHA-256, {len(pending_items)} audités)")
-    return ok, {"status": "PASS" if ok else "VETO", "shards": n_shards, "total": len(all_items), "cached": cached_hits, "audited": len(pending_items)}
+    print(f"  -> GATE 2 VERDICT: {'PASS' if ok else 'VETO'} ({len(all_items)} contrôles, {cached_hits} cache SHA-256, {len(pending_items)} audités, functional={bool(func_spec_path)})")
+    return ok, {"status": "PASS" if ok else "VETO", "shards": n_shards, "total": len(all_items), "cached": cached_hits, "audited": len(pending_items), "functional_spec": func_spec_path}
 
 
 def run_cots_gate(project_dir):
@@ -1521,7 +1534,7 @@ def write_certification_receipt(project_dir, audited_parts, mode):
             }
     payload = {
         "runner": "run_cad_gates.py",
-        "version": "2.8.0",
+        "version": "2.9.0",
         "project": os.path.abspath(project_dir),
         "updated_at": now,
         "parts": parts_map,
@@ -1563,7 +1576,7 @@ def write_subassembly_receipt(project_dir, group_id, audited_parts, mode, couple
     }
     payload = {
         "runner": "run_cad_gates.py",
-        "version": "2.8.0",
+        "version": "2.9.0",
         "project": os.path.abspath(project_dir),
         "updated_at": now,
         "parts": parts_map,
@@ -1575,7 +1588,7 @@ def write_subassembly_receipt(project_dir, group_id, audited_parts, mode, couple
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.8.0 (DFM + DFA + Captive-Nut + COTS + CR Lock + Native .sc + Reviews + Fast-Track + Subassembly)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.9.0 (DFM + DFA + Captive-Nut + Functional Contracts + COTS + CR Lock + Native .sc + Reviews + Fast-Track + Subassembly)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
     parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
     parser.add_argument("--subassembly", default=None, help="Optional subassembly group_id: audit ONLY this group + its coupled_parts and write .cad_gates_certified.json['subassemblies'][group_id] without touching global certification")
@@ -1604,7 +1617,7 @@ def main():
             print(f"  [VETO] {sub_err}")
             if args.json_out:
                 with open(args.json_out, "w", encoding="utf-8") as f:
-                    json.dump({"runner": "run_cad_gates.py", "version": "2.8.0", "project": project_dir, "subassembly": sub_group, "verdict": "VETO", "error": sub_err}, f, indent=2)
+                    json.dump({"runner": "run_cad_gates.py", "version": "2.9.0", "project": project_dir, "subassembly": sub_group, "verdict": "VETO", "error": sub_err}, f, indent=2)
             sys.exit(2)
         part_filter = [p["part_id"] for p in parts]
         subassembly_ctx = {"group_id": sub_group, "all_parts": all_parts, "scoped_parts": parts}
@@ -1679,7 +1692,7 @@ def main():
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.8.0",
+        "version": "2.9.0",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
         "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4, "change_requests": r_cr, "native_sc": r_native},

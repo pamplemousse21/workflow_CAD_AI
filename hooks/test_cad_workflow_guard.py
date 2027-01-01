@@ -1774,7 +1774,170 @@ def main():
         assert not hits_dfm48, f"T48f project leak {hits_dfm48} in scripts/dfm_geometry_auditor.py"
         print("[PASS] T48 v5.0.4 DFM supported_island_zones OK (bbox/axis/center PASS, out-of-bbox/area/cap/fake-CR/no-waiver/wrong-policy/tol>2mm/no-rationale VETO)")
 
-        print("\n=== ALL 48/48 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD & V5.0.4 SUPPORTED-ISLANDS TESTS PASSED ===")
+        # 49. v5.0.5 Functional OCCT `clamp_contact` + `run_cad_gates.py` auto-detect + `cad_forensic_audit.py` v4.5.0 anti-legacy copy-paste
+        dfa_sc49 = os.path.join(scripts_dir, "dfa_fastener_access_auditor.py")
+        gates_sc49 = os.path.join(scripts_dir, "run_cad_gates.py")
+        forensic_sc49 = os.path.join(scripts_dir, "cad_forensic_audit.py")
+        ws49 = os.path.join(tmp, "proj_t49")
+        os.makedirs(os.path.join(ws49, "specs"), exist_ok=True)
+        occt_t49 = "\n".join([
+            "import math, os",
+            "from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeCone",
+            "from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut",
+            "from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform",
+            "from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs",
+            "from OCP.gp import gp_Ax2, gp_Pnt, gp_Dir, gp_Trsf, gp_Vec",
+            f"out = {ws49!r}",
+            "def write_step(sh, fn):",
+            "    wr = STEPControl_Writer()",
+            "    wr.Transfer(sh, STEPControl_AsIs)",
+            "    wr.Write(os.path.join(out, fn))",
+            "ax_host = gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(0, 1, 0))",
+            "host_open = BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(ax_host, 15.0, 30.0, math.pi).Shape(), BRepPrimAPI_MakeCylinder(ax_host, 10.1, 32.0, math.pi).Shape()).Shape()",
+            "write_step(host_open, 'host_open.step')",
+            "ax_z = gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1))",
+            "host_closed = BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(ax_z, 15.0, 30.0).Shape(), BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1)), 10.1, 32.0).Shape()).Shape()",
+            "write_step(host_closed, 'host_closed_ring.step')",
+            "a0 = -math.radians(70.0)",
+            "ax_clamp = gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(math.cos(a0), math.sin(a0), 0.0))",
+            "clamp_good = BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(ax_clamp, 14.0, 30.0, math.radians(140.0)).Shape(), BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1), gp_Dir(math.cos(a0), math.sin(a0), 0.0)), 10.05, 32.0, math.radians(140.0)).Shape()).Shape()",
+            "write_step(clamp_good, 'clamp_good.step')",
+            "tr = gp_Trsf(); tr.SetTranslation(gp_Vec(2.0, 0.0, 0.0))",
+            "clamp_float = BRepBuilderAPI_Transform(clamp_good, tr, True).Shape()",
+            "write_step(clamp_float, 'clamp_floating.step')",
+            "ax_b_outer = gp_Ax2(gp_Pnt(0, 0, -10.0), gp_Dir(0, 0, 1))",
+            "b_outer = BRepPrimAPI_MakeCylinder(ax_b_outer, 14.5, 20.0).Shape()",
+            "b_straight_bore = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -11.0), gp_Dir(0, 0, 1)), 10.1, 22.0).Shape()",
+            "b_straight = BRepAlgoAPI_Cut(b_outer, b_straight_bore).Shape()",
+            "write_step(b_straight, 'bushing_straight.step')",
+            "cone_top = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, 2.0), gp_Dir(0, 0, 1)), 10.1, 10.95, 8.5).Shape()",
+            "cone_bot = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, -2.0), gp_Dir(0, 0, -1)), 10.1, 10.95, 8.5).Shape()",
+            "b_hg = BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(b_straight, cone_top).Shape(), cone_bot).Shape()",
+            "write_step(b_hg, 'bushing_hourglass_ok.step')",
+            "b_thin = BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(ax_b_outer, 11.2, 20.0).Shape(), b_straight_bore).Shape()",
+            "write_step(b_thin, 'bushing_paper_thin.step')",
+            "print('OCCT_T49_T50_OK')",
+        ])
+        p49_gen = subprocess.run([occt_py44, "-c", occt_t49], capture_output=True, text=True)
+        assert p49_gen.returncode == 0 and "OCCT_T49_T50_OK" in p49_gen.stdout, f"T49/T50 STEP gen failed: {p49_gen.stdout} {p49_gen.stderr}"
+
+        def _run_func49(checks_list, tag):
+            sp = os.path.join(ws49, "specs", f"func_{tag}.json")
+            outp = os.path.join(ws49, f"func_out_{tag}.json")
+            with open(sp, "w", encoding="utf-8") as fp:
+                json.dump({"checks": checks_list}, fp)
+            pr = subprocess.run([occt_py44, dfa_sc49, "--functional-spec", sp, "--json", outp], capture_output=True, text=True)
+            rpt = json.load(open(outp, encoding="utf-8")) if os.path.isfile(outp) else {}
+            return pr, rpt
+
+        base_clamp = {
+            "type": "clamp_contact",
+            "name": "tube_sandwich_clamp",
+            "clamp_step": "clamp_good.step",
+            "host_step": "host_open.step",
+            "clamp_dir": [1.0, 0.0, 0.0],
+            "max_contact_gap_mm": 0.25,
+            "min_clamp_arc_deg": 75.0,
+            "min_host_open_arc_deg": 90.0,
+            "targets": [{"name": "tube_1", "center": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0], "radius_mm": 10.0, "span_min_mm": 0.0, "span_max_mm": 30.0}],
+        }
+        p49_ok, r49_ok = _run_func49([base_clamp], "clamp_ok")
+        assert p49_ok.returncode == 0 and r49_ok.get("verdict") == "PASS" and r49_ok.get("version") == "1.8.0", f"T49a valid clamp failed: {p49_ok.returncode} {p49_ok.stdout} {p49_ok.stderr}"
+        t49_m = r49_ok["functional_contracts"][0]["targets"][0]
+        assert t49_m["clamp_arc_deg"] >= 75.0 and t49_m["host_open_arc_deg"] >= 90.0, f"T49a unexpected metrics: {t49_m}"
+
+        p49_flt, r49_flt = _run_func49([{**base_clamp, "clamp_step": "clamp_floating.step"}], "clamp_float")
+        assert p49_flt.returncode == 2 and "USELESS_CLAMP_NO_CONTACT" in json.dumps(r49_flt), f"T49b floating clamp not vetoed: {p49_flt.returncode} {r49_flt}"
+
+        p49_ring, r49_ring = _run_func49([{**base_clamp, "host_step": "host_closed_ring.step"}], "clamp_ring")
+        assert p49_ring.returncode == 2 and "CLOSED_RING_BLOCKS_CLAMP" in json.dumps(r49_ring), f"T49c closed ring not vetoed: {p49_ring.returncode} {r49_ring}"
+
+        # T49d: auto-detection of specs/functional_checks.json via run_cad_gates.py v2.9.0
+        auto_fc = os.path.join(ws49, "specs", "functional_checks.json")
+        with open(auto_fc, "w", encoding="utf-8") as fp:
+            json.dump({"checks": [{**base_clamp, "clamp_step": "clamp_floating.step"}]}, fp)
+        with open(os.path.join(ws49, "print_manufacturing_plan.json"), "w", encoding="utf-8") as fp:
+            json.dump({"parts": []}, fp)
+        p49_g = subprocess.run([sys.executable, gates_sc49, "--project", ws49, "--skip-cots"], capture_output=True, text=True)
+        assert p49_g.returncode == 2 and "USELESS_CLAMP_NO_CONTACT" in p49_g.stdout, f"T49d run_cad_gates did not auto-detect functional_checks.json VETO: {p49_g.returncode} {p49_g.stdout}"
+        with open(auto_fc, "w", encoding="utf-8") as fp:
+            json.dump({"checks": [base_clamp]}, fp)
+        p49_g_ok = subprocess.run([sys.executable, gates_sc49, "--project", ws49, "--skip-cots"], capture_output=True, text=True)
+        assert p49_g_ok.returncode == 0 and "functional=True" in p49_g_ok.stdout, f"T49d run_cad_gates valid auto-detect failed: {p49_g_ok.returncode} {p49_g_ok.stdout}"
+
+        # T49e: cad_forensic_audit.py v4.5.0 LEGACY_COPY_PASTE_SUSPECT warning (no false positives in tests/docs)
+        with open(os.path.join(ws49, "build_part.py"), "w", encoding="utf-8") as fp:
+            fp.write("# EXACT V3 bushing block\n# copied from legacy script\n# reused old v2 spline\n")
+        os.makedirs(os.path.join(ws49, "tests"), exist_ok=True)
+        os.makedirs(os.path.join(ws49, "docs"), exist_ok=True)
+        with open(os.path.join(ws49, "tests", "test_build.py"), "w", encoding="utf-8") as fp:
+            fp.write("# EXACT V9 test fixture\n")
+        with open(os.path.join(ws49, "docs", "notes.py"), "w", encoding="utf-8") as fp:
+            fp.write("# copied from legacy example\n")
+        p49_for = subprocess.run([sys.executable, forensic_sc49, "--project", ws49], capture_output=True, text=True)
+        r49_for = json.loads(p49_for.stdout)
+        assert p49_for.returncode == 0 and r49_for.get("tool", "").endswith("v4.5.0"), f"T49e forensic bad rc/ver: {p49_for.returncode} {r49_for.get('tool')}"
+        leg_hits = r49_for.get("legacy_copy_paste_suspects", [])
+        assert len(leg_hits) == 3 and all(h["file"] == "build_part.py" for h in leg_hits), f"T49e unexpected legacy hits: {leg_hits}"
+        assert any("LEGACY_COPY_PASTE_SUSPECT" in w for w in r49_for.get("warnings", [])), f"T49e missing warning: {r49_for.get('warnings')}"
+
+        # T49f: AGENTS.md < 4096 B & zero project leaks across v5.0.5 modified files
+        agents_sz_49 = os.path.getsize(os.path.join(plugin_root, "rules", "AGENTS.md"))
+        assert agents_sz_49 < 4096, f"T49f rules/AGENTS.md >= 4096 B: {agents_sz_49}"
+        v505_files = (
+            "rules/AGENTS.md",
+            "scripts/dfa_fastener_access_auditor.py",
+            "scripts/run_cad_gates.py",
+            "scripts/cad_forensic_audit.py",
+            "agents/cad-architect-sketch.md",
+            "agents/cad-builder-mechanical.md",
+            "agents/cad-expert-dfa-assembly-bom.md",
+            "agents/cad-redteam-auditor.md",
+            "agents/cad-master-orchestrator.md",
+            "skills/cad-engineering-pipeline/SKILL.md",
+        )
+        for rel in v505_files:
+            txt_v = open(os.path.join(plugin_root, rel), encoding="utf-8").read()
+            hits_v = [tok for tok in leak_tokens if tok in txt_v]
+            assert not hits_v, f"T49f project leak {hits_v} in {rel}"
+        print(f"[PASS] T49 v5.0.5 Functional clamp_contact + run_cad_gates auto-detect + forensic LEGACY_COPY_PASTE_SUSPECT OK (AGENTS.md={agents_sz_49} B)")
+
+        # 50. v5.0.5 Functional OCCT `bushing_guide` (hourglass PASS, paper-thin wall VETO, missing hourglass taper VETO + direct API)
+        base_bushing = {
+            "type": "bushing_guide",
+            "name": "guide_sleeve",
+            "part_step": "bushing_hourglass_ok.step",
+            "center": [0.0, 0.0, 0.0],
+            "axis": [0.0, 0.0, 1.0],
+            "tube_radius_mm": 10.0,
+            "length_mm": 20.0,
+            "min_wall_mm": 2.5,
+            "hourglass": True,
+            "throat_length_mm": 4.0,
+            "min_flare_mm": 0.3,
+        }
+        p50_ok, r50_ok = _run_func49([base_bushing], "bushing_ok")
+        assert p50_ok.returncode == 0 and r50_ok.get("verdict") == "PASS", f"T50a robust hourglass bushing failed: {p50_ok.returncode} {r50_ok}"
+        b50_m = r50_ok["functional_contracts"][0]
+        assert b50_m["wall_ok_pct"] >= 75.0 and b50_m["end_neg_r_mm"] >= b50_m["throat_r_mm"] + 0.3 and b50_m["end_pos_r_mm"] >= b50_m["throat_r_mm"] + 0.3, f"T50a bad metrics: {b50_m}"
+
+        p50_thin, r50_thin = _run_func49([{**base_bushing, "part_step": "bushing_paper_thin.step", "hourglass": False}], "bushing_thin")
+        assert p50_thin.returncode == 2 and "PAPER_THIN_BUSHING_WALL" in json.dumps(r50_thin), f"T50b paper-thin bushing not vetoed: {p50_thin.returncode} {r50_thin}"
+
+        p50_noh, r50_noh = _run_func49([{**base_bushing, "part_step": "bushing_straight.step", "hourglass": True}], "bushing_no_hg")
+        assert p50_noh.returncode == 2 and "MISSING_HOURGLASS_TAPER" in json.dumps(r50_noh), f"T50c straight bushing missing hourglass not vetoed: {p50_noh.returncode} {r50_noh}"
+
+        # T50d: verify direct Python import signature audit_functional_contracts(spec_path, base_dir)
+        p50_api = subprocess.run([
+            occt_py44, "-c",
+            f"import sys; sys.path.insert(0, {scripts_dir!r}); from dfa_fastener_access_auditor import audit_functional_contracts; "
+            f"r = audit_functional_contracts({os.path.join(ws49, 'specs', 'func_bushing_ok.json')!r}, {ws49!r}); "
+            "assert r['verdict'] == 'PASS' and r['total'] == 1; print('API_T50_OK')"
+        ], capture_output=True, text=True)
+        assert p50_api.returncode == 0 and "API_T50_OK" in p50_api.stdout, f"T50d direct API failed: {p50_api.stdout} {p50_api.stderr}"
+        print("[PASS] T50 v5.0.5 Functional bushing_guide OK (robust hourglass PASS, paper-thin wall VETO, missing hourglass VETO, direct API OK)")
+
+        print("\n=== ALL 50/50 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD, V5.0.4 SUPPORTED-ISLANDS & V5.0.5 FUNCTIONAL-CONTRACTS TESTS PASSED ===")
 
 
 if __name__ == "__main__":

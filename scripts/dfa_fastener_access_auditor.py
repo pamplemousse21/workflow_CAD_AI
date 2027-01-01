@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality, Connector-First & 6-DOF Auditor v1.6.0
+DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality, Connector-First, Functional & 6-DOF Auditor v1.8.0
 ======================================================================================
 Generic executable OCCT B-Rep auditor (Pure Python OCP via occt_backend.py, zero FreeCAD) for CAD Engineering Studio.
 Closes the 3 real-world mechanical assembly failure modes that static 0.000 mm3 checks miss:
@@ -752,7 +752,7 @@ def _load_spec_items(cfg_path):
     if isinstance(data, list):
         return data
     if isinstance(data, dict):
-        for key in ("checks", "items", "extraction_paths", "fasteners", "captive_nuts", "nuts"):
+        for key in ("checks", "items", "extraction_paths", "fasteners", "captive_nuts", "nuts", "functional_checks", "functional_contracts", "clamps", "bushings"):
             if isinstance(data.get(key), list):
                 return data[key]
     raise ValueError(f"Invalid spec JSON format in {cfg_path}: expected list or dict with 'checks' list")
@@ -1315,6 +1315,407 @@ def audit_captive_nuts_from_spec(captive_cfg_path, shape_cache=None):
     return rep
 
 
+def _resolve_functional_step_path(raw_path, cfg_dir, base_dir=None):
+    if os.path.isabs(raw_path):
+        return os.path.normpath(raw_path)
+    cand = _resolve_spec_step_path(raw_path, cfg_dir)
+    if os.path.exists(cand):
+        return cand
+    if base_dir:
+        cand_b = os.path.normpath(os.path.join(base_dir, raw_path))
+        if os.path.exists(cand_b):
+            return cand_b
+    return cand
+
+
+def _load_functional_shape(item, single_key, multi_key, cfg_dir, base_dir, shape_cache):
+    if item.get(multi_key):
+        paths = [_resolve_functional_step_path(p, cfg_dir, base_dir) for p in item[multi_key]]
+        return load_compound(paths, shape_cache)
+    if item.get(single_key):
+        p = _resolve_functional_step_path(item[single_key], cfg_dir, base_dir)
+        return load_step_cached(p, shape_cache)
+    return None
+
+
+def _bbox_point_dist(px, py, pz, bb):
+    dx = 0.0
+    if px < bb.XMin:
+        dx = bb.XMin - px
+    elif px > bb.XMax:
+        dx = px - bb.XMax
+    dy = 0.0
+    if py < bb.YMin:
+        dy = bb.YMin - py
+    elif py > bb.YMax:
+        dy = py - bb.YMax
+    dz = 0.0
+    if pz < bb.ZMin:
+        dz = bb.ZMin - pz
+    elif pz > bb.ZMax:
+        dz = pz - bb.ZMax
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+
+def _point_distance_to_solids(pt_vec, solids_recs, tol=1e-4):
+    """Exact minimum distance from 3D point to OCCT solids (0.0 if IN or ON)."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+    from OCP.gp import gp_Pnt
+
+    px, py, pz = float(pt_vec.x), float(pt_vec.y), float(pt_vec.z)
+    gp_pt = gp_Pnt(px, py, pz)
+    pad = max(tol, 0.02)
+    bbox_order = []
+    for _sol_w, sol_raw, bb in solids_recs:
+        bd = _bbox_point_dist(px, py, pz, bb)
+        if bd <= pad:
+            clf = BRepClass3d_SolidClassifier(sol_raw, gp_pt, tol)
+            st = clf.State()
+            if st == TopAbs_IN or st == TopAbs_ON:
+                return 0.0
+        bbox_order.append((bd, sol_raw))
+
+    if not bbox_order:
+        return float("inf")
+    bbox_order.sort(key=lambda pair: pair[0])
+    vtx = BRepBuilderAPI_MakeVertex(gp_pt).Vertex()
+    best_d = float("inf")
+    for bd, sol_raw in bbox_order:
+        if bd >= best_d:
+            break
+        ext = BRepExtrema_DistShapeShape(vtx, sol_raw)
+        if ext.IsDone() and ext.NbSolution() > 0:
+            d = float(ext.Value())
+            if d < best_d:
+                best_d = d
+    return best_d
+
+
+def _find_radial_bore_hit(center_v, axis_u, rad_dir, s_mm, r_start, r_end, solids_recs, step=0.25, bisects=6):
+    """Scan radially outward from r_start to r_end to locate inner solid surface via bisection."""
+    if r_end <= r_start:
+        return None
+    r_prev = None
+    r_cur = r_start
+    while r_cur <= r_end + 1e-6:
+        pt = center_v + axis_u * s_mm + rad_dir * r_cur
+        if _point_in_solids(pt, solids_recs, tol=1e-4):
+            if r_prev is None:
+                return float(r_cur)
+            lo, hi = float(r_prev), float(r_cur)
+            for _ in range(bisects):
+                mid = 0.5 * (lo + hi)
+                pm = center_v + axis_u * s_mm + rad_dir * mid
+                if _point_in_solids(pm, solids_recs, tol=1e-4):
+                    hi = mid
+                else:
+                    lo = mid
+            return float(hi)
+        r_prev = r_cur
+        r_cur += step
+    return None
+
+
+def _eval_clamp_contact(item, cfg_dir, base_dir, shape_cache):
+    name = str(item.get("name") or item.get("id") or "clamp_contact")
+    errors = []
+    clamp_sh = _load_functional_shape(item, "clamp_step", "clamp_steps", cfg_dir, base_dir, shape_cache)
+    host_sh = _load_functional_shape(item, "host_step", "host_steps", cfg_dir, base_dir, shape_cache)
+    if clamp_sh is None:
+        return {"name": name, "type": "clamp_contact", "verdict": "VETO", "targets": [], "errors": ["INVALID_FUNCTIONAL_CONTRACT: missing clamp_step"]}
+    if host_sh is None:
+        return {"name": name, "type": "clamp_contact", "verdict": "VETO", "targets": [], "errors": ["INVALID_FUNCTIONAL_CONTRACT: missing host_step"]}
+
+    targets = item.get("targets") or []
+    if not targets:
+        return {"name": name, "type": "clamp_contact", "verdict": "VETO", "targets": [], "errors": ["INVALID_FUNCTIONAL_CONTRACT: empty targets list"]}
+
+    clamp_dir_raw = unit_vec(item["clamp_dir"])
+    max_contact_gap_mm = float(item.get("max_contact_gap_mm", 0.25))
+    min_clamp_arc_deg = float(item.get("min_clamp_arc_deg", 75.0))
+    min_host_open_arc_deg = float(item.get("min_host_open_arc_deg", 90.0))
+
+    _cw, clamp_solids = _prepare_host_solid_records(clamp_sh)
+    _hw, host_solids = _prepare_host_solid_records(host_sh)
+
+    # Shifted 36-angle centers: -175, -165, ..., +175 deg -> exactly 18 samples (180.0 deg) in (-90, +90)
+    angles_deg = [-175.0 + k * 10.0 for k in range(36)]
+    angle_step_deg = 10.0
+    target_reports = []
+
+    for tidx, tgt in enumerate(targets):
+        tname = str(tgt.get("name") or f"target_{tidx}")
+        center_v = App.Vector(float(tgt["center"][0]), float(tgt["center"][1]), float(tgt["center"][2]))
+        axis_u = unit_vec(tgt["axis"])
+        r = float(tgt["radius_mm"])
+        if r <= 0.0:
+            raise ValueError(f"target '{tname}' radius_mm must be > 0")
+        s_min = float(tgt["span_min_mm"])
+        s_max = float(tgt["span_max_mm"])
+        if s_max < s_min:
+            raise ValueError(f"target '{tname}' span_max_mm < span_min_mm")
+
+        c_perp = clamp_dir_raw - axis_u * clamp_dir_raw.dot(axis_u)
+        if c_perp.Length < 1e-6:
+            raise ValueError(f"target '{tname}' clamp_dir is parallel to target axis")
+        u_dir = c_perp * (1.0 / c_perp.Length)
+        v_dir = axis_u.cross(u_dir)
+
+        if s_max > s_min + 1e-6:
+            span = s_max - s_min
+            slices = [s_min + span * frac for frac in (0.2, 0.5, 0.8)]
+        else:
+            slices = [s_min]
+
+        slice_clamp_arcs = []
+        slice_host_open_arcs = []
+        min_gap_mm = float("inf")
+        probe_offsets = (0.15, 0.45, 0.90)
+
+        for s_mm in slices:
+            c_hits = 0
+            open_hits = 0
+            for ang_deg in angles_deg:
+                ang_rad = math.radians(ang_deg)
+                rad_dir = u_dir * math.cos(ang_rad) + v_dir * math.sin(ang_rad)
+                surf_pt = center_v + axis_u * s_mm + rad_dir * r
+                d_clamp = _point_distance_to_solids(surf_pt, clamp_solids, tol=1e-4)
+                if d_clamp < min_gap_mm:
+                    min_gap_mm = d_clamp
+                if d_clamp <= max_contact_gap_mm + 1e-6:
+                    c_hits += 1
+
+                if abs(ang_deg) < 90.0:
+                    blocked = False
+                    for dr in probe_offsets:
+                        hp = center_v + axis_u * s_mm + rad_dir * (r + dr)
+                        if _point_in_solids(hp, host_solids, tol=1e-4):
+                            blocked = True
+                            break
+                    if not blocked:
+                        open_hits += 1
+
+            slice_clamp_arcs.append(c_hits * angle_step_deg)
+            slice_host_open_arcs.append(open_hits * angle_step_deg)
+
+        clamp_arc_deg = round(sum(slice_clamp_arcs) / float(len(slice_clamp_arcs)), 2)
+        host_open_arc_deg = round(min(slice_host_open_arcs), 2)
+        min_gap_out = round(min_gap_mm, 4) if math.isfinite(min_gap_mm) else None
+        t_errors = []
+        if clamp_arc_deg + 1e-6 < min_clamp_arc_deg:
+            t_errors.append(
+                f"USELESS_CLAMP_NO_CONTACT: target '{tname}' clamp_arc_deg={clamp_arc_deg:.1f} < {min_clamp_arc_deg:.1f} "
+                f"(max_contact_gap_mm={max_contact_gap_mm:.2f}, min_gap_mm={min_gap_out})"
+            )
+        if host_open_arc_deg + 1e-6 < min_host_open_arc_deg:
+            t_errors.append(
+                f"CLOSED_RING_BLOCKS_CLAMP: target '{tname}' host_open_arc_deg={host_open_arc_deg:.1f} < {min_host_open_arc_deg:.1f}"
+            )
+        errors.extend(t_errors)
+        target_reports.append({
+            "name": tname,
+            "clamp_arc_deg": clamp_arc_deg,
+            "clamp_arc_deg_per_slice": [round(x, 1) for x in slice_clamp_arcs],
+            "host_open_arc_deg": host_open_arc_deg,
+            "host_open_arc_deg_per_slice": [round(x, 1) for x in slice_host_open_arcs],
+            "min_contact_gap_mm": min_gap_out,
+            "verdict": "PASS" if not t_errors else "VETO",
+            "errors": t_errors,
+        })
+
+    return {
+        "name": name,
+        "type": "clamp_contact",
+        "verdict": "PASS" if not errors else "VETO",
+        "min_clamp_arc_deg": min_clamp_arc_deg,
+        "min_host_open_arc_deg": min_host_open_arc_deg,
+        "max_contact_gap_mm": max_contact_gap_mm,
+        "targets": target_reports,
+        "errors": errors,
+    }
+
+
+def _eval_bushing_guide(item, cfg_dir, base_dir, shape_cache):
+    name = str(item.get("name") or item.get("id") or "bushing_guide")
+    errors = []
+    part_sh = _load_functional_shape(item, "part_step", "part_steps", cfg_dir, base_dir, shape_cache)
+    if part_sh is None:
+        return {"name": name, "type": "bushing_guide", "verdict": "VETO", "errors": ["INVALID_FUNCTIONAL_CONTRACT: missing part_step"]}
+
+    center_v = App.Vector(float(item["center"][0]), float(item["center"][1]), float(item["center"][2]))
+    axis_u = unit_vec(item["axis"])
+    tube_r = float(item["tube_radius_mm"])
+    length_mm = float(item["length_mm"])
+    if tube_r <= 0.0 or length_mm <= 0.0:
+        raise ValueError("tube_radius_mm and length_mm must be > 0")
+    min_wall_mm = float(item.get("min_wall_mm", 2.5))
+    hourglass = bool(item.get("hourglass", False))
+    throat_length_mm = item.get("throat_length_mm")
+    min_flare_mm = float(item.get("min_flare_mm", 0.3))
+
+    _a_dir, u_dir, v_dir = make_ortho_basis(axis_u)
+    _pw, part_solids = _prepare_host_solid_records(part_sh)
+
+    angles_deg = [k * 10.0 for k in range(36)]
+    rad_dirs = [u_dir * math.cos(math.radians(a)) + v_dir * math.sin(math.radians(a)) for a in angles_deg]
+    r_start = max(0.1, tube_r - 1.0)
+    r_max_bore = tube_r + max(5.0, min_flare_mm + 2.0, min_wall_mm)
+
+    half_useful = max(0.0, length_mm * 0.5 - 1.0)
+    wall_slices = [-half_useful, 0.0, half_useful] if half_useful > 1e-6 else [0.0]
+    check_fracs = (0.10, 0.35, 0.60, 0.85, 0.99)
+
+    slice_ok_pcts = []
+    min_wall_est = float("inf")
+    for s_mm in wall_slices:
+        ok_cnt = 0
+        for rdir in rad_dirs:
+            r_in = _find_radial_bore_hit(center_v, axis_u, rdir, s_mm, r_start, r_max_bore, part_solids)
+            if r_in is None:
+                min_wall_est = 0.0
+                continue
+            wall_ok = True
+            prev_t = 0.0
+            for frac in check_fracs:
+                t_mm = frac * min_wall_mm
+                pt = center_v + axis_u * s_mm + rdir * (r_in + t_mm)
+                if not _point_in_solids(pt, part_solids, tol=1e-4):
+                    wall_ok = False
+                    lo, hi = prev_t, t_mm
+                    for _ in range(5):
+                        mid = 0.5 * (lo + hi)
+                        pm = center_v + axis_u * s_mm + rdir * (r_in + mid)
+                        if _point_in_solids(pm, part_solids, tol=1e-4):
+                            lo = mid
+                        else:
+                            hi = mid
+                    if lo < min_wall_est:
+                        min_wall_est = lo
+                    break
+                prev_t = t_mm
+            if wall_ok:
+                ok_cnt += 1
+        slice_ok_pcts.append(round((100.0 * ok_cnt) / float(len(rad_dirs)), 1))
+
+    wall_ok_pct = min(slice_ok_pcts) if slice_ok_pcts else 0.0
+    est_min_wall_out = round(min_wall_est, 3) if math.isfinite(min_wall_est) else round(min_wall_mm, 3)
+    if wall_ok_pct + 1e-6 < 75.0:
+        errors.append(
+            f"PAPER_THIN_BUSHING_WALL: '{name}' wall_ok_pct={wall_ok_pct:.1f}% < 75.0% "
+            f"(min_wall_mm={min_wall_mm:.2f}, est_min_wall_mm={est_min_wall_out:.2f})"
+        )
+
+    throat_r_mm = None
+    end_neg_r_mm = None
+    end_pos_r_mm = None
+    if hourglass:
+        end_s = max(0.0, length_mm * 0.5 - 0.5)
+        slice_medians = {}
+        for label, s_mm in (("neg", -end_s), ("center", 0.0), ("pos", end_s)):
+            hits = []
+            for rdir in rad_dirs:
+                r_in = _find_radial_bore_hit(center_v, axis_u, rdir, s_mm, r_start, r_max_bore, part_solids)
+                if r_in is not None:
+                    hits.append(r_in)
+            if len(hits) >= 18:
+                hits.sort()
+                mid_i = len(hits) // 2
+                med = hits[mid_i] if len(hits) % 2 == 1 else 0.5 * (hits[mid_i - 1] + hits[mid_i])
+                slice_medians[label] = round(med, 4)
+            else:
+                slice_medians[label] = None
+
+        end_neg_r_mm = slice_medians["neg"]
+        throat_r_mm = slice_medians["center"]
+        end_pos_r_mm = slice_medians["pos"]
+        if throat_r_mm is None or end_neg_r_mm is None or end_pos_r_mm is None:
+            errors.append(
+                f"MISSING_HOURGLASS_TAPER: '{name}' incomplete bore hits "
+                f"(end_neg_r={end_neg_r_mm}, throat_r={throat_r_mm}, end_pos_r={end_pos_r_mm})"
+            )
+        else:
+            flare_neg = end_neg_r_mm - throat_r_mm
+            flare_pos = end_pos_r_mm - throat_r_mm
+            if flare_neg + 1e-6 < min_flare_mm or flare_pos + 1e-6 < min_flare_mm:
+                errors.append(
+                    f"MISSING_HOURGLASS_TAPER: '{name}' flare_neg={flare_neg:+.3f} mm, flare_pos={flare_pos:+.3f} mm "
+                    f"(required >= +{min_flare_mm:.3f} mm; throat_r={throat_r_mm:.3f}, ends={end_neg_r_mm:.3f}/{end_pos_r_mm:.3f})"
+                )
+
+    return {
+        "name": name,
+        "type": "bushing_guide",
+        "verdict": "PASS" if not errors else "VETO",
+        "min_wall_mm": min_wall_mm,
+        "wall_ok_pct": wall_ok_pct,
+        "wall_ok_pct_per_slice": slice_ok_pcts,
+        "est_min_wall_mm": est_min_wall_out,
+        "hourglass": hourglass,
+        "throat_length_mm": throat_length_mm,
+        "min_flare_mm": min_flare_mm,
+        "throat_r_mm": throat_r_mm,
+        "end_neg_r_mm": end_neg_r_mm,
+        "end_pos_r_mm": end_pos_r_mm,
+        "errors": errors,
+    }
+
+
+def audit_functional_contracts(spec_path, base_dir=None, shape_cache=None):
+    """
+    Deterministic OCCT mechanical functional contract auditor (v1.8.0).
+    Evaluates:
+      - `clamp_contact`  -> HARD VETO `USELESS_CLAMP_NO_CONTACT`, `CLOSED_RING_BLOCKS_CLAMP`
+      - `bushing_guide`  -> HARD VETO `PAPER_THIN_BUSHING_WALL`, `MISSING_HOURGLASS_TAPER`
+    """
+    cfg_abs = os.path.abspath(spec_path)
+    cfg_dir = os.path.dirname(cfg_abs)
+    eff_base = os.path.abspath(base_dir) if base_dir else cfg_dir
+    if shape_cache is None:
+        shape_cache = {}
+    items = _load_spec_items(cfg_abs)
+    results = []
+    veto_count = 0
+
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            results.append({"name": f"functional_{idx}", "type": "unknown", "verdict": "VETO", "errors": ["INVALID_FUNCTIONAL_CONTRACT: item must be an object"]})
+            veto_count += 1
+            continue
+        name = str(item.get("name") or item.get("id") or f"functional_{idx}")
+        ctype = str(item.get("type") or "").strip().lower()
+        if not ctype:
+            if "clamp_step" in item or "clamp_steps" in item:
+                ctype = "clamp_contact"
+            elif "part_step" in item or "part_steps" in item:
+                ctype = "bushing_guide"
+        try:
+            if ctype == "clamp_contact":
+                res = _eval_clamp_contact(item, cfg_dir, eff_base, shape_cache)
+            elif ctype == "bushing_guide":
+                res = _eval_bushing_guide(item, cfg_dir, eff_base, shape_cache)
+            else:
+                res = {"name": name, "type": ctype or "unknown", "verdict": "VETO", "errors": [f"INVALID_FUNCTIONAL_CONTRACT_TYPE: '{ctype}' (expected 'clamp_contact' or 'bushing_guide')"]}
+        except FileNotFoundError as exc:
+            res = {"name": name, "type": ctype or "unknown", "verdict": "VETO", "errors": [f"MISSING_STEP_FILE: {exc}"]}
+        except (KeyError, ValueError, TypeError) as exc:
+            res = {"name": name, "type": ctype or "unknown", "verdict": "VETO", "errors": [f"INVALID_FUNCTIONAL_CONTRACT: {exc}"]}
+        if res["verdict"] != "PASS":
+            veto_count += 1
+        results.append(res)
+
+    return {
+        "spec_file": cfg_abs,
+        "total": len(results),
+        "passed": len(results) - veto_count,
+        "vetos": veto_count,
+        "verdict": "PASS" if veto_count == 0 else "VETO",
+        "results": results,
+    }
+
+
 def _matches_filter(item, patterns):
     if not patterns:
         return True
@@ -1323,20 +1724,21 @@ def _matches_filter(item, patterns):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision, Connector-First, Extraction-Path, Protrusion, Captive-Nut & 6-DOF Auditor v1.7.0")
+    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision, Connector-First, Extraction-Path, Protrusion, Captive-Nut, Functional-Contract & 6-DOF Auditor v1.8.0")
     parser.add_argument("--manifest", default=None, help="Path to JSON manifest describing joints, subassembly_sweeps, mechanism_chains, and assembly_all_pairs")
     parser.add_argument("--extraction-spec", default=None, help="Optional JSON spec for straight-line extraction path checks (auto-detected if <workspace>/specs/extraction_checks.json exists)")
     parser.add_argument("--fastener-spec", default=None, help="Optional JSON spec for outer-skin fastener protrusion checks (auto-detected if <workspace>/specs/fastener_checks.json exists)")
     parser.add_argument("--captive-nut-spec", default=None, help="Optional JSON spec for captive-nut bearing-seat & anti-rotation checks (auto-detected if <workspace>/specs/captive_nut_checks.json exists)")
+    parser.add_argument("--functional-spec", default=None, help="Optional JSON spec for mechanical functional contracts clamp_contact/bushing_guide (auto-detected if <workspace>/specs/functional_checks.json exists)")
     parser.add_argument("--filter", default=None, help="Optional comma-separated case-insensitive ID/path filter for fast targeted checks (not for full certification)")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON output report path")
     args = parser.parse_args()
 
-    if not args.manifest and not args.extraction_spec and not args.fastener_spec and not args.captive_nut_spec:
-        parser.error("at least one of --manifest, --extraction-spec, --fastener-spec, or --captive-nut-spec is required")
+    if not args.manifest and not args.extraction_spec and not args.fastener_spec and not args.captive_nut_spec and not args.functional_spec:
+        parser.error("at least one of --manifest, --extraction-spec, --fastener-spec, --captive-nut-spec, or --functional-spec is required")
 
     manifest_path = os.path.abspath(args.manifest) if args.manifest else None
-    ref_path = manifest_path or os.path.abspath(args.extraction_spec or args.fastener_spec or args.captive_nut_spec)
+    ref_path = manifest_path or os.path.abspath(args.extraction_spec or args.fastener_spec or args.captive_nut_spec or args.functional_spec)
     base_dir = os.path.dirname(ref_path)
     manifest = {}
     if manifest_path:
@@ -1346,6 +1748,7 @@ def main():
     ext_spec_path = os.path.abspath(args.extraction_spec) if args.extraction_spec else _auto_find_specs_file(base_dir, "extraction_checks.json")
     fast_spec_path = os.path.abspath(args.fastener_spec) if args.fastener_spec else _auto_find_specs_file(base_dir, "fastener_checks.json")
     nut_spec_path = os.path.abspath(args.captive_nut_spec) if args.captive_nut_spec else _auto_find_specs_file(base_dir, "captive_nut_checks.json")
+    func_spec_path = os.path.abspath(args.functional_spec) if args.functional_spec else _auto_find_specs_file(base_dir, "functional_checks.json")
 
     filter_patterns = [p.strip().lower() for p in (args.filter or "").split(",") if p.strip()]
     shape_cache = {}
@@ -1361,7 +1764,7 @@ def main():
     asms = [a for a in manifest.get("assembly_all_pairs", []) if _matches_filter(a, filter_patterns)]
     hconns = [h for h in manifest.get("harness_connector_sweeps", []) if _matches_filter(h, filter_patterns)]
     filt_tag = f" [FILTERED: {','.join(filter_patterns)}]" if filter_patterns else ""
-    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS, EXTRACTION, PROTRUSION, CAPTIVE-NUT & CONNECTOR-FIRST AUDITOR v1.7.0{filt_tag} ===")
+    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS, EXTRACTION, PROTRUSION, CAPTIVE-NUT, FUNCTIONAL & CONNECTOR-FIRST AUDITOR v1.8.0{filt_tag} ===")
     print(f"Manifest: {manifest_path or '<none>'} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s), {len(hconns)} harness/connector sweep(s))")
     default_hw_steps = manifest.get("assembly_hardware_steps") or None
     for joint in joints:
@@ -1491,6 +1894,28 @@ def main():
             for err in nr["errors"]:
                 print(f"        -> {err}")
 
+    functional_results = []
+    if func_spec_path and (args.functional_spec or not filter_patterns):
+        func_report = audit_functional_contracts(func_spec_path, base_dir=base_dir, shape_cache=shape_cache)
+        functional_results = func_report["results"]
+        print(f"  [SPEC] functional_checks: {func_spec_path} ({func_report['total']} check(s))")
+        for fnr in functional_results:
+            tag = "PASS" if fnr["verdict"] == "PASS" else "VETO"
+            if fnr["verdict"] != "PASS":
+                veto_count += 1
+            if fnr["type"] == "clamp_contact":
+                summary_bits = ", ".join(
+                    f"{t['name']}(clamp={t['clamp_arc_deg']}°,open={t['host_open_arc_deg']}°)"
+                    for t in fnr.get("targets", [])
+                )
+            elif fnr["type"] == "bushing_guide":
+                summary_bits = f"wall_ok={fnr.get('wall_ok_pct')}%, hourglass={fnr.get('hourglass')}"
+            else:
+                summary_bits = fnr.get("type", "unknown")
+            print(f"  [{tag}] [FUNCTIONAL:{fnr['type']}] {fnr['name']} ({summary_bits})")
+            for err in fnr["errors"]:
+                print(f"        -> {err}")
+
     total_checks = (
         len(results)
         + len(sweep_results)
@@ -1500,14 +1925,16 @@ def main():
         + len(extraction_results)
         + len(protrusion_results)
         + len(captive_nut_results)
+        + len(functional_results)
     )
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.7.0",
+        "version": "1.8.0",
         "manifest": manifest_path,
         "extraction_spec": ext_spec_path if extraction_results else None,
         "fastener_spec": fast_spec_path if protrusion_results else None,
         "captive_nut_spec": nut_spec_path if captive_nut_results else None,
+        "functional_spec": func_spec_path if functional_results else None,
         "filtered": bool(filter_patterns),
         "filter_patterns": filter_patterns,
         "unique_steps_loaded": len(shape_cache),
@@ -1520,6 +1947,7 @@ def main():
         "total_extraction_paths": len(extraction_results),
         "total_fastener_protrusions": len(protrusion_results),
         "total_captive_nuts": len(captive_nut_results),
+        "total_functional_contracts": len(functional_results),
         "passed": total_checks - veto_count,
         "vetos": veto_count,
         "verdict": "PASS" if veto_count == 0 else "VETO",
@@ -1531,6 +1959,7 @@ def main():
         "extraction_paths": extraction_results,
         "fastener_protrusions": protrusion_results,
         "captive_nuts": captive_nut_results,
+        "functional_contracts": functional_results,
     }
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:
