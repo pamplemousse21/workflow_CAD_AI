@@ -8,6 +8,7 @@ scenarios against the exact Antigravity protojson stdin/stdout contract.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -2273,7 +2274,132 @@ def main():
 
         print("[PASS] T52 v5.0.7 DFM untruncated max_flat_cluster_mm2 (>15 non-flat) + hardened CHANGE_REQUESTS.json anti-cheat OK")
 
-        print("\n=== ALL 52/52 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD, V5.0.4 SUPPORTED-ISLANDS, V5.0.5 FUNCTIONAL-CONTRACTS, V5.0.6 HEDGE-WAIVER/PERF & V5.0.7 FLAT-CLUSTER/CR-HARDENING TESTS PASSED ===")
+        # 53. v5.0.8 run_cad_gates null-safe review ledger (no AttributeError on visual_surface=null)
+        #     + BRepGProp.VolumeProperties_s(..., 1e-4) adaptive quadrature precision across all call sites
+        ws53 = os.path.join(tmp, "proj_t53")
+        sub53 = os.path.join(ws53, "cad")
+        os.makedirs(sub53, exist_ok=True)
+        box53_step = os.path.join(sub53, "Box53.step")
+        bsp53_step = os.path.join(sub53, "Bsp53.step")
+        occt_t53_gen = "\n".join([
+            "from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeRevol",
+            "from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire, BRepBuilderAPI_MakeFace",
+            "from OCP.GeomAPI import GeomAPI_PointsToBSpline",
+            "from OCP.TColgp import TColgp_Array1OfPnt",
+            "from OCP.gp import gp_Pnt, gp_Ax1, gp_Dir",
+            "from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs",
+            "box = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(30, 20, 10)).Shape()",
+            "w1 = STEPControl_Writer(); w1.Transfer(box, STEPControl_AsIs); w1.Write(" + repr(box53_step) + ")",
+            "arr = TColgp_Array1OfPnt(1, 5)",
+            "for i, (r, z) in enumerate([(8, 0), (14, 10), (16, 25), (12, 40), (6, 50)], 1):",
+            "    arr.SetValue(i, gp_Pnt(r, 0, z))",
+            "bs = GeomAPI_PointsToBSpline(arr).Curve()",
+            "e1 = BRepBuilderAPI_MakeEdge(bs).Edge()",
+            "e2 = BRepBuilderAPI_MakeEdge(gp_Pnt(6, 0, 50), gp_Pnt(0, 0, 50)).Edge()",
+            "e3 = BRepBuilderAPI_MakeEdge(gp_Pnt(0, 0, 50), gp_Pnt(0, 0, 0)).Edge()",
+            "e4 = BRepBuilderAPI_MakeEdge(gp_Pnt(0, 0, 0), gp_Pnt(8, 0, 0)).Edge()",
+            "f = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(e1, e2, e3, e4).Wire()).Face()",
+            "bsp = BRepPrimAPI_MakeRevol(f, gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1))).Shape()",
+            "w2 = STEPControl_Writer(); w2.Transfer(bsp, STEPControl_AsIs); w2.Write(" + repr(bsp53_step) + ")",
+            "print('OCCT_T53_GEN_OK')",
+        ])
+        p53_gen = subprocess.run([occt_py44, "-c", occt_t53_gen], capture_output=True, text=True)
+        assert p53_gen.returncode == 0 and "OCCT_T53_GEN_OK" in p53_gen.stdout, f"T53 STEP gen failed: {p53_gen.stdout} {p53_gen.stderr}"
+
+        sha53 = hashlib.sha256(open(box53_step, "rb").read()).hexdigest()
+        parts53 = [{"part_id": "Box53", "step_file": "cad/Box53.step", "process": "SLA", "build_axis": "+Z", "supports_policy": "ZERO_SUPPORT", "internal_hidden": False, "fastener_free": False}]
+        with open(os.path.join(ws53, "print_manufacturing_plan.json"), "w", encoding="utf-8") as fp:
+            json.dump({"parts": parts53}, fp)
+        ledger53_path = os.path.join(ws53, "cad_review_ledger.json")
+        with open(ledger53_path, "w", encoding="utf-8") as fp:
+            json.dump({
+                "parts": {
+                    "Box53": {
+                        "step_sha256": sha53,
+                        "builder_agent": None,
+                        "change_gate": None,
+                        "visual_surface": None,
+                        "independent_dfa": None,
+                        "retrospective": {"verdict": "PASS", "reviewer_agent": "cad-workflow-retrospective"},
+                    }
+                }
+            }, fp)
+
+        ok53_full, r53_full = gates_mod.run_review_ledger_gate(ws53, parts53, require_reviews=True, fast_track=False)
+        assert ok53_full is False and r53_full.get("status") == "VETO", f"T53a expected VETO on null reviews: {r53_full}"
+        errs53_full = r53_full["failed"][0]["errors"]
+        assert "MISSING_REVIEW:visual_surface" in errs53_full and "VISUAL_SURFACE_NOT_PASS" in errs53_full, f"T53a missing visual_surface VETO: {errs53_full}"
+        assert "MISSING_REVIEW:change_gate" in errs53_full and "MISSING_REVIEW:independent_dfa" in errs53_full, f"T53a missing cg/idfa VETO: {errs53_full}"
+
+        ok53_ft, r53_ft = gates_mod.run_review_ledger_gate(ws53, parts53, require_reviews=False, fast_track=True)
+        assert ok53_ft is False and r53_ft.get("status") == "VETO", f"T53b expected fast-track VETO on null visual_surface: {r53_ft}"
+        errs53_ft = r53_ft["failed"][0]["errors"]
+        assert "MISSING_REVIEW:visual_surface" in errs53_ft and "VISUAL_SURFACE_NOT_PASS" in errs53_ft, f"T53b missing visual_surface VETO: {errs53_ft}"
+
+        # CLI end-to-end check: structured VETO exit != 0 with zero Traceback / AttributeError
+        out53_json = os.path.join(ws53, "gates_out53.json")
+        env53 = os.environ.copy()
+        env53["CAD_OCCT_PYTHON"] = occt_py44
+        p53_cli = subprocess.run(
+            [sys.executable, gates_sc, "--project", ws53, "--require-reviews", "--skip-cots", "--no-cache", "--json", out53_json],
+            capture_output=True, text=True, env=env53,
+        )
+        combined53 = (p53_cli.stdout or "") + (p53_cli.stderr or "")
+        assert p53_cli.returncode != 0, f"T53c CLI must exit non-zero on null visual_surface: rc={p53_cli.returncode} {combined53}"
+        assert "Traceback" not in combined53 and "AttributeError" not in combined53, f"T53c CLI crashed with traceback: {combined53}"
+        assert os.path.isfile(out53_json), f"T53c missing structured JSON report: {combined53}"
+        g53 = json.load(open(out53_json, encoding="utf-8"))
+        assert g53.get("verdict") == "VETO", f"T53c expected verdict=VETO: {g53}"
+        g53_errs = g53.get("gates", {}).get("review_ledger", {}).get("failed", [{}])[0].get("errors", [])
+        assert "MISSING_REVIEW:visual_surface" in g53_errs and "VISUAL_SURFACE_NOT_PASS" in g53_errs, f"T53c unexpected gate4 errors: {g53}"
+
+        # Also guard null `parts` and non-dict top-level ledger
+        with open(ledger53_path, "w", encoding="utf-8") as fp:
+            json.dump({"parts": None}, fp)
+        ok53_np, r53_np = gates_mod.run_review_ledger_gate(ws53, parts53, require_reviews=True, fast_track=False)
+        assert ok53_np is False and r53_np.get("failed", [{}])[0].get("errors") == ["NO_LEDGER_ENTRY"], f"T53d null parts failed: {r53_np}"
+        with open(ledger53_path, "w", encoding="utf-8") as fp:
+            json.dump(["not", "a", "dict"], fp)
+        ok53_nd, r53_nd = gates_mod.run_review_ledger_gate(ws53, parts53, require_reviews=True, fast_track=False)
+        assert ok53_nd is False and r53_nd.get("status") == "VETO", f"T53d non-dict ledger failed: {r53_nd}"
+
+        # Verify ALL BRepGProp.VolumeProperties_s call sites pass explicit eps=1e-4
+        vp_sites = []
+        for fn53 in sorted(os.listdir(scripts_dir)):
+            if not fn53.endswith(".py"):
+                continue
+            for lno53, line53 in enumerate(open(os.path.join(scripts_dir, fn53), encoding="utf-8"), 1):
+                if "BRepGProp.VolumeProperties_s(" in line53:
+                    vp_sites.append((fn53, lno53, line53.strip()))
+                    assert re.search(r"BRepGProp\.VolumeProperties_s\([^)]*,\s*1e-4\s*\)", line53), (
+                        f"T53e bare/missing 1e-4 VolumeProperties_s at {fn53}:{lno53}: {line53.strip()}"
+                    )
+        assert len(vp_sites) >= 3, f"T53e expected >=3 VolumeProperties_s sites, found {vp_sites}"
+
+        # Runtime check of occt_backend.Volume against direct VolumeProperties_s(..., 1e-4)
+        p53_vol = subprocess.run([
+            occt_py44, "-c",
+            f"import sys; sys.path.insert(0, {scripts_dir!r}); "
+            "from occt_backend import Part; "
+            "from OCP.BRepGProp import BRepGProp; from OCP.GProp import GProp_GProps; "
+            f"b = Part.read({box53_step!r}); "
+            "assert abs(b.Volume - 6000.0) <= 0.6, f'box vol mismatch: {b.Volume}'; "
+            f"s = Part.read({bsp53_step!r}); "
+            "p = GProp_GProps(); BRepGProp.VolumeProperties_s(s._shape, p, 1e-4); "
+            "ref = abs(float(p.Mass())); "
+            "assert abs(s.Volume - ref) <= 1e-6, f'bspline vol mismatch: {s.Volume} vs {ref}'; "
+            "print(f'T53_VOL_OK box={b.Volume:.3f} bsp={s.Volume:.3f}')"
+        ], capture_output=True, text=True)
+        assert p53_vol.returncode == 0 and "T53_VOL_OK" in p53_vol.stdout, f"T53e runtime vol check failed: {p53_vol.stdout} {p53_vol.stderr}"
+
+        for rel53 in ("scripts/run_cad_gates.py", "scripts/occt_backend.py", "scripts/cad_hardware_library.py"):
+            txt53 = open(os.path.join(plugin_root, rel53), encoding="utf-8").read()
+            hits53 = [tok for tok in leak_tokens if tok in txt53]
+            assert not hits53, f"T53f project leak {hits53} in {rel53}"
+
+        print(f"[PASS] T53 v5.0.8 null-safe ledger (no AttributeError on visual_surface=null) + VolumeProperties_s(eps=1e-4) OK ({len(vp_sites)} sites, {p53_vol.stdout.strip()})")
+
+        print("\n=== ALL 53/53 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD, V5.0.4 SUPPORTED-ISLANDS, V5.0.5 FUNCTIONAL-CONTRACTS, V5.0.6 HEDGE-WAIVER/PERF, V5.0.7 FLAT-CLUSTER/CR-HARDENING & V5.0.8 LEDGER-NULL/VOL-EPS TESTS PASSED ===")
 
 
 if __name__ == "__main__":

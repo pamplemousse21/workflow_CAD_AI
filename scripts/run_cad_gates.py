@@ -1371,7 +1371,11 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
 
     with open(ledger_path, "r", encoding="utf-8") as f:
         ledger = json.load(f)
-    entries = ledger.get("parts", {})
+    if not isinstance(ledger, dict):
+        print(f"  [VETO] Registre de revues invalide (objet JSON attendu) : {ledger_path}")
+        return False, {"status": "VETO", "reason": "invalid cad_review_ledger.json (expected object)"}
+    raw_parts = ledger.get("parts")
+    entries = raw_parts if isinstance(raw_parts, dict) else {}
     top_retro = ledger.get("retrospective", {}) if isinstance(ledger.get("retrospective"), dict) else {}
 
     # Count how many distinct plan parts share the same `.sc` file (Master-Body Split -> 1 counter per part!)
@@ -1381,11 +1385,16 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
     if os.path.exists(plan_file):
         try:
             with open(plan_file, "r", encoding="utf-8") as pf:
-                all_plan_parts = json.load(pf).get("parts", all_plan_parts)
+                loaded_plan = json.load(pf)
+                if isinstance(loaded_plan, dict) and isinstance(loaded_plan.get("parts"), list):
+                    all_plan_parts = loaded_plan["parts"]
         except Exception:
             pass
     for pp in all_plan_parts:
-        srel = pp.get("sc_file") or ((entries.get(pp.get("part_id", "")) or {}).get("sc_file") if isinstance(entries, dict) else None)
+        if not isinstance(pp, dict):
+            continue
+        _ent = entries.get(pp.get("part_id", ""))
+        srel = pp.get("sc_file") or (_ent.get("sc_file") if isinstance(_ent, dict) else None)
         if srel:
             sabs = os.path.abspath(srel if os.path.isabs(srel) else os.path.join(project_dir, srel))
             sc_parts_counts[sabs] = sc_parts_counts.get(sabs, 0) + 1
@@ -1400,7 +1409,7 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
         else:
             cur_sha = sha256_file(sp)
             rec = entries.get(pid)
-            if not rec:
+            if not isinstance(rec, dict) or not rec:
                 errs.append("NO_LEDGER_ENTRY")
             else:
                 if rec.get("step_sha256") != cur_sha:
@@ -1408,7 +1417,10 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
 
                 # 1. Change Gate (Porte A + B — mandatory in full mode)
                 if not fast_track:
-                    cg = rec.get("change_gate", {})
+                    raw_cg = rec.get("change_gate")
+                    if not isinstance(raw_cg, dict):
+                        errs.append("MISSING_REVIEW:change_gate")
+                    cg = raw_cg if isinstance(raw_cg, dict) else {}
                     if cg.get("verdict") != "PASS":
                         errs.append("CHANGE_GATE_NOT_PASS")
                     if not cg.get("root_cause_not_patch", False):
@@ -1424,19 +1436,25 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
 
                 # 2. Visual / Surface Audit (mandatory in BOTH full AND fast-track; skipped ONLY if internal_hidden=true)
                 if not part.get("internal_hidden", False):
-                    vs = rec.get("visual_surface", {})
+                    raw_vs = rec.get("visual_surface")
+                    if not isinstance(raw_vs, dict):
+                        errs.append("MISSING_REVIEW:visual_surface")
+                    vs = raw_vs if isinstance(raw_vs, dict) else {}
                     if vs.get("verdict") != "PASS":
                         errs.append("VISUAL_SURFACE_NOT_PASS")
-                    if not vs.get("renders_inspected", []):
+                    if not vs.get("renders_inspected"):
                         errs.append("VISUAL_SURFACE_NO_RENDERS_CITED")
 
                 # 3. Independent DFA Review (mandatory in full mode unless fastener_free=true)
                 if not fast_track and not part.get("fastener_free", False):
-                    idfa = rec.get("independent_dfa", {})
+                    raw_idfa = rec.get("independent_dfa")
+                    if not isinstance(raw_idfa, dict):
+                        errs.append("MISSING_REVIEW:independent_dfa")
+                    idfa = raw_idfa if isinstance(raw_idfa, dict) else {}
                     if idfa.get("verdict") != "PASS":
                         errs.append("INDEPENDENT_DFA_NOT_PASS")
-                    builder = rec.get("builder_agent", "").strip()
-                    reviewer = idfa.get("reviewer_agent", "").strip()
+                    builder = str(rec.get("builder_agent") or "").strip()
+                    reviewer = str(idfa.get("reviewer_agent") or "").strip()
                     if not reviewer or (builder and reviewer == builder):
                         errs.append("INDEPENDENT_DFA_SELF_APPROVED_OR_MISSING_REVIEWER")
 
@@ -1450,7 +1468,7 @@ def run_review_ledger_gate(project_dir, audited_parts, require_reviews=False, fa
                 if not retro or retro.get("verdict") not in ("PASS", "PROPRE & PRÊT"):
                     errs.append("RETROSPECTIVE_AGENT17_NOT_PASS")
                 else:
-                    r_agent = str(retro.get("reviewer_agent", "")).strip()
+                    r_agent = str(retro.get("reviewer_agent") or "").strip()
                     if r_agent != "cad-workflow-retrospective":
                         errs.append("RETROSPECTIVE_WRONG_OR_MISSING_AGENT")
 

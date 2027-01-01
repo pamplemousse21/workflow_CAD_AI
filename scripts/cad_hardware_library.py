@@ -641,7 +641,7 @@ def _validate_step_file(step_path):
                 non_manifold_total += 1
                 all_valid = False
         props = GProp_GProps()
-        BRepGProp.VolumeProperties_s(sol, props)
+        BRepGProp.VolumeProperties_s(sol, props, 1e-4)
         vol = props.Mass()
         if vol <= 1e-6:
             all_positive_vol = False

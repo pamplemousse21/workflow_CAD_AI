@@ -512,7 +512,7 @@ class Shape:
                 self._vol_cache = 0.0
             else:
                 props = GProp_GProps()
-                BRepGProp.VolumeProperties_s(self._shape, props)
+                BRepGProp.VolumeProperties_s(self._shape, props, 1e-4)
                 self._vol_cache = abs(float(props.Mass()))
         return self._vol_cache
 
@@ -547,7 +547,7 @@ class Shape:
         elif st in (TopAbs_FACE, TopAbs_SHELL):
             BRepGProp.SurfaceProperties_s(self._shape, props)
         else:
-            BRepGProp.VolumeProperties_s(self._shape, props)
+            BRepGProp.VolumeProperties_s(self._shape, props, 1e-4)
             if abs(props.Mass()) < 1e-12:
                 BRepGProp.SurfaceProperties_s(self._shape, props)
         p = props.CentreOfMass()
