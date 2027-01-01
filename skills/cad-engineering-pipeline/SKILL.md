@@ -1,11 +1,18 @@
 ---
 name: cad-engineering-pipeline
-description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 17 agents spécialisés du plugin cad-engineering-studio (100 % SolidCraft MCP Natif — zéro modélisation FreeCAD + verrou runtime hooks.json anti-court-circuit + registre amont print_manufacturing_plan.json + cad-architecture-change-gate anti-patch amont + run_cad_gates.py v2.1.0 à 4 portes et mode --fast-track + cots_passport_auditor.py + dfm_geometry_auditor.py v1.8.1 + dfa_fastener_access_auditor.py v1.5.0 + Agent #17 cad-workflow-retrospective + Gmsh/CalculiX FEM + OpenFOAM CFD + Lychee Slicer SLA + Red-Team R1–R4). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
+description: Workflow complet (GOAL réutilisable) de conception CAO/Aéro/Méca/COTS/DFA-Assemblage-BOM/Câblage/Tôlerie-CNC/Visserie/SLA orchestré par les 18 agents spécialisés du plugin cad-engineering-studio v6.0.0 (100 % SolidCraft MCP Natif — zéro modélisation FreeCAD + verrou runtime hooks.json + `src/assembly_params.json` unique + rebuild de zéro + audit OCCT direct `verify_final_sc.py` + `run_cad_gates.py v3.0.0 --final-sc` + max 1 audit ciblé/lot + gel du plugin). Utiliser pour toute nouvelle conception matérielle ou refonte complète.
 ---
 
-# Pipeline Complet de Conception CAO Assistée par IA (17 Agents + Verrou `hooks.json`)
+# Pipeline Complet de Conception CAO Assistée par IA (`v6.0.0`, 18 Agents + Verrou `hooks.json`)
 
-Ce runbook définit le **GOAL standard réutilisable** pour concevoir, simuler, auditer et livrer n'importe quelle pièce ou sous-ensemble mécanique/aéronautique imprimable en résine SLA (ou usinable) avec une qualité industrielle et **zéro patch**.
+Ce runbook définit le **GOAL standard réutilisable** pour concevoir, simuler, auditer et livrer n'importe quelle pièce ou sous-ensemble mécanique/aéronautique imprimable en résine SLA (ou usinable) avec une qualité industrielle, **zéro cécité sur le `.sc` final** et **zéro bureaucratie inutile**.
+
+## Les 5 Lois d'Acier `v6.0.0` (Anti-Cécité & Fin du Paperwork Theater)
+1. **1 seul `src/assembly_params.json`** versionné dans le projet, importé par tous les builders et par `build_assembly.py` (`0` cote hardcodée dispersée dans `scratch/`).
+2. **Zéro assemblage patché depuis une vieille version** : `build_assembly.py` reconstruit toujours le `.sc` final de zéro.
+3. **Audit obligatoire DIRECTEMENT sur le `.sc` final livré (`scripts/verify_final_sc.py`)** : collisions réelles 100 % des occurrences (`SC_REAL_CLASH`), `0` vis flottante (`SC_FLOATING_COMPONENT`), ouverture réelle sous chaque trappe masquée (`HATCH_NO_OPENING_SOLID_WALL`), `0` chemin `/scratch/` ou `/brain/` dans `specs/functional_checks.json` (`SCRATCH_PATH_IN_FUNCTIONAL_SPEC`), vérification SHA-256 (`STALE_EMBEDDED_STEP`).
+4. **Planche visuelle obligatoire prise DANS le `.sc` final** avec **trappes masquées + coupes `XZ/XY`** avant ouverture Vulkan.
+5. **Fin du Paperwork Theater** : max `1` audit indépendant ciblé en fin de lot (pas de chaîne de 30 auditeurs), et **gel du plugin** pendant tout chantier CAO.
 
 ## Vue d'ensemble de l'orchestration
 
@@ -40,12 +47,13 @@ flowchart TD
 Pour éviter de perdre du temps en allers-retours lorsqu'on corrige une pièce existante, **AUCUNE création ni correction** ne peut sauter les **4 verrous bloquants** ci-dessous :
 1. **Verrou 1 (Amont)** : `Porte A` (`cad-architecture-change-gate` → `GO-RACINE` / `GO-REFONTE` / `STOP-REMONTER-ARCHI`) + cohérence `print_manufacturing_plan.json` + inventaire des pièces voisines impactées.
 2. **Verrou 2 (Exécutable Unifié `EXIT 0` + Verrou Runtime `hooks.json` — impossible à contourner !)** : `hooks/cad_workflow_guard.py` bloque physiquement toute ouverture SolidCraft GUI, tout packaging PDF/ZIP et toute fin de tour (`Stop`) tant que chaque `.step` modifié n'a pas passé :
-   - **Livraison complète** : `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py --project <projet> --require-dfa --require-reviews` (`EXIT 0`),
-   - **Revue Vulkan scopée pré-finition par sous-ensemble (`v5.0.3`)** : `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py --project <projet> --subassembly <group_id> --pre-finish` (`EXIT 0` — zéro blocage entre sous-ensembles indépendants, VETO strict `INCOMPLETE_SUBASSEMBLY_VETO` si une pièce couplée manque dans le `.sc` ouvert, sans exiger `#18`/`#17` avant revue Vulkan ; la certification globale reste obligatoire pour l'assemblage complet final), ou
+   - **Livraison complète (`v3.0.0`)** : `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py --project <projet> --final-sc <final.sc> --require-dfa --require-reviews` (`EXIT 0` — lance automatiquement `verify_final_sc.py` sur le `.sc` final livré + vérifie `0` chemin `/scratch/`/`/brain/` dans `specs/functional_checks.json`),
+   - **Audit direct autonome du `.sc` final** : `/home/stargate/.cache/tracker-cad-venv/bin/python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/verify_final_sc.py <final.sc> --project-dir <projet> [--rules <rules.json>] [--hatch-checks <specs/hatch_access_checks.json>] [--expected-steps-dir <dir>] --out <report.json>` (`EXIT 0` = PASS, `EXIT 2` = VETO),
+   - **Revue Vulkan scopée pré-finition par sous-ensemble (`v5.0.3`)** : `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py --project <projet> --subassembly <group_id> --pre-finish` (`EXIT 0` — zéro blocage entre sous-ensembles indépendants, VETO strict `INCOMPLETE_SUBASSEMBLY_VETO` si une pièce couplée manque dans le `.sc` ouvert, sans exiger `#18`/`#17` avant revue Vulkan ; la certification globale `--final-sc` reste obligatoire pour l'assemblage complet final), ou
    - **Retouche rapide locale (~60 s)** : `python3 ~/.gemini/config/plugins/cad-engineering-studio/scripts/run_cad_gates.py --project <projet> --parts <ids> --fast-track` (`EXIT 0`),
-   enchaînant automatiquement **`DFM v1.8.1 --plan`** (SLA vs FDM intelligent) + **`dfa_fastener_access_auditor.py v1.5.0`** (`0` écrou oublié, couloir outil air-libre, coaxialité, 6-DDL) + **`cots_passport_auditor.py`** + **`cad_review_ledger.json`** signé **`SHA-256`** (incluant `cad-expert-zebra-surface` profil pur/Zébrure et **Agent #17 `cad-workflow-retrospective`** réellement invoqués après la dernière modification).
-3. **Verrou 3 (VETO Contradictoire par Impact)** : toute modif touchant une vis/écrou/tenon/trappe/connecteur repasse **obligatoirement** par `cad-expert-dfa-assembly-bom` (et met à jour `<projet>/dfa_joints_manifest.json`) ; toute modif de peau/conduit par Zébrure/DFM ; toute modif câble/durite par `cad-builder-harness-plumbing`.
-4. **Verrou 4 (Coupes Inter-Modules `read_file`)** : collisions `0,000000 mm³` avec les voisins + inspection `read_file` de la coupe réelle assemblée (vis + écrou + tenon + parois voisines) avant livraison.
+   enchaînant **`DFM --plan`** + **`dfa_fastener_access_auditor.py`** + **`cots_passport_auditor.py`** + **`verify_final_sc.py`** (si `--final-sc`) + **`cad_review_ledger.json`** signé **`SHA-256`**. Max **`1` audit indépendant ciblé en fin de lot** (pas de chaîne de 30 auditeurs).
+3. **Verrou 3 (VETO Contradictoire par Impact)** : toute modif touchant une vis/écrou/tenon/trappe/connecteur repasse **obligatoirement** par `dfa_fastener_access_auditor.py` / `verify_final_sc.py` (et met à jour `<projet>/dfa_joints_manifest.json` et `specs/hatch_access_checks.json`) ; toute modif de peau/conduit par Zébrure/DFM ; toute modif câble/durite par `cad-builder-harness-plumbing`.
+4. **Verrou 4 (Planche Visuelle `.sc` Final — Trappes Masquées + Coupes `XZ/XY`)** : collisions `0,000 mm³` dans le `.sc` final + inspection `read_file` (sous-agent `flash`) d'une planche prise **dans le `.sc` final** avec trappes masquées et coupes `XZ/XY` avant ouverture Vulkan.
 
 ## Exécution étape par étape
 

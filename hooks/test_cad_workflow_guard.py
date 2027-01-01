@@ -2399,7 +2399,196 @@ def main():
 
         print(f"[PASS] T53 v5.0.8 null-safe ledger (no AttributeError on visual_surface=null) + VolumeProperties_s(eps=1e-4) OK ({len(vp_sites)} sites, {p53_vol.stdout.strip()})")
 
-        print("\n=== ALL 53/53 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD, V5.0.4 SUPPORTED-ISLANDS, V5.0.5 FUNCTIONAL-CONTRACTS, V5.0.6 HEDGE-WAIVER/PERF, V5.0.7 FLAT-CLUSTER/CR-HARDENING & V5.0.8 LEDGER-NULL/VOL-EPS TESTS PASSED ===")
+        # =====================================================================
+        # T54: v6.0.0 verify_final_sc.py direct OCCT verification on synthetic .sc ZIPs
+        # =====================================================================
+        verify_sc = os.path.join(scripts_dir, "verify_final_sc.py")
+        assert os.path.isfile(verify_sc), "T54 missing scripts/verify_final_sc.py"
+        ws54 = os.path.join(tmp, "ws54_v6")
+        os.makedirs(os.path.join(ws54, "specs"), exist_ok=True)
+        os.makedirs(os.path.join(ws54, "promoted_steps"), exist_ok=True)
+
+        p54_gen = subprocess.run([
+            occt_py44, "-c",
+            f"import os\n"
+            f"from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder\n"
+            f"from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut\n"
+            f"from OCP.gp import gp_Pnt, gp_Ax2, gp_Dir\n"
+            f"from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs\n"
+            f"out_dir = {os.path.join(ws54, 'promoted_steps')!r}\n"
+            f"def save(sh, fn):\n"
+            f"    w = STEPControl_Writer()\n"
+            f"    w.Transfer(sh, STEPControl_AsIs)\n"
+            f"    assert w.Write(os.path.join(out_dir, fn)) == 1\n"
+            f"# Host hollow shell (40x40x20) with 20x20 top hatch opening through top 8mm wall\n"
+            f"outer = BRepPrimAPI_MakeBox(gp_Pnt(0,0,0), gp_Pnt(40,40,20)).Shape()\n"
+            f"cavity = BRepPrimAPI_MakeBox(gp_Pnt(4,4,4), gp_Pnt(36,36,12)).Shape()\n"
+            f"solid_host = BRepAlgoAPI_Cut(outer, cavity).Shape()\n"
+            f"save(solid_host, 'Host_Closed.step')\n"
+            f"chimney = BRepPrimAPI_MakeBox(gp_Pnt(10,10,11), gp_Pnt(30,30,22)).Shape()\n"
+            f"open_host = BRepAlgoAPI_Cut(solid_host, chimney).Shape()\n"
+            f"save(open_host, 'Host_Open.step')\n"
+            f"# Bridge block sitting beside host (X=50..70, Y=0..40, Z=0..10)\n"
+            f"save(BRepPrimAPI_MakeBox(gp_Pnt(50,0,0), gp_Pnt(70,40,10)).Shape(), 'Bridge_Block.step')\n"
+            f"# Tube/bar (X=0..30, Y=-2..2, Z=-2..2) placed via column-major transform!\n"
+            f"save(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0,0,0), gp_Dir(1,0,0)), 2.5, 30.0).Shape(), 'Carbon_Tube.step')\n"
+            f"# M3 screw (head/shank 10mm along +Z starting at Z=0)\n"
+            f"save(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0,0,0), gp_Dir(0,0,1)), 1.5, 10.0).Shape(), 'DIN912_M3_Screw.step')\n"
+            f"print('T54_STEPS_OK')\n"
+        ], capture_output=True, text=True)
+        assert p54_gen.returncode == 0 and "T54_STEPS_OK" in p54_gen.stdout, f"T54 STEP gen failed: {p54_gen.stdout} {p54_gen.stderr}"
+
+        def _col_tr(tx, ty, tz):
+            return [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [float(tx), float(ty), float(tz), 1.0],
+            ]
+
+        def _make_sc(sc_path, items):
+            doc = {"format": "solidcraft/93", "units": "mm", "components": [], "occurrences": [], "features": [], "links": {}}
+            with zipfile.ZipFile(sc_path, "w") as zf:
+                for idx, (occ_name, step_fn, tr_mat, override_bytes) in enumerate(items, start=1):
+                    cid = idx * 10
+                    oid = cid + 1
+                    fid = cid + 2
+                    sp = os.path.join(ws54, "promoted_steps", step_fn)
+                    raw = override_bytes if override_bytes is not None else open(sp, "rb").read()
+                    sha = hashlib.sha256(raw).hexdigest()
+                    blob = f"blobs/{sha}.step"
+                    if blob not in zf.namelist():
+                        zf.writestr(blob, raw)
+                    doc["components"].append({"id": cid, "name": occ_name, "parent": 0})
+                    doc["occurrences"].append({"id": oid, "name": f"{occ_name}:1", "component": cid, "parent": 0, "grounded": False, "transform": tr_mat})
+                    doc["features"].append({"id": fid, "name": occ_name, "type": "import", "component": cid, "made_component": cid, "file": step_fn, "step": "", "step_blob": blob, "suppressed": False})
+                zf.writestr("document.json", json.dumps(doc))
+
+        hatch54_path = os.path.join(ws54, "specs", "hatch_access_checks.json")
+        with open(hatch54_path, "w", encoding="utf-8") as fp:
+            json.dump({"hatch_access_checks": [{
+                "name": "top_service_hatch",
+                "host_match": "Host_",
+                "origin": [20.0, 20.0, 22.0],
+                "dir": [0.0, 0.0, -1.0],
+                "ray_length_mm": 12.0,
+                "grid_offsets": [[0.0, 0.0], [3.0, 0.0], [-3.0, 0.0]],
+                "max_solid_thickness_mm": 0.5,
+            }]}, fp)
+
+        # T54a: clean .sc (no clash + screw seated on Bridge top Z=10 + open hatch cavity) -> EXIT 0 PASS
+        sc54a = os.path.join(ws54, "clean_final.sc")
+        _make_sc(sc54a, [
+            ("Host_Open", "Host_Open.step", _col_tr(0, 0, 0), None),
+            ("Bridge_Block", "Bridge_Block.step", _col_tr(0, 0, 0), None),
+            ("DIN912_M3_Screw_A", "DIN912_M3_Screw.step", _col_tr(60.0, 20.0, 10.0), None),
+        ])
+        rep54a = os.path.join(ws54, "rep54a.json")
+        p54a = subprocess.run([occt_py44, verify_sc, sc54a, "--project-dir", ws54, "--expected-steps-dir", os.path.join(ws54, "promoted_steps"), "--out", rep54a], capture_output=True, text=True)
+        assert p54a.returncode == 0, f"T54a expected PASS (rc=0): rc={p54a.returncode} {p54a.stdout} {p54a.stderr}"
+        r54a = json.load(open(rep54a, encoding="utf-8"))
+        assert r54a["verdict"] == "PASS" and r54a["checks"]["hatch_access"]["details"][0]["max_thickness_mm"] <= 0.5, f"T54a bad report: {r54a}"
+
+        # T54b: tube colliding into Bridge_Block via column-major transform -> SC_REAL_CLASH (EXIT 2)
+        sc54b = os.path.join(ws54, "clash_final.sc")
+        _make_sc(sc54b, [
+            ("Host_Open", "Host_Open.step", _col_tr(0, 0, 0), None),
+            ("Bridge_Block", "Bridge_Block.step", _col_tr(0, 0, 0), None),
+            ("Carbon_Tube", "Carbon_Tube.step", _col_tr(45.0, 20.0, 5.0), None),
+        ])
+        rep54b = os.path.join(ws54, "rep54b.json")
+        p54b = subprocess.run([occt_py44, verify_sc, sc54b, "--project-dir", ws54, "--out", rep54b], capture_output=True, text=True)
+        assert p54b.returncode == 2 and "SC_REAL_CLASH" in p54b.stdout, f"T54b expected SC_REAL_CLASH rc=2: rc={p54b.returncode} {p54b.stdout} {p54b.stderr}"
+
+        # T54c: floating screw > 0.35 mm away -> SC_FLOATING_COMPONENT (EXIT 2)
+        sc54c = os.path.join(ws54, "float_final.sc")
+        _make_sc(sc54c, [
+            ("Host_Open", "Host_Open.step", _col_tr(0, 0, 0), None),
+            ("Bridge_Block", "Bridge_Block.step", _col_tr(0, 0, 0), None),
+            ("DIN912_M3_Screw_Float", "DIN912_M3_Screw.step", _col_tr(60.0, 20.0, 14.0), None),
+        ])
+        rep54c = os.path.join(ws54, "rep54c.json")
+        p54c = subprocess.run([occt_py44, verify_sc, sc54c, "--project-dir", ws54, "--out", rep54c], capture_output=True, text=True)
+        assert p54c.returncode == 2 and "SC_FLOATING_COMPONENT" in p54c.stdout, f"T54c expected SC_FLOATING_COMPONENT rc=2: rc={p54c.returncode} {p54c.stdout} {p54c.stderr}"
+
+        # T54d: solid 8 mm wall under hidden hatch -> HATCH_NO_OPENING_SOLID_WALL (EXIT 2)
+        sc54d = os.path.join(ws54, "solid_hatch.sc")
+        _make_sc(sc54d, [
+            ("Host_Closed", "Host_Closed.step", _col_tr(0, 0, 0), None),
+            ("Bridge_Block", "Bridge_Block.step", _col_tr(0, 0, 0), None),
+        ])
+        rep54d = os.path.join(ws54, "rep54d.json")
+        p54d = subprocess.run([occt_py44, verify_sc, sc54d, "--project-dir", ws54, "--out", rep54d], capture_output=True, text=True)
+        assert p54d.returncode == 2 and "HATCH_NO_OPENING_SOLID_WALL" in p54d.stdout, f"T54d expected HATCH_NO_OPENING_SOLID_WALL rc=2: rc={p54d.returncode} {p54d.stdout} {p54d.stderr}"
+        r54d = json.load(open(rep54d, encoding="utf-8"))
+        assert r54d["checks"]["hatch_access"]["details"][0]["max_thickness_mm"] >= 7.5, f"T54d expected ~8mm solid wall: {r54d['checks']['hatch_access']}"
+
+        # Also check run_cad_gates.py --final-sc blocks on clash SC
+        with open(os.path.join(ws54, "print_manufacturing_plan.json"), "w", encoding="utf-8") as fp:
+            json.dump({"parts": [{"part_id": "Bridge_Block", "step_file": "promoted_steps/Bridge_Block.step", "process": "SLA", "build_axis": "+Z", "supports_policy": "ZERO_SUPPORT"}]}, fp)
+        env54 = os.environ.copy()
+        env54["CAD_OCCT_PYTHON"] = occt_py44
+        p54g = subprocess.run([sys.executable, gates_sc, "--project", ws54, "--final-sc", sc54b, "--skip-cots", "--no-cache"], capture_output=True, text=True, env=env54)
+        assert p54g.returncode == 2 and "SC_REAL_CLASH" in p54g.stdout, f"T54 run_cad_gates --final-sc failed to block clash: rc={p54g.returncode} {p54g.stdout} {p54g.stderr}"
+
+        # Genericness leak check across v6.0.0 touched files
+        for rel54 in ("scripts/verify_final_sc.py", "scripts/run_cad_gates.py", "hooks/cad_workflow_guard.py", "rules/AGENTS.md", "skills/cad-engineering-pipeline/SKILL.md"):
+            txt54 = open(os.path.join(plugin_root, rel54), encoding="utf-8").read()
+            hits54 = [tok for tok in leak_tokens if tok in txt54]
+            assert not hits54, f"T54 project leak {hits54} in {rel54}"
+
+        print("[PASS] T54 v6.0.0 verify_final_sc.py (PASS / SC_REAL_CLASH / SC_FLOATING_COMPONENT / HATCH_NO_OPENING_SOLID_WALL / --final-sc) OK")
+
+        # =====================================================================
+        # T55: v6.0.0 SCRATCH_PATH_IN_FUNCTIONAL_SPEC VETO + json.dumps() non-blocked
+        # =====================================================================
+        ws55 = os.path.join(tmp, "ws55_v6")
+        os.makedirs(os.path.join(ws55, "specs"), exist_ok=True)
+        shutil.copy2(os.path.join(ws54, "promoted_steps", "Bridge_Block.step"), os.path.join(ws55, "Bridge_Block.step"))
+        with open(os.path.join(ws55, "print_manufacturing_plan.json"), "w", encoding="utf-8") as fp:
+            json.dump({"parts": [{"part_id": "Bridge_Block", "step_file": "Bridge_Block.step", "process": "SLA", "build_axis": "+Z", "supports_policy": "ZERO_SUPPORT"}]}, fp)
+        with open(os.path.join(ws55, "specs", "functional_checks.json"), "w", encoding="utf-8") as fp:
+            json.dump({"checks": [{"name": "stale_clamp", "clamp_step": "/home/user/.gemini/brain/abc-123/scratch/old_clamp.step"}]}, fp)
+
+        # T55a: run_cad_gates.py & verify_final_sc.py both HARD VETO /brain/.../scratch/...
+        p55a = subprocess.run([sys.executable, gates_sc, "--project", ws55, "--skip-cots", "--no-cache"], capture_output=True, text=True, env=env54)
+        assert p55a.returncode == 2 and "SCRATCH_PATH_IN_FUNCTIONAL_SPEC" in p55a.stdout, f"T55a expected SCRATCH_PATH_IN_FUNCTIONAL_SPEC VETO: rc={p55a.returncode} {p55a.stdout} {p55a.stderr}"
+        p55a_sc = subprocess.run([occt_py44, verify_sc, sc54a, "--project-dir", ws55], capture_output=True, text=True)
+        assert p55a_sc.returncode == 2 and "SCRATCH_PATH_FORBIDDEN" in p55a_sc.stdout, f"T55a verify_final_sc expected SCRATCH_PATH_FORBIDDEN VETO: rc={p55a_sc.returncode} {p55a_sc.stdout}"
+
+        # T55b: read-only python using json.dumps(...) with print_manufacturing_plan.json -> MUST BE ALLOWED
+        pd55 = os.path.join(tmp, "pd55")
+        os.makedirs(pd55, exist_ok=True)
+        out55b, _ = run_hook({
+            "hookEventName": "PreToolUse",
+            "conversationId": "conv_t55b",
+            "workspaceRoots": [ws55],
+            "toolCall": {
+                "id": "t55b",
+                "name": "run_command",
+                "args": {
+                    "CommandLine": "python3 -c \"import json; d=json.load(open('print_manufacturing_plan.json')); print(json.dumps(d))\" # allow_floating_islands"
+                },
+            },
+        }, pd55)
+        assert out55b.get("decision") == "allow", f"T55b read-only json.dumps() wrongly blocked: {out55b}"
+        out55b_tamper, _ = run_hook({
+            "hookEventName": "PreToolUse",
+            "conversationId": "conv_t55b",
+            "workspaceRoots": [ws55],
+            "toolCall": {
+                "id": "t55b_w",
+                "name": "run_command",
+                "args": {
+                    "CommandLine": "python3 -c \"import json; json.dump({'x':1}, open('.cad_gates_certified.json','w'))\""
+                },
+            },
+        }, pd55)
+        assert out55b_tamper.get("decision") == "deny", f"T55b real json.dump() tamper must still be denied: {out55b_tamper}"
+
+        print("[PASS] T55 v6.0.0 SCRATCH_PATH_IN_FUNCTIONAL_SPEC VETO + json.dumps() read-only unblocked (json.dump() still blocked) OK")
+
+        print("\n=== ALL 55/55 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD, V5.0.4 SUPPORTED-ISLANDS, V5.0.5 FUNCTIONAL-CONTRACTS, V5.0.6 HEDGE-WAIVER/PERF, V5.0.7 FLAT-CLUSTER/CR-HARDENING, V5.0.8 LEDGER-NULL/VOL-EPS & V6.0.0 FINAL-SC/ANTI-BLINDNESS TESTS PASSED ===")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Non-Bypassable Runtime Workflow Guard (v5.0.3)
+CAD Engineering Studio — Non-Bypassable Runtime Workflow Guard (v6.0.0)
 =======================================================================
 100 % domain-agnostic Antigravity lifecycle hook (`hooks.json`) that makes
 short-circuiting CAD quality gates, wasting xhigh models on read-only audits,
@@ -207,7 +207,7 @@ TAMPER_CMD_RE = re.compile(
     re.IGNORECASE,
 )
 WRITE_OP_RE = re.compile(
-    r"(?:(?:>>|(?<![=!<>2-])>(?!=))\s*['\"]?[^\s'\"]*(?:\.cad_gates_certified\.json|guard_state)|\b(?:rm|mv|cp|tee|touch|truncate)\b|\bsed\s+-i|open\s*\([^)]*['\"][wa]|write_text|write_bytes|json\.dump|os\.remove|unlink|shutil\.)",
+    r"(?:(?:>>|(?<![=!<>2-])>(?!=))\s*['\"]?[^\s'\"]*(?:\.cad_gates_certified\.json|guard_state)|\b(?:rm|mv|cp|tee|touch|truncate)\b|\bsed\s+-i|open\s*\([^)]*['\"][wa]|write_text|write_bytes|json\.dump\(|os\.remove|unlink|shutil\.)",
     re.IGNORECASE,
 )
 
@@ -1428,7 +1428,7 @@ def is_tamper_shell_cmd(cmd):
         if re.search(r"\b(?:rm|mv|cp|tee|touch|truncate|sed\s+-i)\b[^\n]*(?:\.cad_gates_certified\.json|guard_state)", seg, re.IGNORECASE):
             return True
         # Python / script mutating calls — allow benign writes exclusively to .md/.txt/.log docs
-        if re.search(r"(?:open\s*\([^)]*['\"][wa]|write_text|write_bytes|json\.dump|os\.remove|unlink|shutil\.)", seg, re.IGNORECASE):
+        if re.search(r"(?:open\s*\([^)]*['\"][wa]|write_text|write_bytes|json\.dump\(|os\.remove|unlink|shutil\.)", seg, re.IGNORECASE):
             # If the ONLY write target is clearly a markdown/log file and NOT the protected path, allow
             if re.search(r"(?:open\s*\([^)]*(?:\.cad_gates_certified\.json|guard_state)|(?:\.cad_gates_certified\.json|guard_state)[^\n]{0,80}(?:write_text|write_bytes|unlink|remove|dump)|(?:remove|unlink|rmtree|move|copy)\s*\([^)]*(?:\.cad_gates_certified\.json|guard_state))", seg, re.IGNORECASE):
                 return True

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Unified Non-Bypassable Gate Runner v2.9.0
+CAD Engineering Studio — Unified Non-Bypassable Gate Runner v3.0.0
 ==================================================================
 100 % domain-agnostic executable quality gate runner for ANY mechanical/hardware CAD
 project (robotics, enclosures, mechanisms, aerospace, CNC, FDM/SLA). Ensures NO gate is
@@ -67,6 +67,7 @@ import cad_spec_manager
 DFM_SCRIPT = os.path.join(SCRIPT_DIR, "dfm_geometry_auditor.py")
 DFA_SCRIPT = os.path.join(SCRIPT_DIR, "dfa_fastener_access_auditor.py")
 COTS_SCRIPT = os.path.join(SCRIPT_DIR, "cots_passport_auditor.py")
+VERIFY_SC_SCRIPT = os.path.join(SCRIPT_DIR, "verify_final_sc.py")
 OCCT_BACKEND = os.path.join(SCRIPT_DIR, "occt_backend.py")
 
 OCCT_VENV_PYTHON = os.environ.get(
@@ -568,6 +569,94 @@ def _find_specs_json(project_dir, filename):
         if os.path.isfile(fp):
             return fp
     return None
+
+
+def run_functional_spec_path_gate(project_dir):
+    """HARD VETO SCRATCH_PATH_IN_FUNCTIONAL_SPEC if specs/functional_checks.json references /scratch/ or /brain/."""
+    func_path = _find_specs_json(project_dir, "functional_checks.json")
+    if not func_path:
+        return True, {"status": "SKIPPED_NO_SPEC"}
+    print(f"\n=== [GATE SPEC-PATH] Integrity of `specs/functional_checks.json` (Zero /scratch/ or /brain/) ===")
+    bad = []
+    step_exts = (".step", ".stp")
+    path_keys = {
+        "step", "step_file", "step_path", "path", "file", "file_path", "filepath",
+        "sc_file", "native_sc", "source_file", "host_step", "clamp_step",
+        "bushing_step", "shaft_step", "target_step",
+    }
+
+    def _walk(obj, pkey=""):
+        if isinstance(obj, str):
+            norm = obj.replace("\\", "/")
+            low = norm.lower()
+            is_cad = low.endswith(step_exts) or low.endswith(".sc")
+            is_pk = pkey.lower() in path_keys
+            if (is_cad or is_pk or (norm.startswith("/") and ("/scratch/" in low or "/brain/" in low))):
+                if "/scratch/" in low or "/brain/" in low:
+                    bad.append({"key": pkey, "value": obj})
+        elif isinstance(obj, dict):
+            for k, v in obj.items():
+                _walk(v, str(k))
+        elif isinstance(obj, list):
+            for item in obj:
+                _walk(item, pkey)
+
+    try:
+        with open(func_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        _walk(data)
+    except Exception as exc:
+        print(f"  [VETO] SCRATCH_PATH_IN_FUNCTIONAL_SPEC: unreadable {func_path} ({exc})")
+        return False, {"status": "SCRATCH_PATH_IN_FUNCTIONAL_SPEC", "path": func_path, "error": str(exc)}
+
+    if bad:
+        sample = ", ".join(f"{b['key']}={b['value']}" for b in bad[:4])
+        print(f"  [VETO] SCRATCH_PATH_IN_FUNCTIONAL_SPEC: {len(bad)} référence(s) interdite(s) `/scratch/` ou `/brain/` dans {func_path} : {sample}")
+        return False, {"status": "SCRATCH_PATH_IN_FUNCTIONAL_SPEC", "path": func_path, "violations": bad}
+    print(f"  [PASS] 0 chemin `/scratch/` ou `/brain/` dans {func_path}")
+    return True, {"status": "PASS", "path": func_path}
+
+
+def run_final_sc_gate(project_dir, final_sc_path):
+    """Run direct OCCT verification (`verify_final_sc.py`) on the final delivered `.sc` archive."""
+    print(f"\n=== [GATE FINAL-SC] Direct OCCT Verification on Final `.sc` ({os.path.basename(final_sc_path)}) ===")
+    sc_abs = os.path.abspath(final_sc_path)
+    if not os.path.isfile(sc_abs):
+        print(f"  [VETO] FINAL_SC_MISSING: {sc_abs}")
+        return False, {"status": "VETO", "reason": "FINAL_SC_MISSING", "sc_path": sc_abs}
+    fd, rep_path = tempfile.mkstemp(prefix=".tmp_verify_final_sc_", suffix=".json", dir=project_dir if os.path.isdir(project_dir) else None)
+    os.close(fd)
+    try:
+        cmd = occt_cmd(VERIFY_SC_SCRIPT, sc_abs, "--project-dir", project_dir, "--out", rep_path)
+        hatch_spec = _find_specs_json(project_dir, "hatch_access_checks.json")
+        if hatch_spec:
+            cmd.extend(["--hatch-checks", hatch_spec])
+        p = subprocess.run(cmd, env=occt_env(), capture_output=True, text=True)
+        for ln in p.stdout.splitlines()[:30]:
+            print("  " + ln)
+        if p.returncode != 0 and p.stderr.strip():
+            print("  STDERR:", p.stderr.strip()[:600])
+        rep = {}
+        if os.path.isfile(rep_path):
+            try:
+                with open(rep_path, "r", encoding="utf-8") as rf:
+                    rep = json.load(rf)
+            except Exception:
+                rep = {}
+        ok = p.returncode == 0
+        return ok, {
+            "status": "PASS" if ok else "VETO",
+            "rc": p.returncode,
+            "sc_path": sc_abs,
+            "vetoes": rep.get("vetoes", []),
+            "counts": rep.get("counts", {}),
+        }
+    finally:
+        if os.path.exists(rep_path):
+            try:
+                os.remove(rep_path)
+            except OSError:
+                pass
 
 
 def audit_orphan_printed_steps(project_dir, parts=None):
@@ -1552,7 +1641,7 @@ def write_certification_receipt(project_dir, audited_parts, mode):
             }
     payload = {
         "runner": "run_cad_gates.py",
-        "version": "2.9.0",
+        "version": "3.0.0",
         "project": os.path.abspath(project_dir),
         "updated_at": now,
         "parts": parts_map,
@@ -1594,7 +1683,7 @@ def write_subassembly_receipt(project_dir, group_id, audited_parts, mode, couple
     }
     payload = {
         "runner": "run_cad_gates.py",
-        "version": "2.9.0",
+        "version": "3.0.0",
         "project": os.path.abspath(project_dir),
         "updated_at": now,
         "parts": parts_map,
@@ -1606,8 +1695,9 @@ def write_subassembly_receipt(project_dir, group_id, audited_parts, mode, couple
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v2.9.0 (DFM + DFA + Captive-Nut + Functional Contracts + COTS + CR Lock + Native .sc + Reviews + Fast-Track + Subassembly)")
+    parser = argparse.ArgumentParser(description="CAD Engineering Studio Unified Gate Runner v3.0.0 (DFM + DFA + Captive-Nut + Functional Contracts + Final .sc Direct OCCT + COTS + CR Lock + Native .sc + Reviews + Fast-Track + Subassembly)")
     parser.add_argument("--project", required=True, help="Project root directory containing print_manufacturing_plan.json & dfa_joints_manifest.json")
+    parser.add_argument("--final-sc", dest="final_sc", default=None, help="Optional final delivered .sc archive to audit directly via verify_final_sc.py (OCCT clashes, floating fasteners, hatch opening, SHA/spec integrity)")
     parser.add_argument("--parts", default=None, help="Optional comma-separated part_ids to filter Gates 1, 2 & 4")
     parser.add_argument("--subassembly", default=None, help="Optional subassembly group_id: audit ONLY this group + its coupled_parts and write .cad_gates_certified.json['subassemblies'][group_id] without touching global certification")
     parser.add_argument("--pre-finish", action="store_true", help="Pre-finish Vulkan review mode (used with --subassembly): checks DFM + CFA/.sc 0-DOF + DFA/OCCT + scoped CR without requiring Agent #17/#18 or review ledger")
@@ -1635,7 +1725,7 @@ def main():
             print(f"  [VETO] {sub_err}")
             if args.json_out:
                 with open(args.json_out, "w", encoding="utf-8") as f:
-                    json.dump({"runner": "run_cad_gates.py", "version": "2.9.0", "project": project_dir, "subassembly": sub_group, "verdict": "VETO", "error": sub_err}, f, indent=2)
+                    json.dump({"runner": "run_cad_gates.py", "version": "3.0.0", "project": project_dir, "subassembly": sub_group, "verdict": "VETO", "error": sub_err}, f, indent=2)
             sys.exit(2)
         part_filter = [p["part_id"] for p in parts]
         subassembly_ctx = {"group_id": sub_group, "all_parts": all_parts, "scoped_parts": parts}
@@ -1687,6 +1777,13 @@ def main():
 
     ok_cr, r_cr = run_change_requests_gate(project_dir, scoped_parts=parts if sub_group else None, group_id=sub_group)
 
+    ok_fspec, r_fspec = run_functional_spec_path_gate(project_dir)
+
+    if args.final_sc:
+        ok_sc, r_sc = run_final_sc_gate(project_dir, args.final_sc)
+    else:
+        ok_sc, r_sc = True, {"status": "SKIPPED"}
+
     orphans, n_checked_native = audit_orphan_printed_steps(project_dir, parts)
     specs_root_present = cad_spec_manager.find_specs_root(project_dir) is not None
     ok_native = True
@@ -1701,7 +1798,7 @@ def main():
             r_native["status"] = "WARN"
             print(f"\n  [WARN] ORPHAN_PRINTED_STEP_NO_NATIVE_SC: {len(orphans)}/{n_checked_native} pièce(s) sans .sc native détectée : {sample} (utilisez --strict-native ou specs/ pour bloquer)")
 
-    all_ok = ok1 and ok2 and ok3 and ok4 and ok_cr and ok_native
+    all_ok = ok1 and ok2 and ok3 and ok4 and ok_cr and ok_fspec and ok_sc and ok_native
     if all_ok and sub_group and parts:
         sub_mode = "full" if (args.require_reviews and not args.pre_finish) else "pre_finish"
         write_subassembly_receipt(project_dir, sub_group, parts, sub_mode, coupled_complete=True)
@@ -1710,10 +1807,19 @@ def main():
 
     summary = {
         "runner": "run_cad_gates.py",
-        "version": "2.9.0",
+        "version": "3.0.0",
         "project": project_dir,
         "verdict": "PASS" if all_ok else "VETO",
-        "gates": {"dfm_v18": r1, "dfa_access_6dof": r2, "cots_passport": r3, "review_ledger": r4, "change_requests": r_cr, "native_sc": r_native},
+        "gates": {
+            "dfm_v18": r1,
+            "dfa_access_6dof": r2,
+            "cots_passport": r3,
+            "review_ledger": r4,
+            "change_requests": r_cr,
+            "functional_spec_paths": r_fspec,
+            "final_sc": r_sc,
+            "native_sc": r_native,
+        },
     }
     if sub_group:
         summary["subassembly"] = sub_group
@@ -1731,7 +1837,7 @@ def main():
             json.dump(summary, f, indent=2)
 
     print("\n============================================================")
-    print(f"UNIFIED CAD GATES VERDICT: {summary['verdict']} (DFM={r1['status']} | DFA={r2['status']} | COTS={r3['status']} | REVIEWS={r4['status']} | CR={r_cr['status']} | NATIVE={r_native['status']})")
+    print(f"UNIFIED CAD GATES VERDICT: {summary['verdict']} (DFM={r1['status']} | DFA={r2['status']} | COTS={r3['status']} | REVIEWS={r4['status']} | CR={r_cr['status']} | FSPEC={r_fspec['status']} | FINAL_SC={r_sc['status']} | NATIVE={r_native['status']})")
     if not all_ok:
         print("------------------------------------------------------------")
         print("[PROTOCOLE OBLIGATOIRE SUR VETO — ZÉRO COUP DE MACHETTE / CORRECTIF DU CORRECTIF]")
