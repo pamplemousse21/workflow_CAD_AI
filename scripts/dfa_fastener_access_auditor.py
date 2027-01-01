@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality, Connector-First, Functional & 6-DOF Auditor v1.8.0
+DFA Fastener Insertion, Finger/Tool Corridor, Coaxiality, Connector-First, Functional & 6-DOF Auditor v1.8.1
 ======================================================================================
 Generic executable OCCT B-Rep auditor (Pure Python OCP via occt_backend.py, zero FreeCAD) for CAD Engineering Studio.
 Closes the 3 real-world mechanical assembly failure modes that static 0.000 mm3 checks miss:
@@ -811,6 +811,7 @@ def audit_extraction_paths(extraction_cfg_path, shape_cache=None):
     if shape_cache is None:
         shape_cache = {}
     items = _load_spec_items(cfg_abs)
+    accel_cache = _new_solid_accel_cache()
     results = []
     veto_count = 0
 
@@ -911,6 +912,7 @@ def audit_fastener_protrusion(fasteners_cfg_path, shape_cache=None):
     if shape_cache is None:
         shape_cache = {}
     items = _load_spec_items(cfg_abs)
+    accel_cache = _new_solid_accel_cache()
     results = []
     veto_count = 0
 
@@ -1020,27 +1022,246 @@ def _ensure_wrapped_shape(sh):
             return sh
 
 
-def _point_in_solids(pt_vec, host_solids, tol=1e-4):
-    """Classify a 3D point against a list of OCCT host solids via BRepClass3d_SolidClassifier."""
+def _new_solid_accel_cache():
+    """Create a per-audit cache holding 1 BRepClass3d_SolidClassifier and 1 IntCurvesFace_ShapeIntersector per solid."""
+    return {"clf": {}, "inter": {}, "refs": {}}
+
+
+def _get_cached_solid_classifier(sol_raw, accel_cache=None):
+    """Build BRepClass3d_SolidClassifier(sol_raw) once per solid and reuse via Perform(pt, tol)."""
     from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+
+    if accel_cache is None:
+        return BRepClass3d_SolidClassifier(sol_raw)
+    clf_map = accel_cache["clf"]
+    key = id(sol_raw)
+    clf = clf_map.get(key)
+    if clf is None:
+        clf = BRepClass3d_SolidClassifier(sol_raw)
+        clf_map[key] = clf
+        accel_cache["refs"][key] = sol_raw
+    return clf
+
+
+def _get_cached_solid_intersector(sol_raw, tol=1e-4, accel_cache=None):
+    """Build IntCurvesFace_ShapeIntersector once per solid (cached by id(solid) -> intersector)."""
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+
+    if accel_cache is not None and abs(float(tol) - 1e-4) < 1e-12:
+        inter_map = accel_cache["inter"]
+        key = id(sol_raw)
+        inter = inter_map.get(key)
+        if inter is None:
+            inter = IntCurvesFace_ShapeIntersector()
+            inter.Load(sol_raw, tol)
+            inter_map[key] = inter
+            accel_cache["refs"][key] = sol_raw
+        return inter
+    inter = IntCurvesFace_ShapeIntersector()
+    inter.Load(sol_raw, tol)
+    return inter
+
+
+def _ray_hits_bbox(ox, oy, oz, dx, dy, dz, t_min, t_max, bb, pad=0.05):
+    """Fast slab-method ray-segment vs AABB intersection test."""
+    lo, hi = float(t_min), float(t_max)
+    for o, d, bmin, bmax in (
+        (ox, dx, bb.XMin - pad, bb.XMax + pad),
+        (oy, dy, bb.YMin - pad, bb.YMax + pad),
+        (oz, dz, bb.ZMin - pad, bb.ZMax + pad),
+    ):
+        if abs(d) < 1e-12:
+            if o < bmin or o > bmax:
+                return False
+        else:
+            inv_d = 1.0 / d
+            t0 = (bmin - o) * inv_d
+            t1 = (bmax - o) * inv_d
+            if t0 > t1:
+                t0, t1 = t1, t0
+            if t0 > lo:
+                lo = t0
+            if t1 < hi:
+                hi = t1
+            if lo > hi:
+                return False
+    return True
+
+
+def _point_in_single_solid(gp_pt, sol_raw, tol=1e-4, accel_cache=None):
     from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+
+    clf = _get_cached_solid_classifier(sol_raw, accel_cache)
+    clf.Perform(gp_pt, tol)
+    st = clf.State()
+    return st == TopAbs_IN or st == TopAbs_ON
+
+
+def _point_in_solids(pt_vec, host_solids, tol=1e-4, accel_cache=None):
+    """Classify a 3D point against OCCT host solids via cached BRepClass3d_SolidClassifier (1x/solid)."""
     from OCP.gp import gp_Pnt
 
     px, py, pz = float(pt_vec.x), float(pt_vec.y), float(pt_vec.z)
     gp_pt = gp_Pnt(px, py, pz)
     pad = max(tol, 0.02)
-    for sol_w, sol_raw, bb in host_solids:
+    for _sol_w, sol_raw, bb in host_solids:
         if (
             px < bb.XMin - pad or px > bb.XMax + pad
             or py < bb.YMin - pad or py > bb.YMax + pad
             or pz < bb.ZMin - pad or pz > bb.ZMax + pad
         ):
             continue
-        clf = BRepClass3d_SolidClassifier(sol_raw, gp_pt, tol)
-        st = clf.State()
-        if st == TopAbs_IN or st == TopAbs_ON:
+        if _point_in_single_solid(gp_pt, sol_raw, tol=tol, accel_cache=accel_cache):
             return True
     return False
+
+
+def _merge_intervals(intervals, merge_tol=1e-3):
+    if not intervals:
+        return []
+    ivs = sorted(intervals, key=lambda pair: (pair[0], pair[1]))
+    merged = [[ivs[0][0], ivs[0][1]]]
+    for a, b in ivs[1:]:
+        if a <= merged[-1][1] + merge_tol:
+            if b > merged[-1][1]:
+                merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    return [(a, b) for a, b in merged]
+
+
+def _ray_solid_intervals(origin_v, dir_u, t_min, t_max, solids_recs, tol=1e-4, accel_cache=None, merge_tol=1e-3):
+    """
+    Cast segment ray origin_v + t * dir_u for t in [t_min, t_max] across solids_recs using
+    cached IntCurvesFace_ShapeIntersector (1x/solid). Falls back to cached BRepClass3d_SolidClassifier
+    (1x/solid) only for empty/tangent/ambiguous rays. Returns merged solid intervals [(a, b), ...].
+    """
+    from OCP.IntCurveSurface import IntCurveSurface_In, IntCurveSurface_Out
+    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+
+    if t_max < t_min:
+        return []
+    ox, oy, oz = float(origin_v.x), float(origin_v.y), float(origin_v.z)
+    dx, dy, dz = float(dir_u.x), float(dir_u.y), float(dir_u.z)
+    gp_lin = gp_Lin(gp_Pnt(ox, oy, oz), gp_Dir(dx, dy, dz))
+    pad = max(tol, 0.05)
+    all_ivs = []
+
+    for _sol_w, sol_raw, bb in solids_recs:
+        if not _ray_hits_bbox(ox, oy, oz, dx, dy, dz, t_min, t_max, bb, pad=pad):
+            continue
+        raw_hits = []
+        inter_ok = False
+        try:
+            inter = _get_cached_solid_intersector(sol_raw, tol=tol, accel_cache=accel_cache)
+            inter.Perform(gp_lin, float(t_min), float(t_max))
+            if inter.IsDone():
+                inter_ok = True
+                for i in range(1, inter.NbPnt() + 1):
+                    w = float(inter.WParameter(i))
+                    if w < t_min - tol or w > t_max + tol:
+                        continue
+                    w_clamped = max(float(t_min), min(float(t_max), w))
+                    tr = inter.Transition(i)
+                    if tr == IntCurveSurface_In:
+                        tag = "IN"
+                    elif tr == IntCurveSurface_Out:
+                        tag = "OUT"
+                    else:
+                        tag = "AMB"
+                    st = inter.State(i)
+                    on_ok = (st == TopAbs_IN or st == TopAbs_ON)
+                    raw_hits.append((w_clamped, tag, on_ok))
+        except Exception:
+            inter_ok = False
+
+        if not inter_ok:
+            # Rare fallback: sample along segment with cached classifier (never recreated)
+            step = max(0.25, (t_max - t_min) / 32.0)
+            t_cur = float(t_min)
+            in_run = None
+            prev_t = t_cur
+            while t_cur <= t_max + 1e-6:
+                tt = min(float(t_max), t_cur)
+                pt = gp_Pnt(ox + dx * tt, oy + dy * tt, oz + dz * tt)
+                inside = _point_in_single_solid(pt, sol_raw, tol=tol, accel_cache=accel_cache)
+                if inside and in_run is None:
+                    in_run = tt
+                elif not inside and in_run is not None:
+                    all_ivs.append((in_run, prev_t))
+                    in_run = None
+                prev_t = tt
+                if tt >= t_max - 1e-9:
+                    break
+                t_cur += step
+            if in_run is not None:
+                all_ivs.append((in_run, float(t_max)))
+            continue
+
+        if not raw_hits:
+            t_mid = 0.5 * (t_min + t_max)
+            p_mid = gp_Pnt(ox + dx * t_mid, oy + dy * t_mid, oz + dz * t_mid)
+            if _point_in_single_solid(p_mid, sol_raw, tol=tol, accel_cache=accel_cache):
+                all_ivs.append((float(t_min), float(t_max)))
+            continue
+
+        raw_hits.sort(key=lambda h: h[0])
+        # Merge duplicate seam-edge hits within merge_tol
+        merged_hits = []
+        for w, tag, on_ok in raw_hits:
+            if merged_hits and abs(w - merged_hits[-1][0]) <= merge_tol:
+                pw, ptag, pon = merged_hits[-1]
+                new_tag = ptag if ptag == tag else "AMB"
+                merged_hits[-1] = (0.5 * (pw + w), new_tag, pon or on_ok)
+            else:
+                merged_hits.append((w, tag, on_ok))
+
+        # Fast path: clean alternating IN / OUT transitions
+        ambiguous = any(tag == "AMB" for _, tag, _ in merged_hits)
+        if not ambiguous:
+            for k in range(1, len(merged_hits)):
+                if merged_hits[k][1] == merged_hits[k - 1][1]:
+                    ambiguous = True
+                    break
+
+        if not ambiguous:
+            idx = 0
+            open_t = None
+            if merged_hits[0][1] == "OUT":
+                if merged_hits[0][0] <= t_min + tol:
+                    all_ivs.append((float(t_min), float(t_min)))
+                else:
+                    all_ivs.append((float(t_min), merged_hits[0][0]))
+                idx = 1
+            while idx < len(merged_hits):
+                w, tag, _on_ok = merged_hits[idx]
+                if tag == "IN":
+                    open_t = w
+                elif tag == "OUT" and open_t is not None:
+                    all_ivs.append((open_t, w))
+                    open_t = None
+                idx += 1
+            if open_t is not None:
+                all_ivs.append((open_t, float(t_max)))
+        else:
+            # Ambiguous seam/tangent fallback using cached classifier once per sub-interval midpoint
+            bps = [float(t_min)] + [h[0] for h in merged_hits] + [float(t_max)]
+            uniq_bps = [bps[0]]
+            for b in bps[1:]:
+                if b > uniq_bps[-1] + 1e-6:
+                    uniq_bps.append(b)
+            for j in range(len(uniq_bps) - 1):
+                a, b = uniq_bps[j], uniq_bps[j + 1]
+                tm = 0.5 * (a + b)
+                pm = gp_Pnt(ox + dx * tm, oy + dy * tm, oz + dz * tm)
+                if _point_in_single_solid(pm, sol_raw, tol=tol, accel_cache=accel_cache):
+                    all_ivs.append((a, b))
+            for w, _tag, on_ok in merged_hits:
+                if on_ok:
+                    all_ivs.append((w, w))
+
+    return _merge_intervals(all_ivs, merge_tol=merge_tol)
 
 
 def _prepare_host_solid_records(host_shape):
@@ -1123,6 +1344,7 @@ def audit_captive_nuts(host_shapes, nut_specs, cfg_dir=None, shape_cache=None):
             else:
                 host_w = _ensure_wrapped_shape(host_raw)
             host_w, host_recs = _prepare_host_solid_records(host_w)
+            host_accel = _new_solid_accel_cache()
 
             axis_u, u_vec, v_vec = make_ortho_basis(item.get("axis", [0, 0, 1]))
             seat_u = unit_vec(item.get("seat_dir", [axis_u.x, axis_u.y, axis_u.z]))
@@ -1202,7 +1424,7 @@ def audit_captive_nuts(host_shapes, nut_specs, cfg_dir=None, shape_cache=None):
                 for d_off in seat_depths:
                     for sr in seat_r_list:
                         probe = face_center + radial_dir * sr + seat_u * d_off
-                        if _point_in_solids(probe, host_recs, tol=0.015):
+                        if _point_in_solids(probe, host_recs, tol=0.015, accel_cache=host_accel):
                             found_d = d_off
                             break
                     if found_d is not None:
@@ -1246,7 +1468,7 @@ def audit_captive_nuts(host_shapes, nut_specs, cfg_dir=None, shape_cache=None):
                     r_dir = hex_u * math.cos(ang) + hex_v * math.sin(ang)
                     for rr in radii:
                         probe = center + r_dir * rr
-                        if _point_in_solids(probe, host_recs, tol=0.015):
+                        if _point_in_solids(probe, host_recs, tol=0.015, accel_cache=host_accel):
                             gap = rr - af_mm * 0.5
                             if best_gap is None or gap < best_gap:
                                 best_gap = gap
@@ -1357,12 +1579,10 @@ def _bbox_point_dist(px, py, pz, bb):
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 
 
-def _point_distance_to_solids(pt_vec, solids_recs, tol=1e-4):
+def _point_distance_to_solids(pt_vec, solids_recs, tol=1e-4, accel_cache=None):
     """Exact minimum distance from 3D point to OCCT solids (0.0 if IN or ON)."""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
-    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
     from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
     from OCP.gp import gp_Pnt
 
     px, py, pz = float(pt_vec.x), float(pt_vec.y), float(pt_vec.z)
@@ -1371,11 +1591,8 @@ def _point_distance_to_solids(pt_vec, solids_recs, tol=1e-4):
     bbox_order = []
     for _sol_w, sol_raw, bb in solids_recs:
         bd = _bbox_point_dist(px, py, pz, bb)
-        if bd <= pad:
-            clf = BRepClass3d_SolidClassifier(sol_raw, gp_pt, tol)
-            st = clf.State()
-            if st == TopAbs_IN or st == TopAbs_ON:
-                return 0.0
+        if bd <= pad and _point_in_single_solid(gp_pt, sol_raw, tol=tol, accel_cache=accel_cache):
+            return 0.0
         bbox_order.append((bd, sol_raw))
 
     if not bbox_order:
@@ -1394,32 +1611,50 @@ def _point_distance_to_solids(pt_vec, solids_recs, tol=1e-4):
     return best_d
 
 
-def _find_radial_bore_hit(center_v, axis_u, rad_dir, s_mm, r_start, r_end, solids_recs, step=0.25, bisects=6):
-    """Scan radially outward from r_start to r_end to locate inner solid surface via bisection."""
+def _find_radial_bore_hit(center_v, axis_u, rad_dir, s_mm, r_start, r_end, solids_recs, step=0.25, bisects=6, accel_cache=None):
+    """Cast a radial ray in [r_start, r_end] via cached IntCurvesFace_ShapeIntersector to find first solid hit."""
     if r_end <= r_start:
         return None
-    r_prev = None
-    r_cur = r_start
-    while r_cur <= r_end + 1e-6:
-        pt = center_v + axis_u * s_mm + rad_dir * r_cur
-        if _point_in_solids(pt, solids_recs, tol=1e-4):
-            if r_prev is None:
-                return float(r_cur)
-            lo, hi = float(r_prev), float(r_cur)
-            for _ in range(bisects):
-                mid = 0.5 * (lo + hi)
-                pm = center_v + axis_u * s_mm + rad_dir * mid
-                if _point_in_solids(pm, solids_recs, tol=1e-4):
-                    hi = mid
-                else:
-                    lo = mid
-            return float(hi)
-        r_prev = r_cur
-        r_cur += step
-    return None
+    origin = center_v + axis_u * s_mm
+    ivs = _ray_solid_intervals(origin, rad_dir, r_start, r_end, solids_recs, tol=1e-4, accel_cache=accel_cache)
+    if not ivs:
+        return None
+    return float(ivs[0][0])
 
 
-def _eval_clamp_contact(item, cfg_dir, base_dir, shape_cache):
+def _point_in_intervals(r_val, intervals, tol=1e-4):
+    for a, b in intervals:
+        if a - tol <= r_val <= b + tol:
+            return True
+    return False
+
+
+def _probe_radial_wall(center_v, axis_u, rad_dir, s_mm, r_start, r_max_bore, min_wall_mm, solids_recs, check_fracs, accel_cache=None):
+    """Single-ray bore entry + wall thickness check using cached IntCurvesFace_ShapeIntersector."""
+    if r_max_bore <= r_start:
+        return None, False, 0.0
+    origin = center_v + axis_u * s_mm
+    r_far = r_max_bore + min_wall_mm + 0.05
+    ivs = _ray_solid_intervals(origin, rad_dir, r_start, r_far, solids_recs, tol=1e-4, accel_cache=accel_cache)
+    if not ivs or ivs[0][0] > r_max_bore + 1e-6:
+        return None, False, 0.0
+    r_in = float(ivs[0][0])
+    prev_t = 0.0
+    for frac in check_fracs:
+        t_mm = frac * min_wall_mm
+        if not _point_in_intervals(r_in + t_mm, ivs, tol=1e-4):
+            r_prev = r_in + prev_t
+            est_w = prev_t
+            for a, b in ivs:
+                if a - 1e-4 <= r_prev <= b + 1e-4:
+                    est_w = max(prev_t, min(t_mm, b - r_in))
+                    break
+            return r_in, False, float(est_w)
+        prev_t = t_mm
+    return r_in, True, float(min_wall_mm)
+
+
+def _eval_clamp_contact(item, cfg_dir, base_dir, shape_cache, accel_cache=None):
     name = str(item.get("name") or item.get("id") or "clamp_contact")
     errors = []
     clamp_sh = _load_functional_shape(item, "clamp_step", "clamp_steps", cfg_dir, base_dir, shape_cache)
@@ -1440,6 +1675,8 @@ def _eval_clamp_contact(item, cfg_dir, base_dir, shape_cache):
 
     _cw, clamp_solids = _prepare_host_solid_records(clamp_sh)
     _hw, host_solids = _prepare_host_solid_records(host_sh)
+    if accel_cache is None:
+        accel_cache = _new_solid_accel_cache()
 
     # Shifted 36-angle centers: -175, -165, ..., +175 deg -> exactly 18 samples (180.0 deg) in (-90, +90)
     angles_deg = [-175.0 + k * 10.0 for k in range(36)]
@@ -1482,19 +1719,19 @@ def _eval_clamp_contact(item, cfg_dir, base_dir, shape_cache):
                 ang_rad = math.radians(ang_deg)
                 rad_dir = u_dir * math.cos(ang_rad) + v_dir * math.sin(ang_rad)
                 surf_pt = center_v + axis_u * s_mm + rad_dir * r
-                d_clamp = _point_distance_to_solids(surf_pt, clamp_solids, tol=1e-4)
+                d_clamp = _point_distance_to_solids(surf_pt, clamp_solids, tol=1e-4, accel_cache=accel_cache)
                 if d_clamp < min_gap_mm:
                     min_gap_mm = d_clamp
                 if d_clamp <= max_contact_gap_mm + 1e-6:
                     c_hits += 1
 
                 if abs(ang_deg) < 90.0:
-                    blocked = False
-                    for dr in probe_offsets:
-                        hp = center_v + axis_u * s_mm + rad_dir * (r + dr)
-                        if _point_in_solids(hp, host_solids, tol=1e-4):
-                            blocked = True
-                            break
+                    ray_origin = center_v + axis_u * s_mm
+                    h_ivs = _ray_solid_intervals(
+                        ray_origin, rad_dir, r + probe_offsets[0], r + probe_offsets[-1],
+                        host_solids, tol=1e-4, accel_cache=accel_cache,
+                    )
+                    blocked = any(_point_in_intervals(r + dr, h_ivs, tol=1e-4) for dr in probe_offsets)
                     if not blocked:
                         open_hits += 1
 
@@ -1538,7 +1775,7 @@ def _eval_clamp_contact(item, cfg_dir, base_dir, shape_cache):
     }
 
 
-def _eval_bushing_guide(item, cfg_dir, base_dir, shape_cache):
+def _eval_bushing_guide(item, cfg_dir, base_dir, shape_cache, accel_cache=None):
     name = str(item.get("name") or item.get("id") or "bushing_guide")
     errors = []
     part_sh = _load_functional_shape(item, "part_step", "part_steps", cfg_dir, base_dir, shape_cache)
@@ -1558,6 +1795,8 @@ def _eval_bushing_guide(item, cfg_dir, base_dir, shape_cache):
 
     _a_dir, u_dir, v_dir = make_ortho_basis(axis_u)
     _pw, part_solids = _prepare_host_solid_records(part_sh)
+    if accel_cache is None:
+        accel_cache = _new_solid_accel_cache()
 
     angles_deg = [k * 10.0 for k in range(36)]
     rad_dirs = [u_dir * math.cos(math.radians(a)) + v_dir * math.sin(math.radians(a)) for a in angles_deg]
@@ -1573,30 +1812,17 @@ def _eval_bushing_guide(item, cfg_dir, base_dir, shape_cache):
     for s_mm in wall_slices:
         ok_cnt = 0
         for rdir in rad_dirs:
-            r_in = _find_radial_bore_hit(center_v, axis_u, rdir, s_mm, r_start, r_max_bore, part_solids)
+            r_in, wall_ok, est_w = _probe_radial_wall(
+                center_v, axis_u, rdir, s_mm, r_start, r_max_bore, min_wall_mm,
+                part_solids, check_fracs, accel_cache=accel_cache,
+            )
             if r_in is None:
                 min_wall_est = 0.0
                 continue
-            wall_ok = True
-            prev_t = 0.0
-            for frac in check_fracs:
-                t_mm = frac * min_wall_mm
-                pt = center_v + axis_u * s_mm + rdir * (r_in + t_mm)
-                if not _point_in_solids(pt, part_solids, tol=1e-4):
-                    wall_ok = False
-                    lo, hi = prev_t, t_mm
-                    for _ in range(5):
-                        mid = 0.5 * (lo + hi)
-                        pm = center_v + axis_u * s_mm + rdir * (r_in + mid)
-                        if _point_in_solids(pm, part_solids, tol=1e-4):
-                            lo = mid
-                        else:
-                            hi = mid
-                    if lo < min_wall_est:
-                        min_wall_est = lo
-                    break
-                prev_t = t_mm
-            if wall_ok:
+            if not wall_ok:
+                if est_w < min_wall_est:
+                    min_wall_est = est_w
+            else:
                 ok_cnt += 1
         slice_ok_pcts.append(round((100.0 * ok_cnt) / float(len(rad_dirs)), 1))
 
@@ -1617,7 +1843,7 @@ def _eval_bushing_guide(item, cfg_dir, base_dir, shape_cache):
         for label, s_mm in (("neg", -end_s), ("center", 0.0), ("pos", end_s)):
             hits = []
             for rdir in rad_dirs:
-                r_in = _find_radial_bore_hit(center_v, axis_u, rdir, s_mm, r_start, r_max_bore, part_solids)
+                r_in = _find_radial_bore_hit(center_v, axis_u, rdir, s_mm, r_start, r_max_bore, part_solids, accel_cache=accel_cache)
                 if r_in is not None:
                     hits.append(r_in)
             if len(hits) >= 18:
@@ -1665,7 +1891,7 @@ def _eval_bushing_guide(item, cfg_dir, base_dir, shape_cache):
 
 def audit_functional_contracts(spec_path, base_dir=None, shape_cache=None):
     """
-    Deterministic OCCT mechanical functional contract auditor (v1.8.0).
+    Deterministic OCCT mechanical functional contract auditor (v1.8.1).
     Evaluates:
       - `clamp_contact`  -> HARD VETO `USELESS_CLAMP_NO_CONTACT`, `CLOSED_RING_BLOCKS_CLAMP`
       - `bushing_guide`  -> HARD VETO `PAPER_THIN_BUSHING_WALL`, `MISSING_HOURGLASS_TAPER`
@@ -1676,6 +1902,7 @@ def audit_functional_contracts(spec_path, base_dir=None, shape_cache=None):
     if shape_cache is None:
         shape_cache = {}
     items = _load_spec_items(cfg_abs)
+    accel_cache = _new_solid_accel_cache()
     results = []
     veto_count = 0
 
@@ -1693,9 +1920,9 @@ def audit_functional_contracts(spec_path, base_dir=None, shape_cache=None):
                 ctype = "bushing_guide"
         try:
             if ctype == "clamp_contact":
-                res = _eval_clamp_contact(item, cfg_dir, eff_base, shape_cache)
+                res = _eval_clamp_contact(item, cfg_dir, eff_base, shape_cache, accel_cache=accel_cache)
             elif ctype == "bushing_guide":
-                res = _eval_bushing_guide(item, cfg_dir, eff_base, shape_cache)
+                res = _eval_bushing_guide(item, cfg_dir, eff_base, shape_cache, accel_cache=accel_cache)
             else:
                 res = {"name": name, "type": ctype or "unknown", "verdict": "VETO", "errors": [f"INVALID_FUNCTIONAL_CONTRACT_TYPE: '{ctype}' (expected 'clamp_contact' or 'bushing_guide')"]}
         except FileNotFoundError as exc:
@@ -1724,7 +1951,7 @@ def _matches_filter(item, patterns):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision, Connector-First, Extraction-Path, Protrusion, Captive-Nut, Functional-Contract & 6-DOF Auditor v1.8.0")
+    parser = argparse.ArgumentParser(description="DFA Fastener Access, Subassembly Sweep, Mechanism Pairwise, All-Pairs Assembly Anti-Collision, Connector-First, Extraction-Path, Protrusion, Captive-Nut, Functional-Contract & 6-DOF Auditor v1.8.1")
     parser.add_argument("--manifest", default=None, help="Path to JSON manifest describing joints, subassembly_sweeps, mechanism_chains, and assembly_all_pairs")
     parser.add_argument("--extraction-spec", default=None, help="Optional JSON spec for straight-line extraction path checks (auto-detected if <workspace>/specs/extraction_checks.json exists)")
     parser.add_argument("--fastener-spec", default=None, help="Optional JSON spec for outer-skin fastener protrusion checks (auto-detected if <workspace>/specs/fastener_checks.json exists)")
@@ -1764,7 +1991,7 @@ def main():
     asms = [a for a in manifest.get("assembly_all_pairs", []) if _matches_filter(a, filter_patterns)]
     hconns = [h for h in manifest.get("harness_connector_sweeps", []) if _matches_filter(h, filter_patterns)]
     filt_tag = f" [FILTERED: {','.join(filter_patterns)}]" if filter_patterns else ""
-    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS, EXTRACTION, PROTRUSION, CAPTIVE-NUT, FUNCTIONAL & CONNECTOR-FIRST AUDITOR v1.8.0{filt_tag} ===")
+    print(f"=== DFA FASTENER ACCESS, SWEEP, MECHANISM, ALL-PAIRS, EXTRACTION, PROTRUSION, CAPTIVE-NUT, FUNCTIONAL & CONNECTOR-FIRST AUDITOR v1.8.1{filt_tag} ===")
     print(f"Manifest: {manifest_path or '<none>'} ({len(joints)} joint(s), {len(sweeps)} sweep(s), {len(mechs)} mech(s), {len(asms)} all-pairs asm(s), {len(hconns)} harness/connector sweep(s))")
     default_hw_steps = manifest.get("assembly_hardware_steps") or None
     for joint in joints:
@@ -1929,7 +2156,7 @@ def main():
     )
     report = {
         "auditor": "dfa_fastener_access_auditor.py",
-        "version": "1.8.0",
+        "version": "1.8.1",
         "manifest": manifest_path,
         "extraction_spec": ext_spec_path if extraction_results else None,
         "fastener_spec": fast_spec_path if protrusion_results else None,

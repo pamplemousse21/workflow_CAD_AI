@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v2.3.0 — Physical Layer-by-Layer Slicer + Supported Island Zones)
+CAD Engineering Studio — Generic 3D DFM Geometry Auditor (v2.3.1 — Physical Layer-by-Layer Slicer + Supported Island Zones + Horizontal Edge Waivers)
 =================================================================
 100% generic, part-agnostic B-Rep + mesh geometric auditor runnable directly via
 FreeCAD Python (`AppRun python dfm_geometry_auditor.py <part.step> ...`).
@@ -1721,6 +1721,8 @@ def audit_cnc_sheetmetal_2d(solid, max_bends=0, max_thickness_mm=3.5):
 SUPPORTED_ISLAND_MAX_AREA_CAP_MM2 = 300.0
 SUPPORTED_ISLAND_MAX_TOL_MM = 2.0
 SUPPORTED_ISLAND_MAX_RADIUS_MM = 50.0
+HORIZONTAL_EDGE_WAIVER_MAX_LEN_CAP_MM = 80.0
+HORIZONTAL_EDGE_WAIVER_MAX_TOL_MM = 2.5
 
 
 def _is_finite_number(val):
@@ -1776,6 +1778,51 @@ def _load_cr_ticket_ids(cr_path):
     return ids, None
 
 
+def _resolve_cr_context(step_file, plan_path=None, specs_dir=None):
+    """Resolve specs/CHANGE_REQUESTS.json and return (cr_path, cr_ids_or_None, cr_err_or_None, cr_source_info)."""
+    cr_path, cr_explicit = _resolve_change_requests_file(step_file, plan_path=plan_path, specs_dir=specs_dir)
+    cr_ids = None
+    cr_err = None
+    cr_source_info = None
+    if cr_path is not None:
+        cr_source_info = cr_path
+        if os.path.isfile(cr_path):
+            cr_ids, cr_err = _load_cr_ticket_ids(cr_path)
+        elif cr_explicit:
+            cr_err = f"explicit --specs-dir missing CHANGE_REQUESTS.json: {cr_path}"
+        else:
+            cr_source_info = None
+    return cr_path, cr_ids, cr_err, cr_source_info
+
+
+def _verify_waiver_cr_id(entry, cr_path, cr_ids, cr_err):
+    """Verify non-empty cr_id string against specs/CHANGE_REQUESTS.json (or require non-empty rationale if absent)."""
+    cr_id_raw = entry.get("cr_id")
+    if not isinstance(cr_id_raw, str) or not cr_id_raw.strip():
+        return None, "", False, "non-empty cr_id string is required"
+    cr_id = cr_id_raw.strip()
+    rationale = entry.get("rationale").strip() if isinstance(entry.get("rationale"), str) else ""
+    if cr_err is not None:
+        return cr_id, rationale, False, cr_err
+    if cr_ids is not None:
+        if cr_id.upper() not in cr_ids:
+            return cr_id, rationale, False, f"cr_id '{cr_id}' not found in {os.path.basename(cr_path)}"
+        return cr_id, rationale, True, None
+    if not rationale:
+        return cr_id, rationale, False, "no specs/CHANGE_REQUESTS.json found and non-empty rationale is required"
+    return cr_id, rationale, False, None
+
+
+def _validate_bbox_mm(bb):
+    """Validate [x0, y0, z0, x1, y1, z1] finite box bounds. Returns (vals_list, err_str)."""
+    if not (isinstance(bb, (list, tuple)) and len(bb) == 6 and all(_is_finite_number(v) for v in bb)):
+        return None, "bbox_mm must be [x0, y0, z0, x1, y1, z1]"
+    vals = [float(v) for v in bb]
+    if vals[0] > vals[3] or vals[1] > vals[4] or vals[2] > vals[5]:
+        return None, "bbox_mm min coordinates must be <= max coordinates"
+    return vals, None
+
+
 def _validate_supported_island_zones(plan_entry, step_file, plan_path=None, specs_dir=None):
     """
     Validate strictly bounded, human-approved `supported_island_zones` from plan_entry.
@@ -1796,18 +1843,7 @@ def _validate_supported_island_zones(plan_entry, step_file, plan_path=None, spec
         )
         return [], [{"zone": "<all>", "reason": reason}], None
 
-    cr_path, cr_explicit = _resolve_change_requests_file(step_file, plan_path=plan_path, specs_dir=specs_dir)
-    cr_ids = None
-    cr_err = None
-    cr_source_info = None
-    if cr_path is not None:
-        cr_source_info = cr_path
-        if os.path.isfile(cr_path):
-            cr_ids, cr_err = _load_cr_ticket_ids(cr_path)
-        elif cr_explicit:
-            cr_err = f"explicit --specs-dir missing CHANGE_REQUESTS.json: {cr_path}"
-        else:
-            cr_source_info = None
+    cr_path, cr_ids, cr_err, cr_source_info = _resolve_cr_context(step_file, plan_path=plan_path, specs_dir=specs_dir)
 
     valid_zones = []
     rejected_zones = []
@@ -1820,23 +1856,12 @@ def _validate_supported_island_zones(plan_entry, step_file, plan_path=None, spec
         if z.get("human_approved") is not True:
             rejected_zones.append({"zone": zname, "reason": "human_approved must be literally true"})
             continue
-        cr_id_raw = z.get("cr_id")
-        if not isinstance(cr_id_raw, str) or not cr_id_raw.strip():
-            rejected_zones.append({"zone": zname, "reason": "non-empty cr_id string is required"})
-            continue
-        cr_id = cr_id_raw.strip()
-        rationale = str(z.get("rationale") or "").strip() if isinstance(z.get("rationale"), str) else ""
-        cr_verified = False
-        if cr_err is not None:
-            rejected_zones.append({"zone": zname, "cr_id": cr_id, "reason": cr_err})
-            continue
-        if cr_ids is not None:
-            if cr_id.upper() not in cr_ids:
-                rejected_zones.append({"zone": zname, "cr_id": cr_id, "reason": f"cr_id '{cr_id}' not found in {os.path.basename(cr_path)}"})
-                continue
-            cr_verified = True
-        elif not rationale:
-            rejected_zones.append({"zone": zname, "cr_id": cr_id, "reason": "no specs/CHANGE_REQUESTS.json found and non-empty rationale is required"})
+        cr_id, rationale, cr_verified, cr_fail = _verify_waiver_cr_id(z, cr_path, cr_ids, cr_err)
+        if cr_fail is not None:
+            rej = {"zone": zname, "reason": cr_fail}
+            if cr_id:
+                rej["cr_id"] = cr_id
+            rejected_zones.append(rej)
             continue
 
         raw_max_area = z.get("max_area_mm2")
@@ -1874,13 +1899,9 @@ def _validate_supported_island_zones(plan_entry, step_file, plan_path=None, spec
         has_primary_bound = False
 
         if "bbox_mm" in z and z["bbox_mm"] is not None:
-            bb = z["bbox_mm"]
-            if not (isinstance(bb, (list, tuple)) and len(bb) == 6 and all(_is_finite_number(v) for v in bb)):
-                rejected_zones.append({"zone": zname, "cr_id": cr_id, "reason": "bbox_mm must be [x0, y0, z0, x1, y1, z1]"})
-                continue
-            vals = [float(v) for v in bb]
-            if vals[0] > vals[3] or vals[1] > vals[4] or vals[2] > vals[5]:
-                rejected_zones.append({"zone": zname, "cr_id": cr_id, "reason": "bbox_mm min coordinates must be <= max coordinates"})
+            vals, bb_err = _validate_bbox_mm(z["bbox_mm"])
+            if bb_err is not None:
+                rejected_zones.append({"zone": zname, "cr_id": cr_id, "reason": bb_err})
                 continue
             norm["bbox_mm"] = vals
             has_primary_bound = True
@@ -1987,6 +2008,112 @@ def _match_supported_island_zone(item, valid_zones, build_vec):
     return None, None
 
 
+def _validate_horizontal_edge_waivers(plan_entry, step_file, plan_path=None, specs_dir=None):
+    """
+    Validate strictly bounded, CR-traceable `horizontal_edge_waivers` from plan_entry (v2.3.1).
+    Allowed under MINIMAL_INTERNAL_SUPPORTS (preserving the 250 mm² overhang cap!) or SUPPORTS_ALLOWED,
+    strictly requiring `human_approved_waiver: true` on the part entry AND per-waiver approval, CR link,
+    length cap (<= 80 mm), tolerance cap (<= 2.5 mm), and explicit bbox_mm.
+    Returns (valid_waivers, rejected_waivers, cr_source_info).
+    """
+    raw_waivers = plan_entry.get("horizontal_edge_waivers") if isinstance(plan_entry, dict) else None
+    if not raw_waivers:
+        return [], [], None
+    if not isinstance(raw_waivers, list):
+        return [], [{"name": "<invalid>", "reason": "horizontal_edge_waivers must be a list"}], None
+
+    sp_pol_eff = str(plan_entry.get("supports_policy", "")).strip().upper()
+    human_waiver = plan_entry.get("human_approved_waiver") is True
+    if sp_pol_eff not in ("MINIMAL_INTERNAL_SUPPORTS", "SUPPORTS_ALLOWED") or not human_waiver:
+        reason = (
+            f"requires supports_policy in ('MINIMAL_INTERNAL_SUPPORTS', 'SUPPORTS_ALLOWED') (got {sp_pol_eff!r}) "
+            f"AND human_approved_waiver is True (got {plan_entry.get('human_approved_waiver')!r})"
+        )
+        return [], [{"name": "<all>", "reason": reason}], None
+
+    cr_path, cr_ids, cr_err, cr_source_info = _resolve_cr_context(step_file, plan_path=plan_path, specs_dir=specs_dir)
+
+    valid_waivers = []
+    rejected_waivers = []
+    for idx, w in enumerate(raw_waivers):
+        wname = f"waiver_{idx + 1}"
+        if not isinstance(w, dict):
+            rejected_waivers.append({"name": wname, "reason": "waiver entry must be a JSON object"})
+            continue
+        wname = str(w.get("name") or w.get("waiver_id") or w.get("id") or wname).strip() or wname
+        if w.get("human_approved") is not True:
+            rejected_waivers.append({"name": wname, "reason": "human_approved must be literally true"})
+            continue
+        cr_id, rationale, cr_verified, cr_fail = _verify_waiver_cr_id(w, cr_path, cr_ids, cr_err)
+        if cr_fail is not None:
+            rej = {"name": wname, "reason": cr_fail}
+            if cr_id:
+                rej["cr_id"] = cr_id
+            rejected_waivers.append(rej)
+            continue
+
+        raw_max_len = w.get("max_length_mm")
+        if not _is_finite_number(raw_max_len):
+            rejected_waivers.append({"name": wname, "cr_id": cr_id, "reason": "max_length_mm must be a finite number"})
+            continue
+        max_len = float(raw_max_len)
+        if max_len <= 0.0 or max_len > HORIZONTAL_EDGE_WAIVER_MAX_LEN_CAP_MM:
+            rejected_waivers.append({
+                "name": wname, "cr_id": cr_id,
+                "reason": f"max_length_mm={max_len} out of allowed bounds (0, {HORIZONTAL_EDGE_WAIVER_MAX_LEN_CAP_MM}]",
+            })
+            continue
+
+        raw_tol = w.get("tolerance_mm", 0.0)
+        if not _is_finite_number(raw_tol):
+            rejected_waivers.append({"name": wname, "cr_id": cr_id, "reason": "tolerance_mm must be a finite number"})
+            continue
+        tol_mm = float(raw_tol)
+        if tol_mm < 0.0 or tol_mm > HORIZONTAL_EDGE_WAIVER_MAX_TOL_MM:
+            rejected_waivers.append({
+                "name": wname, "cr_id": cr_id,
+                "reason": f"tolerance_mm={tol_mm} out of allowed bounds [0, {HORIZONTAL_EDGE_WAIVER_MAX_TOL_MM}]",
+            })
+            continue
+
+        bb_vals, bb_err = _validate_bbox_mm(w.get("bbox_mm"))
+        if bb_err is not None:
+            rejected_waivers.append({"name": wname, "cr_id": cr_id, "reason": bb_err})
+            continue
+
+        valid_waivers.append({
+            "name": wname,
+            "cr_id": cr_id,
+            "rationale": rationale,
+            "cr_verified_in_specs": cr_verified,
+            "max_length_mm": max_len,
+            "tolerance_mm": tol_mm,
+            "bbox_mm": bb_vals,
+        })
+
+    return valid_waivers, rejected_waivers, cr_source_info
+
+
+def _match_horizontal_edge_waiver(item, valid_waivers):
+    """Return matched horizontal_edge_waiver dict if item center lies in bbox_mm +/- tolerance_mm and length <= max_length_mm."""
+    if not valid_waivers or item.get("kind") != "HORIZONTAL_FLAT_START_EDGE":
+        return None
+    c3 = _extract_item_center_3d(item)
+    raw_len = item.get("edge_length_mm")
+    if c3 is None or not _is_finite_number(raw_len):
+        return None
+    cx, cy, cz = c3
+    edge_len = float(raw_len)
+    for w in valid_waivers:
+        if edge_len > w["max_length_mm"] + 1e-6:
+            continue
+        tol = w["tolerance_mm"]
+        x0, y0, z0, x1, y1, z1 = w["bbox_mm"]
+        if x0 - tol <= cx <= x1 + tol and y0 - tol <= cy <= y1 + tol and z0 - tol <= cz <= z1 + tol:
+            return w
+    return None
+
+
 def lookup_manufacturing_plan(plan_path, step_file):
     """Resolve part entry from print_manufacturing_plan.json by filename, stem, or part_id."""
     with open(plan_path, "r", encoding="utf-8") as fp:
@@ -2030,7 +2157,7 @@ def render_diagnostic_png(solid, report, png_path):
     verdict = report["verdict"]
     vcol = "#2ecc71" if verdict == "PASS" else "#ff4d4f"
     fig.suptitle(
-        f"DFM GEOMETRY AUDITOR v2.3.0 — {os.path.basename(report['file'])} | "
+        f"DFM GEOMETRY AUDITOR v2.3.1 — {os.path.basename(report['file'])} | "
         f"Process={report['process'].upper()} (t_min={report['t_min_mm']} mm) | VERDICT: {verdict}",
         color=vcol, fontsize=13, fontweight="bold", y=0.98
     )
@@ -2504,7 +2631,7 @@ def audit_slice_by_slice_sla(shape, build_axis, dz=0.50, max_deg=52.0, tess_tol=
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v2.3.0 (Physical Layer-by-Layer Slicer + Supported Island Zones + Thin Walls, Slits, Knives, Half-Moon Bores, Overhangs & Abrupt Ledges)")
+    parser = argparse.ArgumentParser(description="Generic 3D DFM Geometry Auditor v2.3.1 (Physical Layer-by-Layer Slicer + Supported Island Zones + Horizontal Edge Waivers + Thin Walls, Slits, Knives, Half-Moon Bores, Overhangs & Abrupt Ledges)")
     parser.add_argument("step_file", help="Path to .step / .stp / .brep file")
     parser.add_argument("--plan", type=str, default=None, help="Path to print_manufacturing_plan.json (Single Source of Truth for process, build_axis & supports_policy)")
     parser.add_argument("--specs-dir", type=str, default=None, help="Optional path to specs/ directory containing CHANGE_REQUESTS.json for verifying supported_island_zones cr_id")
@@ -2651,6 +2778,9 @@ def main(argv=None):
     waived_supported_islands = []
     rejected_supported_zones = []
     cr_source_info = None
+    waived_horizontal_edges = []
+    rejected_hedge_waivers = []
+    hedge_cr_source_info = None
     if build_vec is not None:
         # Run overhang, bed-contact, abrupt-ledge, floating-start, horizontal edge & v2.0.0 physical layer-by-layer slicer
         oh_report = audit_overhangs(shape, build_vec, max_overhang_deg=args.max_overhang)
@@ -2707,6 +2837,36 @@ def main(argv=None):
             waived_supported_islands.append(rec)
             return True
 
+        valid_hedge_waivers, rejected_hedge_waivers, hedge_cr_source_info = _validate_horizontal_edge_waivers(
+            plan_entry, args.step_file, plan_path=args.plan, specs_dir=args.specs_dir
+        )
+        for rw in rejected_hedge_waivers:
+            print(f"  [WARN-ANTI-CHEAT] Rejected horizontal_edge_waiver '{rw.get('name')}': {rw.get('reason')}")
+
+        def _try_waive_hedge(item):
+            if sp_pol_eff not in ("MINIMAL_INTERNAL_SUPPORTS", "SUPPORTS_ALLOWED") or not human_waiver or not valid_hedge_waivers:
+                return False
+            matched = _match_horizontal_edge_waiver(item, valid_hedge_waivers)
+            if matched is None:
+                return False
+            item["severity"] = "WARN"
+            item["waived_by_cr"] = matched["cr_id"]
+            item["waived_horizontal_edge"] = matched["name"]
+            waived_horizontal_edges.append({
+                "name": matched["name"],
+                "kind": item.get("kind"),
+                "edge_length_mm": float(item.get("edge_length_mm", 0.0)),
+                "max_length_mm": matched["max_length_mm"],
+                "tolerance_mm": matched["tolerance_mm"],
+                "bbox_mm": matched["bbox_mm"],
+                "center_3d": _extract_item_center_3d(item),
+                "height_above_plate_mm": item.get("height_above_plate_mm"),
+                "cr_id": matched["cr_id"],
+                "rationale": matched["rationale"],
+                "cr_verified_in_specs": matched["cr_verified_in_specs"],
+            })
+            return True
+
         min_mode = 'minimal_supports_mode' in locals() and minimal_supports_mode
         if args.allow_abrupt_overhangs:
             # SUPPORTS_ALLOWED (full external supports): downgrade external ledges; keep mid-air bevels & giant enclosed internal jumps strict
@@ -2718,7 +2878,7 @@ def main(argv=None):
                 else:
                     _try_waive_island(fs, "floating_midair_starts")
             for he in horiz_midair_edges:
-                if he["kind"] == "HORIZONTAL_FLAT_START_EDGE":
+                if not _try_waive_hedge(he) and he["kind"] == "HORIZONTAL_FLAT_START_EDGE":
                     he["severity"] = "WARN"
             if slice_audit:
                 for si in slice_audit["floating_islands"]:
@@ -2738,6 +2898,8 @@ def main(argv=None):
             for fs in floating_starts:
                 if human_waiver and fs["area_mm2"] < 20.0:
                     fs["severity"] = "WARN"
+            for he in horiz_midair_edges:
+                _try_waive_hedge(he)
             if slice_audit:
                 for si in slice_audit["floating_islands"]:
                     if human_waiver and si["area_mm2"] < 20.0:
@@ -2865,7 +3027,7 @@ def main(argv=None):
     verdict = "VETO" if veto_reasons else "PASS"
 
     report = {
-        "tool": "cad-engineering-studio/dfm_geometry_auditor v2.3.0",
+        "tool": "cad-engineering-studio/dfm_geometry_auditor v2.3.1",
         "file": os.path.abspath(args.step_file),
         "process": args.process,
         "build_axis": args.build_axis,
@@ -2895,9 +3057,12 @@ def main(argv=None):
         "waived_supported_islands": waived_supported_islands,
         "rejected_supported_island_zones": rejected_supported_zones,
         "supported_island_cr_source": cr_source_info,
+        "waived_horizontal_edges": waived_horizontal_edges,
+        "rejected_horizontal_edge_waivers": rejected_hedge_waivers,
+        "horizontal_edge_cr_source": hedge_cr_source_info,
     }
 
-    print(f"=== DFM GEOMETRY AUDITOR v2.3.0 (PHYSICAL SLICER) — {os.path.basename(args.step_file)} ===")
+    print(f"=== DFM GEOMETRY AUDITOR v2.3.1 (PHYSICAL SLICER) — {os.path.basename(args.step_file)} ===")
     print(f"Process: {args.process.upper()} (t_min = {t_min} mm) | BuildAxis: {args.build_axis or 'NONE'} | Solids: {len(solids)} | Faces: {total_faces} | Vol: {report['volume_cm3']} cm³")
     print(f"VERDICT: {verdict}")
     warn_ledges = [x for x in abrupt_overhangs if x.get("severity") == "WARN" and x.get("area_mm2", 0.0) >= 12.0]
@@ -2916,6 +3081,13 @@ def main(argv=None):
             print(
                 f"  [WARN-WAIVED-ISLAND] {wi['source']} {wi['kind']} area={wi['area_mm2']:.2f}/{wi['max_area_mm2']:.2f} mm² "
                 f"@ {wi['center_3d']} -> zone='{wi['zone']}', cr_id='{wi['cr_id']}' (specs_verified={wi['cr_verified_in_specs']})"
+            )
+    if waived_horizontal_edges:
+        print(f"--- Waived Horizontal Edge Waivers ({len(waived_horizontal_edges)}) ---")
+        for wh in waived_horizontal_edges:
+            print(
+                f"  [WARN-WAIVED-HEDGE] {wh['kind']} L={wh['edge_length_mm']:.2f}/{wh['max_length_mm']:.2f} mm "
+                f"@ {wh['center_3d']} -> name='{wh['name']}', cr_id='{wh['cr_id']}' (specs_verified={wh['cr_verified_in_specs']})"
             )
     if veto_reasons:
         for r in veto_reasons:

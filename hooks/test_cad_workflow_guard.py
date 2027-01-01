@@ -1714,7 +1714,7 @@ def main():
         assert pr48b.returncode == 0 and r48b.get("verdict") == "PASS", f"T48b valid zone failed: {pr48b.returncode} {r48b.get('veto_reasons')} {pr48b.get('rejected_supported_island_zones')}"
         assert len(r48b.get("waived_supported_islands", [])) >= 1, f"T48b missing waived_supported_islands: {r48b}"
         assert all(w["cr_id"] == "CR-001" and w["zone"] == "lug_tab_support" and w["cr_verified_in_specs"] is True for w in r48b["waived_supported_islands"]), f"T48b bad waived record: {r48b['waived_supported_islands']}"
-        assert r48b.get("tool", "").endswith("v2.3.0"), f"T48b bad version string: {r48b.get('tool')}"
+        assert r48b.get("tool", "").endswith("v2.3.1"), f"T48b bad version string: {r48b.get('tool')}"
 
         # T48c: valid axis_range_mm + xy_bbox_mm AND center_mm + radius_mm -> PASS
         pr48c, r48c = _run_dfm48({**base_entry48, "supported_island_zones": [{
@@ -1842,7 +1842,7 @@ def main():
             "targets": [{"name": "tube_1", "center": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0], "radius_mm": 10.0, "span_min_mm": 0.0, "span_max_mm": 30.0}],
         }
         p49_ok, r49_ok = _run_func49([base_clamp], "clamp_ok")
-        assert p49_ok.returncode == 0 and r49_ok.get("verdict") == "PASS" and r49_ok.get("version") == "1.8.0", f"T49a valid clamp failed: {p49_ok.returncode} {p49_ok.stdout} {p49_ok.stderr}"
+        assert p49_ok.returncode == 0 and r49_ok.get("verdict") == "PASS" and r49_ok.get("version") == "1.8.1", f"T49a valid clamp failed: {p49_ok.returncode} {p49_ok.stdout} {p49_ok.stderr}"
         t49_m = r49_ok["functional_contracts"][0]["targets"][0]
         assert t49_m["clamp_arc_deg"] >= 75.0 and t49_m["host_open_arc_deg"] >= 90.0, f"T49a unexpected metrics: {t49_m}"
 
@@ -1937,7 +1937,173 @@ def main():
         assert p50_api.returncode == 0 and "API_T50_OK" in p50_api.stdout, f"T50d direct API failed: {p50_api.stdout} {p50_api.stderr}"
         print("[PASS] T50 v5.0.5 Functional bushing_guide OK (robust hourglass PASS, paper-thin wall VETO, missing hourglass VETO, direct API OK)")
 
-        print("\n=== ALL 50/50 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD, V5.0.4 SUPPORTED-ISLANDS & V5.0.5 FUNCTIONAL-CONTRACTS TESTS PASSED ===")
+        # 51. v5.0.6 DFM `horizontal_edge_waivers` (strict anti-cheat under MINIMAL_INTERNAL_SUPPORTS) + OCCT < 2s perf regression
+        ws51 = os.path.join(tmp, "proj_t51")
+        sub51 = os.path.join(ws51, "build", "parts")
+        os.makedirs(sub51, exist_ok=True)
+        os.makedirs(os.path.join(ws51, "specs"), exist_ok=True)
+        lip_step = os.path.join(sub51, "GrooveLip.step")
+        big_lip_step = os.path.join(sub51, "BigGrooveLip.step")
+        complex_bushing_step = os.path.join(sub51, "ComplexBushing.step")
+        occt_t51 = "\n".join([
+            "import math",
+            "from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeCone, BRepPrimAPI_MakeSphere",
+            "from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse, BRepAlgoAPI_Cut",
+            "from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs",
+            "from OCP.TopExp import TopExp_Explorer",
+            "from OCP.TopAbs import TopAbs_FACE",
+            "from OCP.gp import gp_Pnt, gp_Ax2, gp_Dir",
+            "def _wr(sh, path):",
+            "    wr = STEPControl_Writer(); wr.Transfer(sh, STEPControl_AsIs); wr.Write(path)",
+            "base = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(60, 12, 30)).Shape()",
+            "lip = BRepPrimAPI_MakeBox(gp_Pnt(10, -3, 16), gp_Pnt(50, 0, 24)).Shape()",
+            f"_wr(BRepAlgoAPI_Fuse(base, lip).Shape(), {lip_step!r})",
+            "big_lip = BRepPrimAPI_MakeBox(gp_Pnt(10, -8, 16), gp_Pnt(50, 0, 24)).Shape()",
+            f"_wr(BRepAlgoAPI_Fuse(base, big_lip).Shape(), {big_lip_step!r})",
+            "# Complex ~380-face bushing for OCCT ray-intersector < 2s perf regression",
+            "ax_o = gp_Ax2(gp_Pnt(0, 0, -10.0), gp_Dir(0, 0, 1))",
+            "cb = BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(ax_o, 24.0, 20.0).Shape(), BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -11.0), gp_Dir(0, 0, 1)), 10.1, 22.0).Shape()).Shape()",
+            "cb = BRepAlgoAPI_Cut(cb, BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, 2.0), gp_Dir(0, 0, 1)), 10.1, 10.95, 8.5).Shape()).Shape()",
+            "cb = BRepAlgoAPI_Cut(cb, BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, -2.0), gp_Dir(0, 0, -1)), 10.1, 10.95, 8.5).Shape()).Shape()",
+            "for i in range(60):",
+            "    ang = i * (2.0 * math.pi / 60.0)",
+            "    z = -6.0 + (i % 4) * 4.0",
+            "    cb = BRepAlgoAPI_Cut(cb, BRepPrimAPI_MakeSphere(gp_Pnt(20.0 * math.cos(ang), 20.0 * math.sin(ang), z), 1.4).Shape()).Shape()",
+            "for i in range(36):",
+            "    ang = i * (2.0 * math.pi / 36.0)",
+            "    bx, by = 16.0 * math.cos(ang), 16.0 * math.sin(ang)",
+            "    cb = BRepAlgoAPI_Cut(cb, BRepPrimAPI_MakeBox(gp_Pnt(bx - 0.6, by - 0.6, -10.5), gp_Pnt(bx + 0.6, by + 0.6, -8.5)).Shape()).Shape()",
+            "nf = 0; ex = TopExp_Explorer(cb, TopAbs_FACE)",
+            "while ex.More(): nf += 1; ex.Next()",
+            f"_wr(cb, {complex_bushing_step!r})",
+            "print(f'OCCT_T51_OK faces={nf}')",
+        ])
+        p51_gen = subprocess.run([occt_py44, "-c", occt_t51], capture_output=True, text=True)
+        assert p51_gen.returncode == 0 and "OCCT_T51_OK" in p51_gen.stdout, f"T51 STEP gen failed: {p51_gen.stdout} {p51_gen.stderr}"
+
+        subprocess.run([sys.executable, spec_mgr, "add-cr", "--workspace", ws51, "--part", "GrooveLip", "--title", "Approved 90-deg straight seal groove edge", "--impact", "TARGETED", "--test", "check groove edge waiver"], check=True, capture_output=True, text=True)
+
+        def _run_dfm51(step_p, entry_dict, tag, extra_args=None):
+            plan_p = os.path.join(sub51, f"plan_{tag}.json")
+            out_p = os.path.join(sub51, f"out_{tag}.json")
+            with open(plan_p, "w", encoding="utf-8") as fp:
+                json.dump({"parts": [entry_dict]}, fp)
+            cmd = [occt_py44, dfm_sc, step_p, "--plan", plan_p, "--json", out_p] + (extra_args or [])
+            pr = subprocess.run(cmd, capture_output=True, text=True)
+            rpt = json.load(open(out_p, encoding="utf-8")) if os.path.isfile(out_p) else {}
+            return pr, rpt
+
+        base_entry51 = {
+            "part_id": "GrooveLip",
+            "step_file": "GrooveLip.step",
+            "process": "sla",
+            "build_axis": "+Z",
+            "supports_policy": "MINIMAL_INTERNAL_SUPPORTS",
+            "human_approved_waiver": True,
+        }
+        valid_w51 = {
+            "name": "groove_edge_waiver",
+            "cr_id": "CR-001",
+            "human_approved": True,
+            "rationale": "Approved straight 90-deg groove bottom edge",
+            "max_length_mm": 40.0,
+            "tolerance_mm": 1.5,
+            "bbox_mm": [10.0, -4.0, 15.0, 50.0, -2.0, 17.0],
+        }
+
+        # T51a: baseline under MINIMAL_INTERNAL_SUPPORTS WITHOUT horizontal_edge_waivers -> HARD VETO
+        pr51a, r51a = _run_dfm51(lip_step, base_entry51, "base")
+        assert pr51a.returncode == 2 and r51a.get("verdict") == "VETO", f"T51a baseline should VETO: {pr51a.returncode} {r51a.get('veto_reasons')}"
+        assert any(he["kind"] == "HORIZONTAL_FLAT_START_EDGE" and he["severity"] == "VETO" for he in r51a.get("horizontal_midair_edges", [])), f"T51a missing HEDGE VETO: {r51a.get('horizontal_midair_edges')}"
+
+        # T51b: positive valid waiver under MINIMAL_INTERNAL_SUPPORTS -> PASS + waived_horizontal_edges recorded, AND 250 mm² cap preserved
+        pr51b, r51b = _run_dfm51(lip_step, {**base_entry51, "horizontal_edge_waivers": [valid_w51]}, "valid")
+        assert pr51b.returncode == 0 and r51b.get("verdict") == "PASS", f"T51b valid waiver failed: {pr51b.returncode} {r51b.get('veto_reasons')} {r51b.get('rejected_horizontal_edge_waivers')}"
+        wh51 = r51b.get("waived_horizontal_edges", [])
+        assert len(wh51) == 1 and wh51[0]["name"] == "groove_edge_waiver" and wh51[0]["cr_id"] == "CR-001" and wh51[0]["cr_verified_in_specs"] is True, f"T51b bad waived_horizontal_edges: {wh51}"
+        assert r51b.get("tool", "").endswith("v2.3.1"), f"T51b bad version: {r51b.get('tool')}"
+
+        pr51_cap, r51_cap = _run_dfm51(big_lip_step, {
+            **base_entry51,
+            "part_id": "BigGrooveLip",
+            "step_file": "BigGrooveLip.step",
+            "horizontal_edge_waivers": [{**valid_w51, "bbox_mm": [10.0, -9.0, 15.0, 50.0, -7.0, 17.0]}],
+        }, "cap_250")
+        assert pr51_cap.returncode == 2 and r51_cap.get("verdict") == "VETO" and len(r51_cap.get("waived_horizontal_edges", [])) == 1, f"T51b 250 mm² cap was raised or HEDGE not waived: rc={pr51_cap.returncode} veto={r51_cap.get('veto_reasons')}"
+
+        # T51c: negative anti-cheat cases — EVERY one MUST HARD VETO (EXIT 2)!
+        neg51 = [
+            ("out_of_bbox", {**base_entry51, "horizontal_edge_waivers": [{**valid_w51, "bbox_mm": [0.0, 5.0, 15.0, 8.0, 8.0, 17.0]}]}),
+            ("length_exceeded", {**base_entry51, "horizontal_edge_waivers": [{**valid_w51, "max_length_mm": 25.0}]}),
+            ("length_over_80", {**base_entry51, "horizontal_edge_waivers": [{**valid_w51, "max_length_mm": 85.0}]}),
+            ("tol_over_2_5", {**base_entry51, "horizontal_edge_waivers": [{**valid_w51, "tolerance_mm": 3.0}]}),
+            ("fake_cr_id", {**base_entry51, "horizontal_edge_waivers": [{**valid_w51, "cr_id": "CR-999"}]}),
+            ("missing_cr_id", {**base_entry51, "horizontal_edge_waivers": [{k: v for k, v in valid_w51.items() if k != "cr_id"}]}),
+            ("waiver_not_approved", {**base_entry51, "horizontal_edge_waivers": [{**valid_w51, "human_approved": False}]}),
+            ("plan_no_waiver", {**base_entry51, "human_approved_waiver": False, "horizontal_edge_waivers": [valid_w51]}),
+            ("plan_missing_waiver", {**{k: v for k, v in base_entry51.items() if k != "human_approved_waiver"}, "horizontal_edge_waivers": [valid_w51]}),
+            ("wrong_policy", {**base_entry51, "supports_policy": "NO_SUPPORTS", "horizontal_edge_waivers": [valid_w51]}),
+        ]
+        for tag, ent in neg51:
+            pr_n, r_n = _run_dfm51(lip_step, ent, f"neg_{tag}")
+            assert pr_n.returncode == 2 and r_n.get("verdict") == "VETO", f"T51c negative '{tag}' bypassed VETO: rc={pr_n.returncode} waived={r_n.get('waived_horizontal_edges')} rej={r_n.get('rejected_horizontal_edge_waivers')}"
+
+        # T51d: isolated workspace without specs/CHANGE_REQUESTS.json
+        iso51 = os.path.join(tmp, "proj_t51_nospecs")
+        os.makedirs(iso51, exist_ok=True)
+        iso51_step = os.path.join(iso51, "GrooveLip.step")
+        with open(lip_step, "rb") as src_f, open(iso51_step, "wb") as dst_f:
+            dst_f.write(src_f.read())
+
+        def _run_iso51(w_dict, tag, extra_args=None):
+            plan_p = os.path.join(iso51, f"plan_{tag}.json")
+            out_p = os.path.join(iso51, f"out_{tag}.json")
+            with open(plan_p, "w", encoding="utf-8") as fp:
+                json.dump({"parts": [{**base_entry51, "horizontal_edge_waivers": [w_dict]}]}, fp)
+            cmd = [occt_py44, dfm_sc, iso51_step, "--plan", plan_p, "--json", out_p] + (extra_args or [])
+            pr = subprocess.run(cmd, capture_output=True, text=True)
+            rpt = json.load(open(out_p, encoding="utf-8")) if os.path.isfile(out_p) else {}
+            return pr, rpt
+
+        w_no_rat = {k: v for k, v in valid_w51.items() if k != "rationale"}
+        pr_i1, r_i1 = _run_iso51(w_no_rat, "no_rat")
+        assert pr_i1.returncode == 2 and r_i1.get("verdict") == "VETO", f"T51d no-specs without rationale bypassed VETO: {r_i1.get('rejected_horizontal_edge_waivers')}"
+        pr_i2, r_i2 = _run_iso51(valid_w51, "with_rat")
+        assert pr_i2.returncode == 0 and r_i2.get("verdict") == "PASS" and r_i2["waived_horizontal_edges"][0]["cr_verified_in_specs"] is False, f"T51d no-specs with rationale failed: {r_i2.get('veto_reasons')}"
+        pr_i3, r_i3 = _run_iso51(valid_w51, "miss_specs", extra_args=["--specs-dir", os.path.join(iso51, "missing_specs")])
+        assert pr_i3.returncode == 2 and r_i3.get("verdict") == "VETO", f"T51d missing --specs-dir bypassed VETO: {r_i3}"
+
+        # T51e: OCCT perf regression (< 2.0 s on ~300+ face complex bushing) & zero project leaks
+        fc51 = os.path.join(ws51, "specs", "func_perf.json")
+        with open(fc51, "w", encoding="utf-8") as fp:
+            json.dump({"checks": [{
+                "type": "bushing_guide",
+                "name": "complex_guide_sleeve",
+                "part_step": complex_bushing_step,
+                "center": [0.0, 0.0, 0.0],
+                "axis": [0.0, 0.0, 1.0],
+                "tube_radius_mm": 10.0,
+                "length_mm": 20.0,
+                "min_wall_mm": 2.5,
+                "hourglass": True,
+                "throat_length_mm": 4.0,
+                "min_flare_mm": 0.3,
+            }]}, fp)
+        p51_perf = subprocess.run([
+            occt_py44, "-c",
+            f"import sys, time; sys.path.insert(0, {scripts_dir!r}); from dfa_fastener_access_auditor import audit_functional_contracts; "
+            f"t0 = time.perf_counter(); r = audit_functional_contracts({fc51!r}, {ws51!r}); dt = time.perf_counter() - t0; "
+            "print(f'PERF_T51 dt={dt:.3f}s verdict={r[\"verdict\"]} wall={r[\"results\"][0][\"wall_ok_pct\"]}'); "
+            "assert r['verdict'] == 'PASS' and dt < 2.0, f'T51e slow or fail: dt={dt:.3f}s r={r}'"
+        ], capture_output=True, text=True)
+        assert p51_perf.returncode == 0 and "PERF_T51" in p51_perf.stdout, f"T51e perf regression failed: {p51_perf.stdout} {p51_perf.stderr}"
+        for rel51 in ("scripts/dfa_fastener_access_auditor.py", "scripts/dfm_geometry_auditor.py"):
+            txt51 = open(os.path.join(plugin_root, rel51), encoding="utf-8").read()
+            hits51 = [tok for tok in leak_tokens if tok in txt51]
+            assert not hits51, f"T51e project leak {hits51} in {rel51}"
+        print(f"[PASS] T51 v5.0.6 DFM horizontal_edge_waivers + OCCT intersector perf OK ({p51_perf.stdout.strip()})")
+
+        print("\n=== ALL 51/51 ADVERSARIAL, ROUTING, ANTI-HANG, CHECKPOINT, ZERO-FREECAD, SMART-ZONE, ANTI-OOM, V4.1 ANTI-CHEAT, V4.2 ETA/RELAY, V4.3 FINISH/RAZOR, V4.4 ZERO-LEGACY, V5.0 SPEC/CR, V5.0.2 CAPTIVE-NUT/HW-LIB, V5.0.3 SUBASSEMBLY-GUARD, V5.0.4 SUPPORTED-ISLANDS, V5.0.5 FUNCTIONAL-CONTRACTS & V5.0.6 HEDGE-WAIVER/PERF TESTS PASSED ===")
 
 
 if __name__ == "__main__":
